@@ -655,7 +655,7 @@ function LigneBudgetDialog({ commande, open, onClose, onSuccess }: { commande: C
       <DialogContent className="sm:max-w-lg">
         <DialogHeader><DialogTitle>Ligne de budget qui finance {commande.numero}</DialogTitle></DialogHeader>
         <div className="space-y-2">
-          {/* Proposées selon la proforma du bon : celles de son budget, sinon celles des budgets sans proforma. */}
+          {/* Proposées selon la proforma du bon : celles de son budget ; sans proforma, celles des budgets mensuels et ponctuels validés. */}
           {open && (
             <LigneBudgetCommandeField proformaId={proformaId} commandeId={commande.id} montantNet={Number(commande.montantNet)} value={ligneId} onChange={setLigneId} sansChoixVide />
           )}

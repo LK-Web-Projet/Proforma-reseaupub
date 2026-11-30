@@ -83,7 +83,7 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: UNE_SEULE_PROFORMA }, { status: 400 });
         }
         // Plus aucun bon lié à rien : campagne → sa proforma (et la ligne de son budget s'il existe) ;
-        // hors campagne → une ligne d'un budget validé qui n'est pas un budget de campagne.
+        // hors campagne → une ligne d'un budget mensuel ou ponctuel validé (lié à une proforma ou non).
         const refusLigne = await refusRattachementCommande(prisma, {
             proformaId: validatedData.proformaIds[0],
             ligneBudgetId: validatedData.ligneBudgetId,

@@ -25,6 +25,29 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-11-30 — Bon de commande hors campagne : tous les budgets mensuels et ponctuels validés
+
+**Demande / Contexte**
+Pour un bon « Hors campagne », afficher tous les budgets **mensuels et ponctuels validés** (pour l'instant). Ceux liés à une proforma étaient cachés et refusés par le serveur : seuls les budgets sans proforma étaient proposés (ex. DB-2026-0002, ponctuel validé lié à RP-PRO-26/06-0180, absent de la liste). Le circuit « Campagne » ne change pas.
+
+**Modifications apportées**
+- `lib/budgetTypes.ts` : `TYPES_BUDGET_BON_HORS_CAMPAGNE` (`MENSUEL`, `PONCTUEL`), utilisée par la liste **et** par le contrôle du serveur. Pour ouvrir un autre type, l'ajouter ici (et adapter les textes « mensuel ou ponctuel »).
+- `lib/commandeFournisseurSuivi.ts` :
+  - `lignesBudgetPourCommande` : hors campagne, budgets de ces types, validés et non clôturés, liés à une proforma ou non ; chaque ligne renvoie aussi `budgetProforma` (numéro de la proforma du budget) ;
+  - `refusRattachementCommande` : même règle. Le type Tiers, accepté jusque-là s'il n'avait pas de proforma, n'est plus proposé ni accepté hors campagne ; les bons déjà validés ne changent pas.
+- **Anciens budgets liés à plusieurs proformas** : toujours absents et refusés hors campagne, car l'avance sur le bon ne permet pas de choisir la proforma à imputer (le bon serait validé, mais l'avance refusée). Ils restent utilisables par « Campagne ».
+- `components/fournisseurs/RattachementCommandeField.tsx` : numéro de la proforma affiché dans la liste des budgets, et note sous le budget choisi (« les paiements du bon y seront aussi enregistrés en dépense »). Textes mis à jour dans `RattachementCommandeDialog.tsx` ; commentaires dans `CommandeLiasseCard.tsx` et les routes des bons ; type `LigneBudgetCommandeOption` complété.
+- Guide (`public/docs/procedure-paiement-plateforme.md`) : point « Hors campagne ».
+- Aucune migration. Le paiement n'a pas changé : sur un budget lié à une proforma, la dépense est déjà imputée d'office à cette proforma.
+
+**Erreurs rencontrées & solutions**
+- Connexion à la base de test coupée pendant les tests → relancés ; aucune transaction restée ouverte, aucune donnée de test laissée.
+- Ancien script `k-bc-ligne` : 12/14. Il teste encore l'ancienne règle du rattachement, remplacée le 2026-11-25 (`refusCoherenceLigneProforma` n'existe plus ; une proforma sans budget ne propose plus de ligne). Le script s'arrête à l'appel de cette fonction : ses contrôles suivants n'ont pas tourné. Sans lien avec ce changement.
+
+**À tester / points d'attention**
+- Vérifié (transactions annulées) : règles, liste et avance sur un ponctuel lié à une proforma puis sur un mensuel sans proforma 40/40 ; fenêtre de rattachement 9/9 ; paiement des factures 16/16. `tsc` et lint sans erreur.
+- À l'écran (non vérifié) : nouveau bon → « Hors campagne » → DB-2026-0002 (avec sa proforma) et DB-2026-0005 sont proposés ; la note sur la proforma s'affiche pour DB-2026-0002.
+
 ## 2026-11-26 — Budget collectif : saisie des lignes en tableau (comme le ponctuel) et documents justificatifs par ligne
 
 **Demande / Contexte**

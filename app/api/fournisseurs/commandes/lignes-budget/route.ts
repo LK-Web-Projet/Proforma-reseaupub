@@ -8,7 +8,7 @@ import { lignesBudgetPourCommande } from "@/lib/commandeFournisseurSuivi";
  * Lignes de budget proposées pour financer un bon de commande (voir refusRattachementCommande) :
  * - campagne, `aBudget: true` → lignes accordées du budget de la proforma, ligne OBLIGATOIRE ;
  * - campagne, `aBudget: false` → aucune ligne (validation directe par la direction) ;
- * - hors campagne (sans `proformaId`) → lignes des budgets non « Campagne » sans proforma (mensuel, ponctuel…).
+ * - hors campagne (sans `proformaId`) → lignes de tous les budgets mensuels et ponctuels validés, liés à une proforma ou non.
  * Chaque ligne porte ce qui reste à engager (`reste`). `commandeId` : bon en cours de modification
  * (son propre montant n'est pas compté comme engagé).
  */

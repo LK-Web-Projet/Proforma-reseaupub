@@ -71,7 +71,7 @@ export function RattachementCommandeDialog({
         <DialogHeader>
           <DialogTitle>Rattacher le bon {commande.numero}</DialogTitle>
           <DialogDescription>
-            Pour une campagne : la proforma, puis la ligne de son budget. Hors campagne : un budget validé (mensuel, ponctuel…), puis sa ligne.
+            Pour une campagne : la proforma, puis la ligne de son budget. Hors campagne : un budget mensuel ou ponctuel validé, puis sa ligne.
           </DialogDescription>
         </DialogHeader>
         {open && (

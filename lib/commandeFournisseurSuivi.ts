@@ -1,5 +1,6 @@
 import { NatureDepense, Prisma, StatutCommandeFournisseur, StatutDemandeBudget, StatutFactureFournisseur } from "@prisma/client";
 import { BUDGET_EPSILON, getLigneDisponible } from "@/lib/budgetSuivi";
+import { TYPES_BUDGET_BON_HORS_CAMPAGNE, typeBudgetLabel } from "@/lib/budgetTypes";
 import { etatLiasse, partsLignesCommande, payeSurCommande, repartirAuProrata } from "@/lib/commandeFournisseurLiasse";
 import { exigeBonDeCommande } from "@/lib/typeFournisseur";
 
@@ -314,6 +315,8 @@ export interface LigneBudgetCommande {
   budgetType: string;
   /** Mois d'un budget mensuel (ISO), pour le reconnaître dans la liste. */
   budgetPeriode: string | null;
+  /** Numéro de la proforma liée au budget : les paiements du bon lui sont imputés. */
+  budgetProforma: string | null;
   plafond: number;
   consomme: number;
   engage: number;
@@ -334,8 +337,9 @@ async function budgetsDeLaProforma(db: Db, proformaId: string) {
  * - campagne, proforma liée à un budget (`aBudget`) → uniquement les lignes ACCORDÉES de ce(s) budget(s)
  *   ouvert(s), ligne obligatoire ;
  * - campagne, proforma sans budget → aucune ligne (validation directe par la direction) ;
- * - hors campagne (pas de proforma) → les lignes accordées des budgets ouverts qui ne sont ni de type
- *   « Campagne » ni liés à une proforma (mensuel, ponctuel…).
+ * - hors campagne (pas de proforma) → les lignes accordées de tous les budgets mensuels et ponctuels
+ *   ouverts (TYPES_BUDGET_BON_HORS_CAMPAGNE), liés à une proforma ou non — sauf les anciens budgets
+ *   liés à plusieurs proformas (voir refusRattachementCommande).
  * `reste` = ce qui peut encore être engagé (plafond − dépensé − autres bons en cours, hors `commandeIdExclu`).
  */
 export async function lignesBudgetPourCommande(
@@ -347,25 +351,27 @@ export async function lignesBudgetPourCommande(
   const ouvert = (b: { statut: string; clotureeAt: Date | null }) => STATUTS_BUDGET_OUVERT.includes(b.statut) && !b.clotureeAt;
 
   // Proforma sans budget : rien à proposer (le bon se valide directement).
-  const budgets = opts.proformaId && !aBudget ? [] : await db.demandeBudget.findMany({
+  const trouves = opts.proformaId && !aBudget ? [] : await db.demandeBudget.findMany({
     where: aBudget
       ? { id: { in: budgetsProforma.filter(ouvert).map((b) => b.id) } }
-      : { statut: { in: STATUTS_BUDGET_OUVERT as StatutDemandeBudget[] }, clotureeAt: null, proformas: { none: {} }, type: { not: "CAMPAGNE" } },
+      : { statut: { in: STATUTS_BUDGET_OUVERT as StatutDemandeBudget[] }, clotureeAt: null, type: { in: TYPES_BUDGET_BON_HORS_CAMPAGNE } },
     orderBy: { createdAt: "asc" },
     select: {
       id: true,
       numero: true,
       type: true,
       periodeMois: true,
+      proformas: { select: { invoice: { select: { numero: true } } } },
       lignes: { where: { statutValidation: "ACCORDEE" }, orderBy: { designation: "asc" }, select: { id: true, designation: true } },
     },
   });
+  const budgets = opts.proformaId ? trouves : trouves.filter((b) => b.proformas.length <= 1);
 
   const lignes: LigneBudgetCommande[] = await Promise.all(
     budgets.flatMap((b) =>
       b.lignes.map(async (l) => {
         const e = await engagementLigne(db, l.id, opts.commandeIdExclu);
-        return { id: l.id, designation: l.designation, budgetId: b.id, budgetNumero: b.numero, budgetType: b.type, budgetPeriode: b.periodeMois?.toISOString() ?? null, plafond: e.plafond, consomme: e.consomme, engage: e.engage, reste: Math.max(e.reste, 0) };
+        return { id: l.id, designation: l.designation, budgetId: b.id, budgetNumero: b.numero, budgetType: b.type, budgetPeriode: b.periodeMois?.toISOString() ?? null, budgetProforma: b.proformas[0]?.invoice.numero ?? null, plafond: e.plafond, consomme: e.consomme, engage: e.engage, reste: Math.max(e.reste, 0) };
       })
     )
   );
@@ -384,8 +390,10 @@ const budgetOuvert = (b: { statut: string; clotureeAt: Date | null }) => STATUTS
  *   - La proforma a un budget : la ligne qui finance le bon est obligatoire, accordée, dans ce budget
  *     (budget pas encore validé : le bon attend, il ne peut pas être émis).
  *   - La proforma n'a pas de budget : aucune ligne ; la direction valide le bon depuis sa fiche.
- * - **hors campagne** (pas de proforma) : une ligne accordée d'un budget validé qui n'est pas de type
- *   « Campagne » et qui n'est lié à aucune proforma (mensuel, ponctuel…).
+ * - **hors campagne** (pas de proforma sur le bon) : une ligne accordée d'un budget mensuel ou ponctuel
+ *   validé, lié à une proforma ou non (règle du 2026-11-30). S'il est lié à une proforma, les paiements
+ *   du bon lui sont imputés d'office, comme toute dépense de ce budget. Ancien budget lié à plusieurs
+ *   proformas : refusé, l'avance sur le bon ne saurait pas laquelle imputer.
  * Avec une ligne accordée, le bon est ensuite validé d'office (validationAutomatiqueCommande).
  * Renvoie le motif du refus, ou null. S'applique à la création, à la modification d'un brouillon et
  * au rattachement depuis la fiche ; les bons existants ne sont pas repris.
@@ -434,10 +442,15 @@ export async function refusRattachementCommande(
     return null;
   }
 
-  // Hors campagne : budget « non campagne », sans proforma.
+  // Hors campagne : budget mensuel ou ponctuel, lié à une proforma au plus.
   const b = ligne!.demandeBudget;
   if (b.type === "CAMPAGNE") return `Le budget ${b.numero} est un budget de campagne : pour une campagne, associez le bon à sa proforma.`;
-  if (b.proformas.length > 0) return `Le budget ${b.numero} est lié à une proforma : choisissez « Campagne » et associez le bon à cette proforma.`;
+  if (!TYPES_BUDGET_BON_HORS_CAMPAGNE.includes(b.type)) {
+    return `Le budget ${b.numero} est de type « ${typeBudgetLabel(b.type)} » : hors campagne, choisissez un budget mensuel ou ponctuel.`;
+  }
+  if (b.proformas.length > 1) {
+    return `Le budget ${b.numero} est lié à plusieurs proformas : choisissez « Campagne » et associez le bon à la proforma concernée.`;
+  }
   return null;
 }
 
