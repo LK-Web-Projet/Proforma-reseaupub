@@ -156,7 +156,7 @@ Comptable | **Appliquer le paiement** : bon **payé** | vert
      - La proforma a un **budget validé** : la **ligne de ce budget** qui finance le bon est obligatoire (seules ses lignes accordées sont proposées, avec ce qui reste à engager).
      - La proforma a un budget **pas encore validé** : le bon ne peut pas être émis ; attendre la validation du budget.
      - La proforma **n'a pas de budget** : pas de ligne ; le bon reste en brouillon et la **direction le valide directement** depuis sa fiche.
-   - **Hors campagne** : choisir un **budget validé** qui n'est pas un budget de campagne et qui n'est lié à aucune proforma (mensuel, ponctuel…), puis **sa ligne**.
+   - **Hors campagne** : choisir un **budget mensuel ou ponctuel validé** (non clôturé, avec au moins une ligne accordée), puis **sa ligne**. Les budgets liés à une proforma sont aussi proposés, avec le numéro de cette proforma : les paiements du bon y sont alors enregistrés en dépense. Les budgets de campagne se choisissent par « Campagne » ; un ancien budget lié à plusieurs proformas n'est pas proposé ici.
 
    Erreur de rattachement : tant que le bon est **en brouillon** (et sans paiement), on le corrige par **Modifier**, ou sur la fiche par **Changer le rattachement** : la fenêtre repose la question « campagne ou hors campagne », puis proforma (et ligne de son budget) ou budget puis ligne. Il suit alors le bon circuit. Une ligne d'un autre budget est toujours refusée.
 2. **Ligne accordée = bon validé d'office.** Si la ligne est accordée et que le bon tient dans ce qui reste à engager sur elle (plafond − déjà dépensé − autres bons en cours), il passe **« Validé »** tout de suite. Une notification part : « Le bon de commande X a été émis pour l'exécution de l'activité liée à la proforma Y » (demandeur du budget, comptables, direction). Au-delà du reste, le bon est refusé : réduire le bon ou demander un dépassement.
@@ -330,12 +330,13 @@ Ligne pas encore envoyée | Marqué **« à rattacher »** : le comptable choisi
 
 - **La campagne a un budget** : le comptable choisit dans Camptrack la **ligne de budget** du lot. Le plafond et la caisse sont contrôlés. Le lot devient une dépense de budget, et son détail s'ouvre depuis la fiche budget (*Lot … — N bénéficiaire(s)*).
 - **La campagne n'a pas de budget** : le lot devient une dépense sur la proforma.
-- Un lot envoyé deux fois, par exemple après une coupure réseau, **n'est jamais payé deux fois**.
+- **Paiement d'un seul prestataire** : mêmes règles. Avec un budget, la ligne choisie dans Camptrack est débitée (plafond, caisse et séparation des tâches contrôlés) ; sans budget, le paiement va sur la proforma et la caisse choisie ; pour une ancienne campagne sans proforma, sur la caisse seulement.
+- Un lot envoyé deux fois, par exemple après une coupure réseau, **n'est jamais payé deux fois**. Un paiement **individuel** aura la même protection quand Camptrack enverra sa référence unique ; d'ici là, après une coupure, vérifier le journal de caisse avant de recommencer.
 - Les paiements Camptrack sont **justifiés dans Camptrack**, qui conserve les états signés et l'historique MTN. Ils n'apparaissent pas dans les justificatifs manquants.
 
 - Le détail de chaque lot (prestataire, numéro MoMo, type, montant) se consulte aussi depuis l'écriture du **journal de caisse**.
 
-**Période de transition** : tant que Camptrack n'envoie pas la ligne de budget, ses paiements, un par un ou par lot, arrivent comme avant. Sur une campagne avec budget, ils sont marqués **« à rattacher »** : un bandeau orange s'affiche sur la fiche budget, et ils figurent dans l'état du soir. Le comptable clique sur *Rattacher* et choisit la ligne. La caisse n'est pas touchée une seconde fois.
+**Paiement reçu sans ligne de budget** (paiement ancien, ou lignes impossibles à charger dans Camptrack) : il est quand même enregistré. Sur une campagne avec budget, il est marqué **« à rattacher »** : un bandeau orange s'affiche sur la fiche budget, et il figure dans l'état du soir. Le comptable clique sur *Rattacher* et choisit la ligne. La caisse n'est pas touchée une seconde fois.
 
 ---
 

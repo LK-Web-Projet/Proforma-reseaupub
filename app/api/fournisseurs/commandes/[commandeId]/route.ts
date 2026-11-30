@@ -334,7 +334,7 @@ export async function PUT(
         }
         const ligneVisee = validatedData.ligneBudgetId !== undefined ? validatedData.ligneBudgetId : commandeActuelle.ligneBudgetId;
         // Un brouillon corrigé suit le circuit : campagne (proforma, et ligne de son budget s'il existe)
-        // ou hors campagne (ligne d'un budget non campagne) — jamais lié à rien.
+        // ou hors campagne (ligne d'un budget mensuel ou ponctuel) — jamais lié à rien.
         const refusLigne = await refusRattachementCommande(prisma, { ligneBudgetId: ligneVisee, proformaId: validatedData.proformaIds[0] });
         if (refusLigne) {
             return NextResponse.json({ error: refusLigne }, { status: 400 });

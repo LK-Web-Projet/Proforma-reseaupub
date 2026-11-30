@@ -11,6 +11,8 @@ export interface LigneBudgetCommandeOption {
   budgetNumero: string;
   budgetType: string;
   budgetPeriode: string | null;
+  /** Numéro de la proforma liée au budget : les paiements du bon lui sont imputés. */
+  budgetProforma: string | null;
   plafond: number;
   consomme: number;
   engage: number;
@@ -29,7 +31,7 @@ const fcfa = (n: number) => `${new Intl.NumberFormat('fr-FR', { maximumFractionD
 /**
  * Ligne de budget qui finance un bon de commande, proposée selon SA proforma :
  * - proforma liée à un budget → uniquement les lignes accordées de ce budget ;
- * - pas de proforma, ou proforma sans budget → lignes des budgets sans proforma (mensuel…).
+ * - pas de proforma → lignes des budgets mensuels et ponctuels validés ; proforma sans budget → aucune.
  * Facultatif à la création (« Plus tard » : rattachement depuis la fiche du bon) ; avec une ligne
  * accordée, le bon est validé dès son enregistrement. Chaque ligne affiche ce qui reste à engager ;
  * une ligne trop juste pour le bon est désactivée. `sansChoixVide` : fenêtre de rattachement.

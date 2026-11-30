@@ -38,6 +38,13 @@ export const TYPE_BUDGET_META: Record<TypeBudgetValue, { label: string; descript
 };
 
 /**
+ * Types de budget qui peuvent financer un bon de commande « Hors campagne » (validés et ouverts),
+ * qu'ils soient liés à une proforma ou non. Pour en ouvrir un autre, l'ajouter ici : la liste
+ * proposée et le contrôle du serveur suivent (lib/commandeFournisseurSuivi.ts).
+ */
+export const TYPES_BUDGET_BON_HORS_CAMPAGNE: TypeBudgetValue[] = ['MENSUEL', 'PONCTUEL'];
+
+/**
  * Types toujours validés au niveau administrateur (« Valider les budgets mensuels, de campagne et
  * au-dessus du plafond »), quel que soit le montant. Les autres (ponctuel, tiers) peuvent l'être
  * par le rôle délégué jusqu'au plafond. Partagé par le serveur (lib/budgetAuth.ts) et l'écran.

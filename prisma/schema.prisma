@@ -317,6 +317,7 @@ model CashJournal {
   budgetDepenseAnnulee BudgetDepense?          @relation("BudgetDepenseContreEcriture")
   imputationsCommande  ImputationCommande[]
   lotPaiement          LotPaiement?
+  paiementCampTrack    PaiementCampTrack?
 }
 
 model CashJournalAttachment {
@@ -1135,4 +1136,20 @@ model LotPaiement {
   createdAt          DateTime       @default(now())
   cashJournalEntry   CashJournal    @relation(fields: [cashJournalEntryId], references: [id])
   budgetDepense      BudgetDepense? @relation(fields: [budgetDepenseId], references: [id])
+}
+
+// Paiement INDIVIDUEL reçu de CampTrack avec sa référence unique : le même paiement renvoyé après une
+// coupure réseau n'est pas payé deux fois (lib/depenses/paiementCampTrack.ts). Montant, caisse,
+// proforma et ligne servent à reconnaître une référence réutilisée avec d'autres données.
+// Soit payée (cashJournalEntryId), soit refusée pour toujours (refus = message affiché).
+model PaiementCampTrack {
+  reference          String       @id
+  montant            Decimal      @db.Decimal(12, 2)
+  cashRegisterId     Int
+  proformaId         String?
+  ligneBudgetId      String?
+  refus              String?
+  cashJournalEntryId Int?         @unique
+  createdAt          DateTime     @default(now())
+  cashJournalEntry   CashJournal? @relation(fields: [cashJournalEntryId], references: [id])
 }

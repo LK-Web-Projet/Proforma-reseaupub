@@ -4,11 +4,11 @@
 
 ## En bref
 
-- **Rien à changer côté CampTrack** : Finance accepte exactement ce que la branche envoie.
+- **Un seul changement à faire côté CampTrack** : envoyer `referencePaiement` sur le paiement individuel (§ 3, protection contre le double paiement), après la mise en ligne de Finance. Finance accepte tout le reste tel que CampTrack l'envoie.
   - Lecture des lignes de budget : `GET /api/integration/budgets/lignes`.
   - Paiement d'un lot : `POST /api/integration/cash-journal/lots-paiement`.
-  - Paiement individuel : `POST /api/integration/cash-journal/depenses`, inchangé.
-- Le contrôle a été fait avec le JSON exact de `construireLotProforma` (24 contrôles, tous OK).
+  - Paiement individuel : `POST /api/integration/cash-journal/depenses`, avec ou sans ligne de budget (§ 3).
+- Le contrôle a été fait avec le JSON exact de `construireLotProforma` (24 contrôles, tous OK), et pour le paiement individuel avec celui de `createCashJournalDepense` (29 contrôles, tous OK).
 
 ## 1. Lignes de budget de la campagne
 
@@ -89,9 +89,42 @@ Messages `400` possibles :
 - « Budget DB-… : Le budget signé n'est pas encore joint… » ;
 - « Solde insuffisant dans la caisse … ».
 
-## 3. Paiement individuel (inchangé)
+## 3. Paiement individuel (ligne de budget acceptée depuis le 2026-11-30)
 
-`POST /api/integration/cash-journal/depenses` avec `{ cashRegisterId, montant, libelle, proformaId? }` → `201 { cashJournalEntry, paiement }`. Sur une campagne avec budget, le paiement est enregistré et marqué « à rattacher », car aucune ligne n'est envoyée. **Conseil** : sur une campagne avec budget, passer par un lot d'une personne pour imputer directement la ligne.
+`POST /api/integration/cash-journal/depenses` avec `{ cashRegisterId, montant, libelle, date_operation?, proformaId?, ligneBudgetId?, comptableEmail?, modePaiement?, referencePaiement? }` → `201 { cashJournalEntry, paiement?, budgetDepenseId, aRattacher }` (`paiement` absent sans proforma). CampTrack envoie déjà tous ces champs sauf `date_operation` (inutile : Finance met la date du jour) et `referencePaiement` (`createCashJournalDepense`, branche `main`).
+
+| Champ | Règle côté Finance |
+|---|---|
+| `ligneBudgetId` | Facultatif. Ligne accordée d'un budget de `proformaId`, ouvert aux dépenses ; son reste doit couvrir `montant` |
+| `proformaId` | Obligatoire avec `ligneBudgetId` |
+| `comptableEmail` | Obligatoire avec `ligneBudgetId`. Refusé si c'est la personne qui a validé le budget ou accordé la ligne. Ignoré sans ligne |
+| `modePaiement` | `MOBILE_MONEY` par défaut. Enregistré et contrôlé (le moyen doit exister) seulement avec une ligne |
+
+| Campagne | Résultat |
+|---|---|
+| Avec budget, `ligneBudgetId` fourni | Une sortie de caisse, la dépense sur la ligne, la dépense sur la proforma ; `aRattacher: false` |
+| Avec budget, sans `ligneBudgetId` | Sortie de caisse et dépense sur la proforma, marquée « à rattacher » ; `aRattacher: true` |
+| Proforma sans budget | Sortie de caisse et dépense sur la proforma |
+| Sans proforma | Simple sortie de caisse |
+
+Refus : `400` (règle non respectée) ou `404` (caisse introuvable ; proforma introuvable quand une ligne est envoyée), avec `{ error }` en texte à afficher tel quel ; rien n'est enregistré.
+
+### Protection contre le double paiement (`referencePaiement`)
+
+`referencePaiement` (10 à 100 caractères, facultatif) identifie **un** paiement. CampTrack la crée et l'enregistre **avant** le premier appel, puis renvoie **exactement la même demande** tant qu'il n'a pas de réponse sûre. Deux envois simultanés de la même référence passent l'un après l'autre. Une référence a une seule issue, définitive : payée ou refusée.
+
+| Réponse | Signification | CampTrack |
+|---|---|---|
+| `201 { deja: false, … }` | Enregistré maintenant | Enregistrer la transaction |
+| `200 { deja: true, … }` | Déjà enregistré, aucun second paiement (mêmes identifiants) | Enregistrer la transaction si elle manque |
+| `400` / `404` avec `enregistre: false` | Refusé pour toujours : cette référence ne sera jamais payée | Fermer la tentative ; un nouveau paiement prend une **nouvelle** référence |
+| `409 { code: "PAIEMENT_ANNULE" }` | La dépense de budget a été annulée dans Finance, l'argent est revenu en caisse | Fermer la tentative, sans transaction |
+| `409 { code: "DONNEES_DIFFERENTES" }` | Référence déjà payée avec un autre montant, une autre caisse, proforma ou ligne | Ne rien fermer, ne rien payer : à vérifier par un administrateur |
+| Toute autre réponse (`401`, `500`, `404` sans `enregistre`, délai dépassé, coupure…) | **On ne sait pas** | Garder la tentative en attente et renvoyer la même demande |
+
+Seules les dépenses **de budget** annulées dans Finance donnent `PAIEMENT_ANNULE`. Une sortie sans ligne de budget, corrigée à la main par une recette, reste « déjà enregistrée ».
+
+Sans `referencePaiement`, la route n'a aucune protection contre le double paiement.
 
 ## 4. Ancienne route
 

@@ -39,7 +39,7 @@ export function rattachementInitial(c?: { proformaId?: string | null; ligneBudge
  * - « Campagne » → la proforma, puis la ligne de SON budget s'il existe (obligatoire ; budget pas
  *   encore validé : le bon ne peut pas être émis). Proforma sans budget : validation directe par la
  *   direction depuis la fiche du bon.
- * - « Hors campagne » → un budget validé qui n'est pas de campagne (mensuel, ponctuel…), puis sa ligne.
+ * - « Hors campagne » → un budget mensuel ou ponctuel validé, lié à une proforma ou non, puis sa ligne.
  * Avec une ligne accordée, le bon est validé dès son enregistrement. `onEtat` reçoit ce qui manque
  * (message) ou null quand le rattachement est complet.
  */
@@ -89,9 +89,9 @@ export function RattachementCommandeField({
   }, [doitCharger, campagne, proformaId, commandeId]);
 
   const budgetsHorsCampagne = useMemo(() => {
-    const map = new Map<string, { id: string; numero: string; type: string; periode: string | null; nbLignes: number }>();
+    const map = new Map<string, { id: string; numero: string; type: string; periode: string | null; proforma: string | null; nbLignes: number }>();
     for (const l of donnees?.lignes ?? []) {
-      const b = map.get(l.budgetId) ?? { id: l.budgetId, numero: l.budgetNumero, type: l.budgetType, periode: l.budgetPeriode, nbLignes: 0 };
+      const b = map.get(l.budgetId) ?? { id: l.budgetId, numero: l.budgetNumero, type: l.budgetType, periode: l.budgetPeriode, proforma: l.budgetProforma, nbLignes: 0 };
       b.nbLignes += 1;
       map.set(l.budgetId, b);
     }
@@ -116,6 +116,7 @@ export function RattachementCommandeField({
   const lignesAffichees = campagne === false ? (donnees?.lignes ?? []).filter((l) => l.budgetId === budgetChoisi) : donnees?.lignes ?? [];
   const choisie = donnees?.lignes.find((l) => l.id === ligneBudgetId);
   const ligneHorsListe = !!ligneBudgetId && !!donnees && !choisie;
+  const proformaDuBudget = campagne === false ? budgetsHorsCampagne.find((b) => b.id === budgetChoisi)?.proforma ?? null : null;
   const numeros = (donnees?.budgets ?? []).map((b) => b.numero).join(', ');
   const budgetFerme = campagne === true && !!donnees?.aBudget && !donnees.budgets.some((b) => b.ouvert);
   const directe = campagne === true && !!proformaId && !!donnees && !donnees.aBudget;
@@ -151,7 +152,7 @@ export function RattachementCommandeField({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="radiogroup">
           {[
             { v: true, titre: 'Campagne', sous: 'Lié à la proforma du client', icon: Megaphone },
-            { v: false, titre: 'Hors campagne', sous: 'Budget mensuel, ponctuel…', icon: Building2 },
+            { v: false, titre: 'Hors campagne', sous: 'Budget mensuel ou ponctuel', icon: Building2 },
           ].map((o) => (
             <button
               key={o.titre}
@@ -207,7 +208,7 @@ export function RattachementCommandeField({
       {campagne === false && donnees && (
         budgetsHorsCampagne.length === 0 && !ligneHorsListe ? (
           <p className="rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800">
-            Aucun budget hors campagne validé n&apos;a de ligne accordée : faites d&apos;abord valider un budget mensuel ou ponctuel.
+            Aucun budget mensuel ou ponctuel validé n&apos;a de ligne accordée : faites-en d&apos;abord valider un.
           </p>
         ) : (
           <div className="space-y-1.5">
@@ -224,11 +225,17 @@ export function RattachementCommandeField({
                 {budgetsHorsCampagne.map((b) => (
                   <SelectItem key={b.id} value={b.id}>
                     {b.numero} · {typeBudgetLabel(b.type)}
-                    {b.periode ? ` · ${format(new Date(b.periode), 'MMMM yyyy', { locale: fr })}` : ''} · {b.nbLignes} ligne(s)
+                    {b.periode ? ` · ${format(new Date(b.periode), 'MMMM yyyy', { locale: fr })}` : ''}
+                    {b.proforma ? ` · proforma ${b.proforma}` : ''} · {b.nbLignes} ligne(s)
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
+            {proformaDuBudget && (
+              <p className="text-xs text-muted-foreground">
+                Ce budget est lié à la proforma {proformaDuBudget} : les paiements du bon y seront aussi enregistrés en dépense.
+              </p>
+            )}
           </div>
         )
       )}
