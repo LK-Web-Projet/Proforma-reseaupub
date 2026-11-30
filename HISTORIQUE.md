@@ -25,6 +25,52 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-11-30 (suite 2) — Paiement individuel CampTrack : protection contre le double paiement (côté Proforma)
+
+**Demande / Contexte**
+Après une coupure réseau, refaire un paiement individuel pouvait le payer deux fois (les lots étaient déjà protégés). Décision confirmée : une campagne dont le seul budget est **rejeté** reste bloquée dans CampTrack (aucun changement).
+
+**Modifications apportées**
+- Nouvelle table `PaiementCampTrack` (référence unique, montant, caisse, proforma, ligne, puis écriture de caisse **ou** message de refus). Migration `20261130120000_reference_paiement_camptrack`. Table à part : les lectures du journal de caisse ne dépendent pas de cette migration.
+- `lib/depenses/paiementCampTrack.ts` (nouveau) et `app/api/integration/cash-journal/depenses/route.ts` : champ facultatif `referencePaiement`.
+  - Verrou en base sur la référence, puis recherche de la référence **avant** tout contrôle. Paiement et référence sont enregistrés dans la même transaction.
+  - Déjà payée → `200 deja: true`. Autres montant, caisse, proforma ou ligne → `409 DONNEES_DIFFERENTES`. Dépense de budget annulée depuis → `409 PAIEMENT_ANNULE`.
+  - Refus → `enregistre: false`. Le refus est **retenu** : un envoi plus ancien, retardé par le réseau, ne peut plus être payé ensuite (des données invalides ne sont pas retenues, elles restent toujours refusées).
+  - Sans `referencePaiement` : comme avant, sans protection.
+- `docs/integration/camptrack-paiements-lots.md` (§ 3) et guide mis à jour. CampTrack n'a pas été modifié : instructions à transmettre.
+
+**Erreurs rencontrées & solutions**
+- Première version : un refus n'était pas retenu, donc un envoi retardé pouvait être payé après le refus → chaque référence a maintenant une seule issue, définitive.
+- Base de test lente (une transaction de test a dépassé 7 minutes) → test coupé en deux parties.
+
+**À tester / points d'attention**
+- Vérifié sur la vraie route, transaction annulée, migration appliquée seulement dans cette transaction : partie 1 47/47, partie 2 35/35 (61 vérifications différentes), `tsc` et lint sans erreur. Pas encore testé entre les deux applications. Deux envois simultanés : verrou vérifié sur deux connexions, sans rien écrire.
+- **Ordre obligatoire** : `pnpm prisma migrate deploy`, puis Proforma en ligne, puis CampTrack. Un CampTrack mis en ligne avant ne serait pas protégé : l'ancien Proforma ignore la référence.
+- La protection ne commence qu'une fois CampTrack modifié ; d'ici là, vérifier le journal de caisse avant de refaire un paiement.
+
+## 2026-11-30 (suite) — Paiement individuel CampTrack : la ligne de budget est prise en compte
+
+**Demande / Contexte**
+CampTrack (branche `main`, 2026-11-29) envoie la ligne de budget choisie pour un paiement individuel. Proforma ne la connaissait pas et l'ignorait sans erreur : paiement accepté mais marqué « à rattacher », plafond de la ligne non contrôlé. Les paiements groupés (lots) la géraient déjà.
+
+**Modifications apportées**
+- `app/api/integration/cash-journal/depenses/route.ts` : `ligneBudgetId`, `comptableEmail`, `modePaiement` (facultatifs).
+  - **Avec une ligne** : `enregistrerDepense` (source CAMPTRACK), avec les contrôles d'un lot (budget ouvert et signé, ligne accordée, plafond, séparation des tâches, solde de caisse). Une seule écriture de caisse, la dépense sur la ligne et celle sur la proforma. `proformaId` et `comptableEmail` sont alors obligatoires, et la ligne doit appartenir à un budget de cette proforma. Un refus n'enregistre rien.
+  - **Sans ligne** : enregistrement inchangé. Budget → « à rattacher » ; proforma sans budget → proforma + caisse ; sans proforma → caisse seule.
+  - La réponse ajoute `budgetDepenseId` et `aRattacher`. Une donnée invalide renvoie un message en texte (avant : un objet que CampTrack ne pouvait pas afficher).
+  - Bénéficiaire affiché sur le budget : le libellé de CampTrack, qui contient le nom du prestataire (il n'est pas envoyé à part).
+- `docs/integration/camptrack-paiements-lots.md` (§ En bref et § 3) et guide (« Paiement des prestataires terrain »).
+- Aucune migration. CampTrack n'a pas été modifié.
+
+**Erreurs rencontrées & solutions**
+- Aucune dans l'application.
+
+**À tester / points d'attention**
+- Vérifié (vraie route, données envoyées par CampTrack, transaction annulée) : 29/29, dont 16 refus qui n'enregistrent rien. `tsc` et lint sans erreur. Pas encore testé entre les deux applications.
+- **Mettre Proforma en ligne** pour que le choix fait dans CampTrack soit pris en compte. Les paiements déjà faits sur une campagne avec budget, avant cette mise en ligne, sont « à rattacher » : utiliser *Rattacher* sur la fiche du budget, ne pas les payer une seconde fois.
+- Proforma dont le seul budget est **rejeté** : `GET /budgets/lignes` renvoie `aBudget: true` sans ligne, donc CampTrack bloque le paiement (non modifié, à décider).
+- Paiement individuel : pas de protection contre un double envoi après une coupure réseau (les lots en ont une). Il faudrait une référence unique envoyée par CampTrack et contrôlée par Proforma.
+
 ## 2026-11-30 — Bon de commande hors campagne : tous les budgets mensuels et ponctuels validés
 
 **Demande / Contexte**

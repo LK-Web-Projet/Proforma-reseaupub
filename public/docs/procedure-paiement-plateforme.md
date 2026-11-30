@@ -330,12 +330,13 @@ Ligne pas encore envoyée | Marqué **« à rattacher »** : le comptable choisi
 
 - **La campagne a un budget** : le comptable choisit dans Camptrack la **ligne de budget** du lot. Le plafond et la caisse sont contrôlés. Le lot devient une dépense de budget, et son détail s'ouvre depuis la fiche budget (*Lot … — N bénéficiaire(s)*).
 - **La campagne n'a pas de budget** : le lot devient une dépense sur la proforma.
-- Un lot envoyé deux fois, par exemple après une coupure réseau, **n'est jamais payé deux fois**.
+- **Paiement d'un seul prestataire** : mêmes règles. Avec un budget, la ligne choisie dans Camptrack est débitée (plafond, caisse et séparation des tâches contrôlés) ; sans budget, le paiement va sur la proforma et la caisse choisie ; pour une ancienne campagne sans proforma, sur la caisse seulement.
+- Un lot envoyé deux fois, par exemple après une coupure réseau, **n'est jamais payé deux fois**. Un paiement **individuel** aura la même protection quand Camptrack enverra sa référence unique ; d'ici là, après une coupure, vérifier le journal de caisse avant de recommencer.
 - Les paiements Camptrack sont **justifiés dans Camptrack**, qui conserve les états signés et l'historique MTN. Ils n'apparaissent pas dans les justificatifs manquants.
 
 - Le détail de chaque lot (prestataire, numéro MoMo, type, montant) se consulte aussi depuis l'écriture du **journal de caisse**.
 
-**Période de transition** : tant que Camptrack n'envoie pas la ligne de budget, ses paiements, un par un ou par lot, arrivent comme avant. Sur une campagne avec budget, ils sont marqués **« à rattacher »** : un bandeau orange s'affiche sur la fiche budget, et ils figurent dans l'état du soir. Le comptable clique sur *Rattacher* et choisit la ligne. La caisse n'est pas touchée une seconde fois.
+**Paiement reçu sans ligne de budget** (paiement ancien, ou lignes impossibles à charger dans Camptrack) : il est quand même enregistré. Sur une campagne avec budget, il est marqué **« à rattacher »** : un bandeau orange s'affiche sur la fiche budget, et il figure dans l'état du soir. Le comptable clique sur *Rattacher* et choisit la ligne. La caisse n'est pas touchée une seconde fois.
 
 ---
 
