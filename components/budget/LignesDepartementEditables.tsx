@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
-import { NotebookPen, Paperclip, Plus, RotateCcw, Save, Trash2, Undo2 } from 'lucide-react';
+import { MessageSquare, NotebookPen, Paperclip, Plus, RotateCcw, Save, Trash2, Undo2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -85,6 +85,8 @@ export function LignesDepartementEditables({
   estModifiable,
   peutCorriger,
   nbDocuments,
+  nbCommentaires,
+  onDiscussion,
   onDocuments,
   onCorrection,
   onRetirer,
@@ -100,6 +102,8 @@ export function LignesDepartementEditables({
   /** Comptable (« Préparer et soumettre ») sur la ligne d'un autre : correction / retrait. */
   peutCorriger: (l: LignePreparation) => boolean;
   nbDocuments: (ligneId: string) => number;
+  nbCommentaires: (ligneId: string) => number;
+  onDiscussion: (l: LignePreparation) => void;
   onDocuments: (l: LignePreparation, modifiable: boolean) => void;
   onCorrection: (l: LignePreparation) => void;
   onRetirer: (l: LignePreparation) => void;
@@ -286,6 +290,26 @@ export function LignesDepartementEditables({
     );
   };
 
+  /** Discussion de la ligne (messages, motifs de correction ou de retrait). */
+  const boutonDiscussion = (l: LignePreparation) => {
+    const n = nbCommentaires(l.id);
+    if (n === 0 && !l.droits?.commenter) return null;
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className={cn('h-8 gap-0.5 px-1.5', n > 0 ? 'text-blue-700' : 'text-muted-foreground')}
+        title={n > 0 ? `Discussion : ${n} message(s)` : 'Commenter cette ligne'}
+        aria-label={n > 0 ? `Discussion de la ligne, ${n} message(s)` : 'Commenter cette ligne'}
+        onClick={() => onDiscussion(l)}
+      >
+        <MessageSquare className="h-4 w-4" />
+        {n > 0 && <span className="text-xs">{n}</span>}
+      </Button>
+    );
+  };
+
   return (
     <div className="@container rounded-md border">
       <div className="flex items-center justify-between gap-2 border-b bg-muted/40 px-3 py-2">
@@ -336,6 +360,7 @@ export function LignesDepartementEditables({
                   b,
                   (champ, v) => majExistante(l.id, champ, v),
                   <>
+                    {boutonDiscussion(l)}
                     {boutonDocuments(l, true)}
                     <Button type="button" variant="ghost" size="icon" className="h-8 w-8 text-red-600" title="Supprimer la ligne (à l'enregistrement)" onClick={() => majExistante(l.id, 'supprimee', true)}>
                       <Trash2 className="h-4 w-4" />
@@ -370,6 +395,7 @@ export function LignesDepartementEditables({
                 <p className={cn('font-semibold tabular-nums', retiree && 'line-through')}>{fcfa(Number(l.montant))}</p>
                 <p className="text-xs text-muted-foreground @4xl:text-sm">{jourFr(l.dateLimite) ?? '—'}</p>
                 <div className="flex items-center justify-end gap-1 @xl:col-span-2 @4xl:col-span-1">
+                  {boutonDiscussion(l)}
                   {boutonDocuments(l, false)}
                   {peutCorriger(l) && (
                     <>

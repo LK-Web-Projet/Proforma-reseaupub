@@ -22,7 +22,7 @@ const commandeInclude = {
   documents: { select: { kind: true } },
   imputations: { select: { montant: true, annuleeAt: true } },
   proformas: { select: { invoiceId: true } },
-  ligneBudget: { include: { demandeBudget: { select: { id: true, numero: true, type: true, statut: true, proformas: { select: { invoiceId: true } } } } } },
+  ligneBudget: { include: { demandeBudget: { select: { id: true, numero: true, type: true, statut: true, validatedAt: true, proformas: { select: { invoiceId: true } } } } } },
 } as const;
 
 async function charger(commandeId: string) {
@@ -37,7 +37,7 @@ async function charger(commandeId: string) {
   let ligne = null;
   if (commande.ligneBudget) {
     const d = await getLigneDisponible(prisma, commande.ligneBudget);
-    const etat = await etatDepensable(prisma, commande.ligneBudget.demandeBudget);
+    const etat = await etatDepensable(prisma, commande.ligneBudget.demandeBudget, commande.ligneBudget);
     if (!etat.depensable && etat.motif) blocages.push(etat.motif);
     ligne = {
       id: commande.ligneBudget.id,

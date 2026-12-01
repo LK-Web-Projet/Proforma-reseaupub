@@ -49,6 +49,7 @@ interface DemandeBudget {
   nbJustificatifsEnRetard: number;
   nbDepassementsEnAttente: number;
   nbLignesACorriger: number;
+  nbNouvellesLignesDemandees: number;
   createdAt: string;
   proformas: { invoice: { client: { nom: string } } }[];
   /** Budget collectif (plusieurs départements) ; vue partielle = seulement les lignes de ses départements. */
@@ -535,6 +536,9 @@ export default function DemandesBudgetListPage() {
                   </TableCell>
                   <TableCell>
                     <DemandeBudgetStatusBadge status={demande.statut} animate={demande.statut === 'SOUMISE' || demande.statut === 'EN_PREPARATION'} />
+                    {demande.nbNouvellesLignesDemandees > 0 && (
+                      <p className="text-[11px] text-teal-700 font-medium mt-1">{demande.nbNouvellesLignesDemandees} nouvelle(s) ligne(s) demandée(s)</p>
+                    )}
                     {demande.nbLignesACorriger > 0 && (
                       <p className="text-[11px] text-amber-700 mt-1">{demande.nbLignesACorriger} ligne(s) à corriger</p>
                     )}

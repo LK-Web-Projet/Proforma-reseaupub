@@ -101,7 +101,7 @@ export async function POST(
 
     if (resultat?.devenuValide) {
       const demandeAJour = await prisma.demandeBudget.findUniqueOrThrow({ where: { id }, include: { lignes: true } });
-      sendDemandeValideeNotification(demandeAJour).catch((err) => console.error("Erreur lors de l'envoi de la notification de validation:", err));
+      sendDemandeValideeNotification(demandeAJour, caps).catch((err) => console.error("Erreur lors de l'envoi de la notification de validation:", err));
     }
 
     return NextResponse.json({ success: true, count: attachmentRows.length, statut: resultat?.statut ?? demande.statut });

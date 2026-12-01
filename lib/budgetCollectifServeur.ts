@@ -1,12 +1,13 @@
 import { ActionBudget, Prisma, StatutDemandeBudget, StatutLigneBudget, TypeBudget } from "@prisma/client";
 import { z } from "zod";
-import { logBudget } from "@/lib/budgetSuivi";
+import { PREFIXES_DISCUSSION } from "@/lib/budgetDiscussionPrefixes";
+import { annulerScansSignes, logBudget, refuserDemandesLignesEnAttente } from "@/lib/budgetSuivi";
 import { moisMensuelAccepte, toDateJour, toPeriodeMois } from "@/lib/budgetSchema";
 import { erreurDepartementsLignes } from "@/lib/departementsServeur";
 import { codeMoyenSchema } from "@/lib/moyensPaiement";
 import { erreurMoyensPaiement } from "@/lib/moyensPaiementServeur";
 import { journaliserProforma } from "@/lib/proformaHistoriqueServeur";
-import { estResponsable, estSaLigne, refusSaisieDepartement, type CompteBudget } from "@/lib/budgetPortee";
+import { estResponsable, estSaLigne, refusSaisieDepartement, saisieOuverte, type CompteBudget } from "@/lib/budgetPortee";
 import { CategorieDepense } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { sendBudgetCollectifRappel } from "@/lib/email/demandeBudget";
@@ -77,6 +78,51 @@ export async function preparateurs(db: Db): Promise<string[]> {
 async function recalculerMontant(db: Db, demandeBudgetId: string) {
   const lignes = await db.demandeBudgetLigne.findMany({ where: { demandeBudgetId, statutValidation: { not: StatutLigneBudget.RETIREE } }, select: { montant: true } });
   await db.demandeBudget.update({ where: { id: demandeBudgetId }, data: { montantTotal: lignes.reduce((s, l) => s + Number(l.montant), 0) } });
+}
+
+/**
+ * Un budget collectif revient en préparation avec ses lignes, leurs auteurs et leurs discussions :
+ * - `rejet` (motif) : rejeté par la direction. Les lignes déjà décidées sont à décider de nouveau,
+ *   celles à corriger le restent, l'ancien scan signé ne vaut plus, et une date limite de saisie passée
+ *   est retirée pour que les départements puissent corriger ;
+ * - sinon : rouvert par le comptable (aucune ligne décidée, ou budget rejeté).
+ */
+export async function retourEnPreparation(db: Db, c: { email: string; name: string | null }, id: string, opts: { rejet?: string; details?: string }) {
+  const b = await db.demandeBudget.findUniqueOrThrow({ where: { id }, select: { dateLimiteSaisie: true } });
+  const auteur = { auteurEmail: c.email, auteurNom: c.name };
+  const remiseAZero = { montantAccorde: null, decideParEmail: null, decideAt: null, motifDecision: null };
+  await db.demandeBudgetLigne.updateMany({
+    where: { demandeBudgetId: id, statutValidation: { in: [StatutLigneBudget.ACCORDEE, StatutLigneBudget.EN_ATTENTE] } },
+    data: { statutValidation: StatutLigneBudget.EN_ATTENTE, ...remiseAZero },
+  });
+  const scans = await annulerScansSignes(db, id);
+  const dateRetiree = !saisieOuverte(b);
+  await db.demandeBudget.update({
+    where: { id },
+    data: {
+      statut: StatutDemandeBudget.EN_PREPARATION,
+      soumiseAt: null,
+      pretASoumettreAt: null,
+      validatedByEmail: null,
+      validatedAt: null,
+      ...(opts.rejet ? { rejectionReason: opts.rejet } : {}),
+      ...(dateRetiree ? { dateLimiteSaisie: null, rappelSaisieEnvoyeAt: null } : {}),
+    },
+  });
+  await recalculerMontant(db, id);
+  if (opts.rejet) await logBudget(db, { demandeBudgetId: id, action: ActionBudget.REJET, ...auteur, details: opts.rejet });
+  await logBudget(db, {
+    demandeBudgetId: id,
+    action: ActionBudget.PREPARATION_ROUVERTE,
+    ...auteur,
+    details: [
+      opts.details ?? "Budget rejeté : retour en préparation, chaque département corrige ses lignes",
+      dateRetiree ? "date limite de saisie (passée) retirée" : null,
+      scans > 0 ? "l'ancien budget signé ne vaut plus, il est gardé comme simple document" : null,
+    ].filter(Boolean).join(" — "),
+  });
+  await refuserDemandesLignesEnAttente(db, id, c.email, "Budget revenu en préparation : ajoutez la ligne directement");
+  return db.demandeBudget.findUniqueOrThrow({ where: { id }, include: { lignes: true } });
 }
 
 // ── Ouverture ─────────────────────────────────────────────────────────────────────────────────
@@ -206,6 +252,8 @@ export type ActionPreparation = z.infer<typeof actionSchema>;
 export type SuiteNotification =
   | { type: "invitation"; departementIds: string[]; noms: string[] }
   | { type: "correction"; ligneId: string; retiree: boolean; motif: string }
+  | { type: "corrigee"; ligneId: string }
+  | { type: "lot"; suites: Exclude<SuiteNotification, null>[] }
   | { type: "pret" }
   | { type: "soumise" }
   | null;
@@ -247,16 +295,18 @@ export async function appliquerActionPreparation(db: Db, c: CompteCollectif, id:
       exigerPreparation();
       const nom = (op: OperationLigne) =>
         op.action === "supprimerLigne" ? b.lignes.find((l) => l.id === op.ligneId)?.designation ?? "ligne" : op.ligne.designation || "nouvelle ligne";
+      const suites: Exclude<SuiteNotification, null>[] = [];
       for (const op of a.operations) {
         try {
-          await appliquerActionPreparation(db, c, id, op);
+          const r = await appliquerActionPreparation(db, c, id, op);
+          if (r.suite) suites.push(r.suite);
         } catch (e) {
           if (e instanceof BudgetCollectifError) throw new BudgetCollectifError(`« ${nom(op)} » : ${e.message}`, e.status);
           throw e;
         }
       }
       const n = a.operations.length;
-      return { suite: null, message: n === 1 ? "Modification enregistrée." : `${n} modifications enregistrées.` };
+      return { suite: suites.length > 0 ? { type: "lot", suites } : null, message: n === 1 ? "Modification enregistrée." : `${n} modifications enregistrées.` };
     }
 
     case "ajouterLigne":
@@ -305,7 +355,7 @@ export async function appliquerActionPreparation(db: Db, c: CompteCollectif, id:
         montant: a.ligne.montant,
         details: `${l.designation} (${fcfa(Number(l.montant))}) → ${a.ligne.designation} (${fcfa(a.ligne.montant)})`,
       });
-      return { suite: null, message: corrigee ? "Ligne corrigée." : "Ligne modifiée." };
+      return { suite: corrigee ? { type: "corrigee", ligneId: l.id } : null, message: corrigee ? "Ligne corrigée." : "Ligne modifiée." };
     }
 
     case "supprimerLigne": {
@@ -314,6 +364,23 @@ export async function appliquerActionPreparation(db: Db, c: CompteCollectif, id:
       const refus = l.departementId ? refusSaisieDepartement(c, b, l.departementId) : "Ligne sans département.";
       if (refus) throw new BudgetCollectifError(refus, 403);
       if (!saLigne(l)) throw new BudgetCollectifError("Retirez la ligne d'un département avec un motif (« Retirer »).", 403);
+      if (l.statutValidation === StatutLigneBudget.RETIREE) throw new BudgetCollectifError("Cette ligne est déjà retirée.");
+      // Ligne qui a une trace à garder (discussion, bon de commande, facture, dépense annulée) : elle reste,
+      // barrée et hors total, au lieu d'être effacée.
+      const trace = await db.demandeBudgetLigne.findUniqueOrThrow({
+        where: { id: l.id },
+        select: { _count: { select: { commentaires: true, commandes: true, facturesPrestataires: true, depenses: true, depassements: true } } },
+      });
+      if (Object.values(trace._count).some((n) => n > 0)) {
+        const motif = "Supprimée par son département pendant la préparation";
+        await db.demandeBudgetLigne.update({
+          where: { id: l.id },
+          data: { statutValidation: StatutLigneBudget.RETIREE, motifDecision: motif, decideParEmail: c.email, decideAt: new Date(), montantAccorde: null },
+        });
+        await recalculerMontant(db, id);
+        await logBudget(db, { demandeBudgetId: id, action: ActionBudget.LIGNE_RETIREE, ...auteur, montant: Number(l.montant), details: `${l.designation} — supprimée par son département pendant la préparation (gardée pour sa discussion ou ses pièces)` });
+        return { suite: { type: "correction", ligneId: l.id, retiree: true, motif }, message: "Ligne retirée : elle reste visible, barrée, avec sa discussion." };
+      }
       // Ses documents justificatifs partent avec elle (ils ne justifient plus rien).
       const docs = await db.demandeBudgetAttachment.findMany({ where: { ligneId: l.id }, select: { fileName: true } });
       await db.demandeBudgetAttachment.deleteMany({ where: { ligneId: l.id } });
@@ -394,6 +461,10 @@ export async function appliquerActionPreparation(db: Db, c: CompteCollectif, id:
         data: { statutValidation: retiree ? StatutLigneBudget.RETIREE : StatutLigneBudget.A_CORRIGER, motifDecision: a.motif, decideParEmail: c.email, decideAt: new Date(), montantAccorde: null },
       });
       if (retiree) await recalculerMontant(db, id);
+      // Le motif s'ajoute à la discussion de la ligne : chacun peut y répondre.
+      await db.budgetCommentaire.create({
+        data: { demandeBudgetId: id, ligneId: l.id, ...auteur, contenu: `${retiree ? PREFIXES_DISCUSSION.RETRAIT : PREFIXES_DISCUSSION.CORRECTION}${a.motif}` },
+      });
       await logBudget(db, {
         demandeBudgetId: id,
         action: retiree ? ActionBudget.LIGNE_RETIREE : ActionBudget.LIGNE_A_CORRIGER,
@@ -422,7 +493,7 @@ export async function appliquerActionPreparation(db: Db, c: CompteCollectif, id:
         where: { demandeBudgetId: id, statutValidation: { not: StatutLigneBudget.RETIREE } },
         data: { statutValidation: StatutLigneBudget.EN_ATTENTE, montantAccorde: null, decideParEmail: null, decideAt: null },
       });
-      await db.demandeBudget.update({ where: { id }, data: { statut: StatutDemandeBudget.SOUMISE, soumiseAt: new Date(), montantTotal: total, modePaiement: principal } });
+      await db.demandeBudget.update({ where: { id }, data: { statut: StatutDemandeBudget.SOUMISE, soumiseAt: new Date(), rejectionReason: null, montantTotal: total, modePaiement: principal } });
       const nbDep = new Set(actives.map((l) => l.departementId)).size;
       await logBudget(db, { demandeBudgetId: id, action: ActionBudget.SOUMISSION, ...auteur, montant: total, details: `Soumis à la direction : ${actives.length} ligne(s), ${nbDep} département(s)` });
       return { suite: { type: "soumise" }, message: "Budget soumis à la direction." };
@@ -430,12 +501,20 @@ export async function appliquerActionPreparation(db: Db, c: CompteCollectif, id:
 
     case "rouvrir": {
       if (!c.preparer) throw new BudgetCollectifError("Réservé au comptable (droit « Préparer et soumettre les budgets collectifs »).", 403);
-      if (b.statut !== StatutDemandeBudget.SOUMISE) throw new BudgetCollectifError("Seul un budget soumis, pas encore décidé, peut être rouvert.");
+      // Rejeté : collectif rejeté avant le 2026-12-01, ou dont toutes les lignes ont été retirées.
+      if (b.statut === StatutDemandeBudget.REJETEE) {
+        const autre = b.type === TypeBudget.MENSUEL && b.periodeMois ? await mensuelDuMois(db, b.periodeMois) : null;
+        if (autre) throw new BudgetCollectifError(`Un autre budget mensuel existe déjà pour ce mois (${autre.numero}) : utilisez-le.`, 409);
+        await retourEnPreparation(db, c, id, { details: "Budget rejeté, rouvert en préparation" });
+        return { suite: null, message: "Préparation rouverte." };
+      }
+      if (b.statut !== StatutDemandeBudget.SOUMISE) throw new BudgetCollectifError("Seul un budget soumis pas encore décidé, ou rejeté, peut être rouvert.");
       if (b.lignes.some((l) => l.statutValidation !== StatutLigneBudget.EN_ATTENTE && l.statutValidation !== StatutLigneBudget.RETIREE)) {
-        throw new BudgetCollectifError("Une ligne a déjà été décidée par la direction : le budget ne se rouvre plus. Faites un budget ponctuel pour le département oublié.");
+        throw new BudgetCollectifError("Une ligne a déjà été décidée par la direction : le budget ne se rouvre plus. Pour une ligne oubliée, utilisez « Demander une nouvelle ligne » sur sa fiche.");
       }
       await db.demandeBudget.update({ where: { id }, data: { statut: StatutDemandeBudget.EN_PREPARATION, soumiseAt: null, pretASoumettreAt: null } });
       await logBudget(db, { demandeBudgetId: id, action: ActionBudget.PREPARATION_ROUVERTE, ...auteur, details: "Préparation rouverte (aucune ligne encore décidée)" });
+      await refuserDemandesLignesEnAttente(db, id, c.email, "Budget revenu en préparation : ajoutez la ligne directement");
       return { suite: null, message: "Préparation rouverte." };
     }
   }

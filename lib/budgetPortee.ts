@@ -104,6 +104,24 @@ export function refusSaisieDepartement(
   return null;
 }
 
+/** A saisi cette ligne (ligne ancienne sans auteur enregistré : le demandeur du budget). */
+export function estAuteurLigne(c: Pick<CompteBudget, "email">, b: BudgetVisible, l: LigneVisible): boolean {
+  return meme(l.ajouteeParEmail || b.requesterEmail, c.email);
+}
+
+/**
+ * Concerné par cette ligne : qui l'a saisie, son département (budget collectif), le demandeur et le
+ * responsable du budget. Il peut en discuter, la corriger si elle est renvoyée, et il est prévenu.
+ */
+export function estConcerneLigne(c: Pick<CompteBudget, "email" | "departementIds">, b: BudgetVisible, l: LigneVisible): boolean {
+  return (
+    meme(b.requesterEmail, c.email) ||
+    estResponsable(c, b) ||
+    meme(l.ajouteeParEmail, c.email) ||
+    (!!b.collectif && !!l.departementId && c.departementIds.includes(l.departementId))
+  );
+}
+
 /** Ligne « à soi » : de l'un de ses départements, ou saisie par soi (seules celles-là se modifient). */
 export function estSaLigne(c: Pick<CompteBudget, "email" | "departementIds">, l: LigneVisible): boolean {
   return (!!l.departementId && c.departementIds.includes(l.departementId)) || meme(l.ajouteeParEmail, c.email);

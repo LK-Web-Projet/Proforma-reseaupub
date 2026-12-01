@@ -1,4 +1,4 @@
-import { ActionBudget, Prisma, StatutDemandeBudget, StatutDepassement, StatutLigneBudget, TypeBudget } from "@prisma/client";
+import { ActionBudget, Prisma, StatutDemandeBudget, StatutDemandeLigne, StatutDepassement, StatutLigneBudget, TypeBudget } from "@prisma/client";
 
 type Db = Prisma.TransactionClient;
 
@@ -51,6 +51,16 @@ export async function getBudgetTotaux(db: Db, demandeBudgetId: string) {
 }
 
 /**
+ * Verrou sur le budget, à prendre AVANT de lire ses lignes pour recalculer son statut : sinon une
+ * décision ou une dépense simultanée pourrait refermer (VALIDEE, EN_COURS, PAYEE) un budget auquel une
+ * ligne à décider vient d'être ajoutée. NO KEY UPDATE : ne bloque pas les insertions liées au budget
+ * (dépenses, commentaires…), donc pas de blocage croisé entre deux dépenses.
+ */
+export async function verrouillerBudget(db: Db, demandeBudgetId: string) {
+  await db.$queryRaw`SELECT id FROM "DemandeBudget" WHERE id = ${demandeBudgetId} FOR NO KEY UPDATE`;
+}
+
+/**
  * Recalcule le statut d'un budget ouvert après une dépense, une annulation ou un dépassement :
  * PAYEE si toutes les lignes ACCORDÉES sont soldées, EN_COURS s'il reste au moins une dépense
  * active, sinon VALIDEE. Un budget clôturé (clotureeAt) n'est jamais rouvert ; les statuts hors
@@ -58,6 +68,7 @@ export async function getBudgetTotaux(db: Db, demandeBudgetId: string) {
  * tant que des lignes restent à décider) ne sont pas touchés.
  */
 export async function recalculerStatutBudget(db: Db, demandeBudgetId: string, opts: { datePaiement?: Date; nomReceveur?: string } = {}) {
+  await verrouillerBudget(db, demandeBudgetId);
   const demande = await db.demandeBudget.findUnique({ where: { id: demandeBudgetId }, include: { lignes: true } });
   if (!demande || demande.clotureeAt) return demande?.statut ?? null;
   const ouverts: StatutDemandeBudget[] = [StatutDemandeBudget.VALIDEE, StatutDemandeBudget.EN_COURS, StatutDemandeBudget.PAYEE];
@@ -117,12 +128,49 @@ export async function budgetSigneJoint(db: Db, demandeBudgetId: string): Promise
   return nb > 0;
 }
 
-/** Vrai si ce budget, encore en validation, attend son scan signé (type concerné et scan absent). */
-export async function signatureAttendue(db: Db, demande: { id: string; type: TypeBudget; statut: StatutDemandeBudget }): Promise<boolean> {
+type BudgetASigner = { id: string; type: TypeBudget; statut: StatutDemandeBudget; validatedAt: Date | null };
+
+/**
+ * Vrai si ce budget, encore en validation, attend son scan signé (type concerné et scan absent).
+ * Un budget déjà validé une fois (validatedAt), revenu en validation partielle pour une ligne ajoutée,
+ * n'est pas bloqué : seule la ligne ajoutée attend un nouveau scan (lignesASigner).
+ */
+export async function signatureAttendue(db: Db, demande: BudgetASigner): Promise<boolean> {
   const enValidation: StatutDemandeBudget[] = [StatutDemandeBudget.SOUMISE, StatutDemandeBudget.VALIDATION_PARTIELLE];
-  if (!enValidation.includes(demande.statut)) return false;
+  if (!enValidation.includes(demande.statut) || demande.validatedAt) return false;
   if (!(await typesBudgetSigneRequis(db)).includes(demande.type)) return false;
   return !(await budgetSigneJoint(db, demande.id));
+}
+
+/**
+ * Lignes ajoutées après la soumission (demande acceptée) et accordées, mais pas encore couvertes par un
+ * budget signé : ce type doit être signé et aucun scan n'a été joint APRÈS la décision sur la ligne.
+ * Elles ne sont pas dépensables ; les autres lignes du budget le restent.
+ */
+export async function lignesASigner(db: Db, demande: { id: string; type: TypeBudget }): Promise<Set<string>> {
+  const ajoutees = await db.demandeBudgetLigne.findMany({
+    where: { demandeBudgetId: demande.id, statutValidation: StatutLigneBudget.ACCORDEE, demandeAjout: { isNot: null } },
+    select: { id: true, decideAt: true },
+  });
+  if (ajoutees.length === 0 || !(await typesBudgetSigneRequis(db)).includes(demande.type)) return new Set();
+  const dernierScan = await db.demandeBudgetAttachment.findFirst({
+    where: { demandeBudgetId: demande.id, kind: "BUDGET_SIGNE", depenseId: null },
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true },
+  });
+  return new Set(ajoutees.filter((l) => !dernierScan || !l.decideAt || dernierScan.createdAt < l.decideAt).map((l) => l.id));
+}
+
+export const messageLigneASigner = (designation: string) =>
+  `La ligne « ${designation} » a été ajoutée après coup : imprimez le budget à jour, faites-le signer par la DG et joignez le nouveau scan. Aucune dépense n'est possible sur cette ligne avant.`;
+
+/**
+ * Au rejet d'un budget, l'ancien scan signé ne vaut plus : il est gardé comme simple document, et le
+ * budget corrigé doit être signé à nouveau.
+ */
+export async function annulerScansSignes(db: Db, demandeBudgetId: string): Promise<number> {
+  const r = await db.demandeBudgetAttachment.updateMany({ where: { demandeBudgetId, kind: "BUDGET_SIGNE", depenseId: null }, data: { kind: "AUTRE" } });
+  return r.count;
 }
 
 const STATUTS_DEPENSABLES: StatutDemandeBudget[] = [StatutDemandeBudget.VALIDEE, StatutDemandeBudget.EN_COURS, StatutDemandeBudget.VALIDATION_PARTIELLE];
@@ -130,16 +178,21 @@ const STATUTS_DEPENSABLES: StatutDemandeBudget[] = [StatutDemandeBudget.VALIDEE,
 /**
  * Le budget accepte-t-il des dépenses ? Statut ouvert (validé, en cours, ou partiellement validé
  * pour ses lignes accordées) ET scan signé joint s'il est exigé. `motif` explique le refus.
+ * Avec `ligne` : vérifie aussi que cette ligne n'attend pas un nouveau budget signé (lignesASigner).
  */
 export async function etatDepensable(
   db: Db,
-  demande: { id: string; numero: string; type: TypeBudget; statut: StatutDemandeBudget }
+  demande: BudgetASigner & { numero: string },
+  ligne?: { id: string; designation: string }
 ): Promise<{ depensable: boolean; motif: string | null }> {
   if (!STATUTS_DEPENSABLES.includes(demande.statut)) {
     return { depensable: false, motif: `Le budget ${demande.numero} n'est pas ouvert aux dépenses (il doit être validé et non clôturé).` };
   }
   if (await signatureAttendue(db, demande)) {
     return { depensable: false, motif: `Budget ${demande.numero} : ${MESSAGE_SIGNATURE_ATTENDUE}` };
+  }
+  if (ligne && (await lignesASigner(db, demande)).has(ligne.id)) {
+    return { depensable: false, motif: `Budget ${demande.numero} : ${messageLigneASigner(ligne.designation)}` };
   }
   return { depensable: true, motif: null };
 }
@@ -163,6 +216,8 @@ export type ResultatDecision = {
  * - aucune accordée → reste SOUMISE.
  * Appelée aussi quand le scan signé est joint (declencheur SIGNATURE) : c'est ce qui complète la
  * validation si toutes les lignes sont décidées.
+ * Budget déjà validé une fois, rouvert pour une ligne ajoutée : il redevient validé sans changer la date
+ * ni l'auteur de sa validation, et `devenuValide` reste faux (le budget n'est pas annoncé à nouveau).
  * Recalcule aussi montantTotal (demandé) = Σ montants demandés des lignes non retirées.
  */
 export async function majStatutApresDecision(
@@ -171,8 +226,10 @@ export async function majStatutApresDecision(
   auteur: { email: string; name?: string | null },
   opts: { declencheur?: "DECISION" | "SIGNATURE" } = {}
 ): Promise<ResultatDecision | null> {
+  await verrouillerBudget(db, demandeBudgetId);
   const demande = await db.demandeBudget.findUnique({ where: { id: demandeBudgetId }, include: { lignes: true } });
   if (!demande) return null;
+  const dejaValide = !!demande.validatedAt;
   const enDecision: StatutDemandeBudget[] = [StatutDemandeBudget.SOUMISE, StatutDemandeBudget.VALIDATION_PARTIELLE];
   if (!enDecision.includes(demande.statut)) return { statut: demande.statut, devenuValide: false, devenuRejete: false, signatureDemandee: null };
 
@@ -209,7 +266,7 @@ export async function majStatutApresDecision(
     const validateurEmail = derniereDecision?.decideParEmail ?? auteur.email;
     await db.demandeBudget.update({
       where: { id: demandeBudgetId },
-      data: { statut: StatutDemandeBudget.VALIDEE, montantTotal, validatedByEmail: validateurEmail, validatedAt: new Date() },
+      data: { statut: StatutDemandeBudget.VALIDEE, montantTotal, ...(dejaValide ? {} : { validatedByEmail: validateurEmail, validatedAt: new Date() }) },
     });
     const totaux = await getBudgetTotaux(db, demandeBudgetId);
     await logBudget(db, {
@@ -219,11 +276,11 @@ export async function majStatutApresDecision(
       auteurNom: auteur.name,
       montant: totaux.plafond,
       details:
-        (opts.declencheur === "SIGNATURE" ? "Budget signé joint — validation complète. " : "Toutes les lignes sont décidées — ") +
+        (dejaValide ? "Ligne(s) ajoutée(s) décidée(s) — " : opts.declencheur === "SIGNATURE" ? "Budget signé joint — validation complète. " : "Toutes les lignes sont décidées — ") +
         `accordé ${totaux.plafond.toLocaleString("fr-FR")} FCFA sur ${montantTotal.toLocaleString("fr-FR")} FCFA demandés`,
     });
     const statut = (await recalculerStatutBudget(db, demandeBudgetId)) ?? StatutDemandeBudget.VALIDEE;
-    return { statut, devenuValide: true, devenuRejete: false, signatureDemandee: null };
+    return { statut, devenuValide: !dejaValide, devenuRejete: false, signatureDemandee: null };
   }
 
   const statut = auMoinsUneAccordee ? StatutDemandeBudget.VALIDATION_PARTIELLE : StatutDemandeBudget.SOUMISE;
@@ -279,6 +336,18 @@ export async function refuserDepassementsEnAttente(db: Db, demandeBudgetId: stri
     });
   }
   return enAttente.length;
+}
+
+/**
+ * Demandes d'ajout de ligne encore en attente, devenues sans objet (budget clôturé, rejeté ou revenu en
+ * préparation) : refusées automatiquement, avec le motif.
+ */
+export async function refuserDemandesLignesEnAttente(db: Db, demandeBudgetId: string, auteurEmail: string, motif: string) {
+  const r = await db.budgetDemandeLigne.updateMany({
+    where: { demandeBudgetId, statut: StatutDemandeLigne.EN_ATTENTE },
+    data: { statut: StatutDemandeLigne.REFUSEE, decideParEmail: auteurEmail, decideAt: new Date(), motifRefus: motif },
+  });
+  return r.count;
 }
 
 /**
@@ -347,6 +416,7 @@ export async function cloturerBudgetsMensuelsEchus(db: Db, now = new Date()): Pr
       details: `Consommé ${consomme.toLocaleString("fr-FR")} / ${plafond.toLocaleString("fr-FR")} FCFA — reste figé : ${Math.max(plafond - consomme, 0).toLocaleString("fr-FR")} FCFA`,
     });
     await refuserDepassementsEnAttente(db, b.id, "système");
+    await refuserDemandesLignesEnAttente(db, b.id, "système", "Budget clôturé");
     await retirerLignesNonAccordees(db, b.id, "système");
     clotures.push(b.numero);
   }

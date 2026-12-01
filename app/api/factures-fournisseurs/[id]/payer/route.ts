@@ -126,10 +126,10 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
   if (a.ligne) {
     const l = await prisma.demandeBudgetLigne.findUniqueOrThrow({
       where: { id: a.ligne.id },
-      include: { demandeBudget: { select: { id: true, numero: true, type: true, statut: true, proformas: { select: { invoice: { select: { numero: true } } } } } } },
+      include: { demandeBudget: { select: { id: true, numero: true, type: true, statut: true, validatedAt: true, proformas: { select: { invoice: { select: { numero: true } } } } } } },
     });
     const d = await getLigneDisponible(prisma, l);
-    const etat = await etatDepensable(prisma, l.demandeBudget);
+    const etat = await etatDepensable(prisma, l.demandeBudget, l);
     if (!etat.depensable && etat.motif) a.blocages.push(etat.motif);
     ligne = {
       id: l.id,

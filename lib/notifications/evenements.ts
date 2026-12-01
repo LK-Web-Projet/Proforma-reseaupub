@@ -20,18 +20,26 @@ interface EvenementMeta {
   destinataires: string;
 }
 
+/** Jamais celui qui vient d'agir ; seulement ceux qui ont le droit de voir la ligne. */
+const PARTICIPANTS_LIGNE = "Auteur de la ligne (et son département), demandeur, comptables, valideurs et participants à la discussion";
+
 export const EVENEMENTS_NOTIFICATION = {
   BUDGET_SOUMIS: { groupe: "Budgets", libelle: "Budget soumis à validation", destinataires: "Valideurs compétents (selon le type et le plafond)" },
-  BUDGET_SIGNE_A_JOINDRE: { groupe: "Budgets", libelle: "Budget signé à joindre (lignes accordées)", destinataires: "Demandeur" },
-  BUDGET_VALIDE: { groupe: "Budgets", libelle: "Budget validé", destinataires: "Comptables" },
-  BUDGET_REJETE: { groupe: "Budgets", libelle: "Budget rejeté", destinataires: "Demandeur" },
+  BUDGET_SIGNE_A_JOINDRE: { groupe: "Budgets", libelle: "Budget signé à joindre (lignes accordées)", destinataires: "Demandeur et responsable" },
+  BUDGET_VALIDE: { groupe: "Budgets", libelle: "Budget validé", destinataires: "Comptables, valideurs et personnes concernées (chacun ses lignes)" },
+  BUDGET_REJETE: { groupe: "Budgets", libelle: "Budget rejeté", destinataires: "Demandeur, comptables, valideurs et personnes concernées (chacun ses lignes)" },
   BUDGET_COLLECTIF_INVITATION: { groupe: "Budgets", libelle: "Budget collectif : invitation à saisir ses lignes", destinataires: "Membres des départements invités" },
   BUDGET_COLLECTIF_RAPPEL: { groupe: "Budgets", libelle: "Budget collectif : date limite de saisie demain", destinataires: "Membres des départements invités" },
-  BUDGET_COLLECTIF_CORRECTION: { groupe: "Budgets", libelle: "Budget collectif : ligne à corriger ou retirée (préparation)", destinataires: "Membres du département de la ligne et son auteur" },
+  BUDGET_COLLECTIF_CORRECTION: { groupe: "Budgets", libelle: "Budget collectif : ligne à corriger ou retirée (préparation)", destinataires: "Auteur de la ligne, son département, comptables et participants à la discussion" },
   BUDGET_COLLECTIF_PRET: { groupe: "Budgets", libelle: "Budget collectif prêt à soumettre", destinataires: "Comptables (droit « Préparer et soumettre les budgets collectifs »)" },
-  LIGNE_A_CORRIGER: { groupe: "Budgets", libelle: "Ligne renvoyée en correction", destinataires: "Demandeur" },
-  LIGNE_CORRIGEE: { groupe: "Budgets", libelle: "Ligne corrigée, à revalider", destinataires: "Valideurs compétents" },
-  COMMENTAIRE_LIGNE: { groupe: "Budgets", libelle: "Commentaire sur une ligne", destinataires: "Demandeur" },
+  LIGNE_A_CORRIGER: { groupe: "Budgets", libelle: "Ligne renvoyée en correction", destinataires: PARTICIPANTS_LIGNE },
+  LIGNE_CORRIGEE: { groupe: "Budgets", libelle: "Ligne corrigée", destinataires: PARTICIPANTS_LIGNE },
+  LIGNE_RETIREE: { groupe: "Budgets", libelle: "Ligne retirée d'un budget soumis", destinataires: PARTICIPANTS_LIGNE },
+  LIGNE_REDUITE: { groupe: "Budgets", libelle: "Montant d'une ligne réduit", destinataires: PARTICIPANTS_LIGNE },
+  COMMENTAIRE_LIGNE: { groupe: "Budgets", libelle: "Commentaire ou réponse sur une ligne", destinataires: PARTICIPANTS_LIGNE },
+  LIGNE_MODIFICATION_DEMANDEE: { groupe: "Budgets", libelle: "Demande de modification d'une ligne soumise", destinataires: PARTICIPANTS_LIGNE },
+  LIGNE_AJOUT_DEMANDE: { groupe: "Budgets", libelle: "Nouvelle ligne demandée (budget soumis ou validé)", destinataires: PARTICIPANTS_LIGNE },
+  LIGNE_AJOUT_DECIDE: { groupe: "Budgets", libelle: "Nouvelle ligne ajoutée, accordée ou refusée", destinataires: PARTICIPANTS_LIGNE },
   DEPASSEMENT_DEMANDE: { groupe: "Budgets", libelle: "Demande de dépassement", destinataires: "Direction (valide les budgets mensuels)" },
   DEPASSEMENT_DECIDE: { groupe: "Budgets", libelle: "Dépassement approuvé ou refusé", destinataires: "Auteur du dépassement et demandeur" },
   ALERTE_CONSOMMATION: { groupe: "Budgets", libelle: "Ligne consommée à 80 % / 100 %", destinataires: "Demandeur et direction" },

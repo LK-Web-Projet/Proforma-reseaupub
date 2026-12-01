@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { useRouter } from 'next-nprogress-bar';
 import Link from 'next/link';
 import { LotPaiementDetail } from '@/components/depenses/LotPaiementDetail';
@@ -40,7 +40,9 @@ import { BudgetDepenseDialog, BudgetDepenseDialogLigne, type CommandeDeLigne, ty
 import { etatLiasse, NATURE_DEPENSE_LABELS } from '@/lib/commandeFournisseurLiasse';
 import { BudgetRattacherCard, type DepenseARattacher } from '@/components/budget/BudgetRattacherCard';
 import { BudgetJustificatifDialog } from '@/components/budget/BudgetJustificatifDialog';
-import { BudgetLigneCommentaires, BudgetCommentaire } from '@/components/budget/BudgetLigneCommentaires';
+import { BudgetLigneCommentaires, BudgetCommentaire, type DroitsLigneEcran } from '@/components/budget/BudgetLigneCommentaires';
+import { BudgetNouvellesLignesCard, type NouvelleLigneDemandee } from '@/components/budget/BudgetNouvellesLignesCard';
+import { modificationDemandee } from '@/lib/budgetDiscussionPrefixes';
 import { BudgetDepassementDialog, BudgetDepassementDialogLigne } from '@/components/budget/BudgetDepassementDialog';
 import { BudgetDepassementsCard, BudgetDepassement } from '@/components/budget/BudgetDepassementsCard';
 import { BudgetAnnulationDialog, BudgetAnnulationCible } from '@/components/budget/BudgetAnnulationDialog';
@@ -144,6 +146,10 @@ interface DemandeBudgetDetail {
     montantAccorde: number | null;
     decideParEmail: string | null;
     motifDecision: string | null;
+    /** Ce que ce compte peut faire sur la ligne, calculé par le serveur. */
+    droits: DroitsLigneEcran;
+    /** Ajoutée à un budget déjà signé : attend un nouveau scan signé avant toute dépense. */
+    aSigner: boolean;
     commandes: (CommandeDeLigne & { fournisseurId: string })[];
   }[];
   attachments: { id: string; kind: string; url: string; fileName: string; depenseId: string | null; ligneId?: string | null; ajouteParNom?: string | null; ajouteParEmail?: string | null }[];
@@ -153,6 +159,8 @@ interface DemandeBudgetDetail {
   commentaires: BudgetCommentaire[];
   depassements: BudgetDepassement[];
   historique: BudgetHistoriqueEntry[];
+  demandesLignes: NouvelleLigneDemandee[];
+  nouvelleLigne: { peutDemander: boolean; departementIds: string[] | null };
   depensesARattacher: DepenseARattacher[];
   facturesPrestataires: FacturePrestataire[];
   /** Scan du budget signé exigé pour ce type (Paramètres → Rôles). */
@@ -191,6 +199,10 @@ export default function DemandeBudgetDetailPage() {
   const params = useParams();
   const router = useRouter();
   const id = params.id as string;
+  // Lien d'une notification : ouvre la fiche sur la ligne (?ligne=) ou les nouvelles lignes (?demandes=1).
+  const searchParams = useSearchParams();
+  const ligneCiblee = searchParams.get('ligne');
+  const demandesCiblees = searchParams.get('demandes');
 
   const fetchDemande = useCallback(async () => {
     if (!id) return;
@@ -211,9 +223,17 @@ export default function DemandeBudgetDetailPage() {
     }
   }, [id]);
 
+  // Recharge aussi quand une notification renvoie vers une autre ligne de la fiche déjà ouverte.
   useEffect(() => {
     fetchDemande();
-  }, [fetchDemande]);
+  }, [fetchDemande, ligneCiblee, demandesCiblees]);
+
+  const budgetCharge = demande?.id;
+  useEffect(() => {
+    if (!budgetCharge || (!ligneCiblee && !demandesCiblees)) return;
+    const cible = ligneCiblee ? document.getElementById(`ligne-${ligneCiblee}`) : document.getElementById('nouvelles-lignes');
+    cible?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [budgetCharge, ligneCiblee, demandesCiblees]);
 
   // Notifie clairement l'auteur (et l'admin/comptable) du motif de refus dès l'ouverture
   // de la fiche, plutôt que de le laisser en bas de page — voir aussi le bloc dédié plus
@@ -404,7 +424,9 @@ export default function DemandeBudgetDetailPage() {
     [demande?.proformas]
   );
 
-  if (loading) {
+  // Squelette au premier chargement seulement : ensuite la fiche reste affichée pendant l'actualisation
+  // (sinon les lignes saisies mais pas encore enregistrées seraient perdues).
+  if (loading && demande?.id !== id) {
     return (
       <div className="max-w-5xl mx-auto space-y-6 animate-pulse">
         <div className="h-8 bg-gray-200 rounded w-1/3" />
@@ -446,17 +468,14 @@ export default function DemandeBudgetDetailPage() {
         ? "l'administrateur (montant au-dessus du plafond délégué)"
         : "l'Assistant-Direction ou l'administrateur";
 
-  // Validation ligne par ligne : qui décide (matrice ci-dessus) et qui corrige (demandeur ou comptable).
+  // Validation ligne par ligne : qui décide (matrice ci-dessus), qui renvoie en correction et qui corrige.
   const peutDeciderLignes = enValidation && peutValider;
-  // Budget collectif : chaque département corrige ses lignes (il ne voit que les siennes).
-  const peutCorrigerLignes = enValidation && (estDemandeur || role.canPay || (!!demande.collectif && !!demande.vuePartielle));
+  const peutCorrigerLignes = demande.lignes.some((l) => l.droits.corriger);
+  const peutRenvoyerLignes = demande.lignes.some((l) => l.droits.renvoyer);
   const lignesActives = demande.lignes.filter((l) => l.statutValidation !== 'RETIREE');
   const nbLignesEnAttente = lignesActives.filter((l) => l.statutValidation === 'EN_ATTENTE').length;
   const nbLignesACorriger = lignesActives.filter((l) => l.statutValidation === 'A_CORRIGER').length;
   const nbLignesAccordees = lignesActives.filter((l) => l.statutValidation === 'ACCORDEE').length;
-
-  const peutOuvrirCommentaire = role.canValidateMensuel || role.canPay;
-  const peutRepondreCommentaire = role.isImplique || estDemandeur;
 
   const totalConsomme = suiviLignes.reduce((s, l) => s + l.consomme, 0);
   const totalPlafond = suiviLignes.reduce((s, l) => s + l.plafond, 0);
@@ -476,7 +495,11 @@ export default function DemandeBudgetDetailPage() {
   // demandeur joint ensuite le scan ; tant qu'il manque, la validation n'est pas complète et
   // aucune dépense n'est possible (le serveur le refuse aussi).
   const budgetSigneJoint = demande.attachments.some((a) => !a.depenseId && a.kind === 'BUDGET_SIGNE');
-  const signatureAttendue = enValidation && !!demande.budgetSigneRequis && !budgetSigneJoint;
+  // Déjà validé une fois (rouvert pour une ligne ajoutée) : seule la ligne ajoutée attend un nouveau scan.
+  const dejaValide = enValidation && !!demande.validatedAt;
+  const signatureAttendue = enValidation && !dejaValide && !!demande.budgetSigneRequis && !budgetSigneJoint;
+  const lignesASigner = demande.lignes.filter((l) => l.aSigner);
+  const afficherActions = peutDeciderLignes || peutRenvoyerLignes || peutCorrigerLignes;
   // Comptable, ou accueil (petites dépenses en espèces, plafonnées).
   const peutEnregistrerDepense = budgetOuvert && (role.canPay || !!role.canPetiteDepense) && !estValideur && !signatureAttendue;
   const plafondPetiteDepense = !role.canPay && role.canPetiteDepense ? role.plafondPetiteDepense ?? 0 : null;
@@ -565,6 +588,16 @@ export default function DemandeBudgetDetailPage() {
         <PreparationBudgetCard demande={demande as unknown as BudgetPreparation} onChange={fetchDemande} />
       )}
 
+      {demande.statut === 'EN_PREPARATION' && demande.rejectionReason && (
+        <Card className="border-t-4 border-t-amber-500 shadow-sm">
+          <CardContent className="pt-6 text-sm">
+            <p className="font-medium text-amber-800">Budget rejeté, revenu en préparation</p>
+            <p className="text-amber-900 whitespace-pre-wrap"><strong>Motif :</strong> {demande.rejectionReason}</p>
+            <p className="text-muted-foreground mt-1">Chaque département corrige ses lignes, puis le comptable soumet le budget à nouveau.</p>
+          </CardContent>
+        </Card>
+      )}
+
       {demande.statut === 'REJETEE' && (
         <Card className="border-t-4 border-t-amber-500 shadow-sm">
           <CardHeader className="pb-3">
@@ -585,7 +618,8 @@ export default function DemandeBudgetDetailPage() {
                 </p>
               )}
             </div>
-            {(role.canPay || estDemandeur) && (
+            {demande.collectif && <p className="text-sm text-muted-foreground">Budget collectif : le comptable le rouvre en préparation (ci-dessus) pour que chaque département corrige ses lignes.</p>}
+            {(role.canPay || estDemandeur) && !demande.collectif && (
               <>
                 <p className="text-sm text-muted-foreground">
                   Vous pouvez modifier n&apos;importe quel élément de la demande (montants, produits, documents...) pour la rendre conforme, puis la soumettre à nouveau pour validation.
@@ -606,7 +640,7 @@ export default function DemandeBudgetDetailPage() {
             <div className="text-sm">
               <p className="font-medium text-amber-800">{nbLignesACorriger} ligne(s) à corriger</p>
               <p className="text-muted-foreground">
-                Le valideur a laissé un commentaire sur chacune. Modifiez-la (elle repartira en validation) ou retirez-la du budget.
+                Le motif est indiqué sur chacune, et vous pouvez y répondre. Modifiez-la (elle repartira en validation) ou retirez-la du budget.
                 {nbLignesAccordees > 0 && !signatureAttendue ? ' Les lignes déjà accordées sont utilisables dès maintenant.' : ''}
               </p>
             </div>
@@ -638,6 +672,26 @@ export default function DemandeBudgetDetailPage() {
         </Card>
       )}
 
+      {lignesASigner.length > 0 && !signatureAttendue && (
+        <Card className="border-2 border-red-500 bg-red-50 shadow-sm">
+          <CardContent className="pt-6 flex flex-col sm:flex-row sm:items-center gap-4">
+            <FileSignature className="h-6 w-6 text-red-600 shrink-0" />
+            <div className="text-sm flex-1">
+              <p className="font-semibold text-red-800">Nouveau budget signé à joindre</p>
+              <p className="text-red-900/80">
+                Ligne(s) ajoutée(s) : {lignesASigner.map((l) => l.designation).join(', ')}. Imprimez le budget à jour, faites-le signer par la Direction générale et joignez le
+                nouveau scan. <strong>Aucune dépense n&apos;est possible sur ces lignes avant</strong> ; les autres lignes restent utilisables.
+              </p>
+            </div>
+            {(role.isImplique || estDemandeur) && !demande.vuePartielle && (budgetOuvert || enValidation) && (
+              <Button size="sm" className="gap-2 shrink-0" onClick={() => ouvrirAjoutDocuments('BUDGET_SIGNE')}>
+                <Paperclip className="h-4 w-4" /> Joindre le budget signé
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       {enValidation && role.isImplique && (
         <Card className="border-t-4 border-t-green-500 shadow-sm">
           <CardHeader className="pb-3">
@@ -648,7 +702,7 @@ export default function DemandeBudgetDetailPage() {
             <p className="text-xs font-medium mt-1">
               {nbLignesAccordees} / {lignesActives.length} ligne(s) accordée(s)
               {nbLignesEnAttente > 0 ? ` · ${nbLignesEnAttente} en attente` : ''}
-              {nbLignesACorriger > 0 ? ` · ${nbLignesACorriger} en correction chez le demandeur` : ''}
+              {nbLignesACorriger > 0 ? ` · ${nbLignesACorriger} en correction` : ''}
             </p>
           </CardHeader>
           <CardContent>
@@ -657,14 +711,16 @@ export default function DemandeBudgetDetailPage() {
                 <Button
                   onClick={handleValider}
                   loading={isSubmitting} disabled={isSubmitting || nbLignesEnAttente === 0 || nbLignesACorriger > 0}
-                  title={nbLignesACorriger > 0 ? 'Des lignes attendent une correction du demandeur' : undefined}
+                  title={nbLignesACorriger > 0 ? 'Des lignes attendent une correction' : undefined}
                   className="gap-2 bg-green-600 hover:bg-green-700"
                 >
                   <CheckCircle2 className="h-4 w-4" /> Tout valider
                 </Button>
-                <Button variant="outline" onClick={() => setIsRejectOpen(true)} disabled={isSubmitting} className="gap-2 text-red-600 border-red-200 hover:bg-red-50">
-                  <XCircle className="h-4 w-4" /> Rejeter
-                </Button>
+                {!dejaValide && (
+                  <Button variant="outline" onClick={() => setIsRejectOpen(true)} disabled={isSubmitting} className="gap-2 text-red-600 border-red-200 hover:bg-red-50">
+                    <XCircle className="h-4 w-4" /> Rejeter
+                  </Button>
+                )}
               </div>
             ) : (
               <p className="text-sm text-muted-foreground">
@@ -797,12 +853,16 @@ export default function DemandeBudgetDetailPage() {
                 <TableHead className="text-right">Consommé</TableHead>
                 <TableHead className="text-right">Reste</TableHead>
                 <TableHead className="min-w-[140px]">Suivi</TableHead>
-                {(peutEnregistrerDepense || peutDemanderDepassement || peutDeciderLignes || peutCorrigerLignes) && <TableHead className="text-right pr-6">Action</TableHead>}
+                {(peutEnregistrerDepense || peutDemanderDepassement || afficherActions) && <TableHead className="text-right pr-6">Action</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
               {suiviLignes.map((l) => (
-                <TableRow key={l.id} className={cn('align-top', l.statutValidation === 'RETIREE' && 'opacity-60')}>
+                <TableRow
+                  key={l.id}
+                  id={`ligne-${l.id}`}
+                  className={cn('align-top', l.statutValidation === 'RETIREE' && 'opacity-60', l.id === ligneCiblee && 'bg-blue-50 outline outline-2 -outline-offset-2 outline-blue-300')}
+                >
                   <TableCell className="pl-6">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <button
@@ -861,6 +921,14 @@ export default function DemandeBudgetDetailPage() {
                           </Badge>
                         </button>
                       )}
+                      {l.aSigner && (
+                        <Badge variant="outline" className="h-5 px-1.5 text-[10px] font-medium border-red-300 bg-red-50 text-red-700" title="Ajoutée après coup : un nouveau budget signé doit être joint avant toute dépense">
+                          Budget signé à joindre
+                        </Badge>
+                      )}
+                      {enValidation && l.statutValidation === 'EN_ATTENTE' && modificationDemandee(l.commentaires) && (
+                        <Badge variant="outline" className="h-5 px-1.5 text-[10px] font-medium border-amber-300 bg-amber-50 text-amber-800">Modification demandée</Badge>
+                      )}
                       {l.commentaires.length > 0 && (
                         <Badge variant="secondary" className="h-5 px-1.5 gap-1 text-[10px]" title="Ligne commentée">
                           <MessageSquare className="h-3 w-3" /> {l.commentaires.length}
@@ -895,8 +963,8 @@ export default function DemandeBudgetDetailPage() {
                       demandeId={id}
                       ligneId={l.id}
                       commentaires={l.commentaires}
-                      peutOuvrir={peutOuvrirCommentaire}
-                      peutRepondre={peutRepondreCommentaire}
+                      peutEcrire={l.droits.commenter}
+                      peutDemanderModification={l.droits.demanderModification}
                       onAdded={fetchDemande}
                     />
                   </TableCell>
@@ -915,7 +983,7 @@ export default function DemandeBudgetDetailPage() {
                     <BudgetProgressBar consomme={l.consomme} prevu={l.plafond} compact />
                     {l.depassementEnAttente && <p className="text-[10px] text-orange-700 mt-1">Dépassement en attente</p>}
                   </TableCell>
-                  {(peutEnregistrerDepense || peutDemanderDepassement || peutDeciderLignes || peutCorrigerLignes) && (
+                  {(peutEnregistrerDepense || peutDemanderDepassement || afficherActions) && (
                     <TableCell className="text-right pr-6">
                       <div className="flex flex-col items-end gap-1">
                         {peutDeciderLignes && l.statutValidation === 'EN_ATTENTE' && (
@@ -931,12 +999,14 @@ export default function DemandeBudgetDetailPage() {
                             <Button size="sm" variant="ghost" className="gap-1 h-7 px-2 text-xs" onClick={() => setDecisionLigne({ id: l.id, designation: l.designation, montant: l.demandeLigne, mode: 'AJUSTER' })}>
                               <Scale className="h-3 w-3" /> Ajuster
                             </Button>
-                            <Button size="sm" variant="ghost" className="gap-1 h-7 px-2 text-xs text-amber-700" onClick={() => setDecisionLigne({ id: l.id, designation: l.designation, montant: l.demandeLigne, mode: 'CORRIGER' })}>
-                              <Pencil className="h-3 w-3" /> Demander une correction
-                            </Button>
                           </>
                         )}
-                        {peutCorrigerLignes && l.statutValidation === 'A_CORRIGER' && (
+                        {l.droits.renvoyer && (
+                          <Button size="sm" variant="ghost" className="gap-1 h-7 px-2 text-xs text-amber-700" onClick={() => setDecisionLigne({ id: l.id, designation: l.designation, montant: l.demandeLigne, mode: 'CORRIGER' })}>
+                            <Pencil className="h-3 w-3" /> Demander une correction
+                          </Button>
+                        )}
+                        {l.droits.corriger && (
                           <>
                             <Button size="sm" className="gap-1 bg-amber-600 hover:bg-amber-700" onClick={() => setCorrectionLigne({ id: l.id, designation: l.designation, categorie: l.categorie, modePaiement: l.modePaiement || demande.modePaiement, montant: l.demandeLigne, detail: l.detail, dateLimite: l.dateLimite, departementId: l.departementId, motifDecision: l.motifDecision, mode: 'MODIFIER' })}>
                               <Pencil className="h-3.5 w-3.5" /> Modifier la ligne
@@ -947,14 +1017,14 @@ export default function DemandeBudgetDetailPage() {
                           </>
                         )}
                         {/* Budget lié à une proforma : les dépenses se saisissent sur la proforma (un seul chemin). */}
-                        {peutEnregistrerDepense && l.statutValidation === 'ACCORDEE' && demande.proformas.length > 0 && (
+                        {peutEnregistrerDepense && l.statutValidation === 'ACCORDEE' && !l.aSigner && demande.proformas.length > 0 && (
                           <Button size="sm" variant="outline" className="gap-1" asChild>
                             <Link href={`/facture/${demande.proformas[0].invoice.id}?depense=${l.id}`} title="Les dépenses de cette campagne se saisissent sur sa proforma">
                               <Wallet className="h-3.5 w-3.5" /> Saisir sur la proforma
                             </Link>
                           </Button>
                         )}
-                        {peutEnregistrerDepense && l.statutValidation === 'ACCORDEE' && demande.proformas.length === 0 && (
+                        {peutEnregistrerDepense && l.statutValidation === 'ACCORDEE' && !l.aSigner && demande.proformas.length === 0 && (
                           <Button
                             size="sm"
                             variant="outline"
@@ -1056,10 +1126,18 @@ export default function DemandeBudgetDetailPage() {
       </Card>
       )}
 
+      <BudgetNouvellesLignesCard
+        demandeId={id}
+        demandes={demande.demandesLignes}
+        peutDemander={demande.nouvelleLigne.peutDemander}
+        departementIds={demande.nouvelleLigne.departementIds}
+        onChange={fetchDemande}
+      />
+
       <BudgetRattacherCard
         demandeId={id}
         depenses={demande.depensesARattacher ?? []}
-        lignes={suiviLignes.filter((l) => l.statutValidation === 'ACCORDEE').map((l) => ({ id: l.id, designation: l.designation, reste: l.reste }))}
+        lignes={suiviLignes.filter((l) => l.statutValidation === 'ACCORDEE' && !l.aSigner).map((l) => ({ id: l.id, designation: l.designation, reste: l.reste }))}
         peutRattacher={role.canPay && budgetOuvert}
         onSuccess={fetchDemande}
       />
@@ -1394,7 +1472,7 @@ export default function DemandeBudgetDetailPage() {
             <Button variant="outline" onClick={() => setIsRejetInfoOpen(false)}>
               Fermer
             </Button>
-            {(role.canPay || estDemandeur) && (
+            {(role.canPay || estDemandeur) && !demande.collectif && (
               <Button
                 onClick={() => router.push(`/budget/demandes/${id}/modifier`)}
                 className="gap-2 bg-amber-600 hover:bg-amber-700"

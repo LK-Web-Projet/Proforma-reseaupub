@@ -100,8 +100,9 @@ export async function controlerLigneBudget(
   if (!ligne) throw new DepenseError("Ligne de budget introuvable.");
   const demande = ligne.demandeBudget;
   if (opts.demandeBudgetId && demande.id !== opts.demandeBudgetId) throw new DepenseError("Cette ligne n'appartient pas à ce budget.");
-  // Budget ouvert, et budget signé joint s'il est exigé (lib/budgetSuivi.ts, etatDepensable).
-  const etat = await etatDepensable(tx, demande);
+  // Budget ouvert, et budget signé joint s'il est exigé — y compris après l'ajout de cette ligne à un
+  // budget déjà signé (lib/budgetSuivi.ts, etatDepensable).
+  const etat = await etatDepensable(tx, demande, ligne);
   if (!etat.depensable) throw new DepenseError(etat.motif!);
   if (isSameEmail(demande.validatedByEmail, opts.auteurEmail)) {
     throw new DepenseError("Vous avez validé ce budget : ses dépenses doivent être enregistrées par une autre personne (séparation des tâches).");

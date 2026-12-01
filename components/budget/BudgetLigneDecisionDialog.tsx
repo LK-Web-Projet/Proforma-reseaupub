@@ -21,7 +21,7 @@ export interface BudgetLigneDecisionCible {
 /**
  * Décision du valideur sur une ligne (validation ligne par ligne) :
  *  - AJUSTER : accorder un montant inférieur au demandé, avec motif ;
- *  - CORRIGER : renvoyer la ligne au demandeur avec un motif (il la modifiera ou la retirera).
+ *  - CORRIGER : renvoyer la ligne en correction avec un motif (aussi ouvert au comptable).
  * « Accorder » au montant demandé se fait directement depuis la fiche, sans ce dialogue.
  */
 export function BudgetLigneDecisionDialog({
@@ -67,7 +67,7 @@ export function BudgetLigneDecisionDialog({
         const err = await res.json();
         throw new Error(typeof err.error === 'string' ? err.error : 'Erreur lors de la décision.');
       }
-      toast.success(ligne.mode === 'CORRIGER' ? 'Ligne renvoyée au demandeur pour correction.' : 'Ligne accordée au montant ajusté.');
+      toast.success(ligne.mode === 'CORRIGER' ? 'Ligne renvoyée en correction : les personnes concernées sont prévenues.' : 'Ligne accordée au montant ajusté.');
       onSuccess();
       onClose();
     } catch (error) {
@@ -107,7 +107,7 @@ export function BudgetLigneDecisionDialog({
               />
               {ligne.mode === 'CORRIGER' && (
                 <p className="text-xs text-muted-foreground">
-                  Le demandeur pourra modifier la ligne (elle repartira en validation) ou la retirer du budget. Ce message ouvre aussi le fil de commentaires de la ligne.
+                  La personne qui a saisi la ligne (ou son département) pourra la modifier (elle repartira en validation) ou la retirer du budget. Ce message rejoint la discussion de la ligne, et ses participants sont prévenus.
                 </p>
               )}
             </div>

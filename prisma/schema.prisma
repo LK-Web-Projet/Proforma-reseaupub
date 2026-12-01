@@ -381,6 +381,7 @@ model Departement {
 
   lignesBudget   DemandeBudgetLigne[]
   budgetsInvites DemandeBudgetDepartement[]
+  demandesLignes BudgetDemandeLigne[]
   utilisateurs   UtilisateurDepartement[]
   prestataires   Fournisseur[]
   arrivees       FournisseurDepartementHistorique[] @relation("HistoriqueNouveauDepartement")
@@ -681,6 +682,13 @@ enum StatutDepassement {
   REJETE
 }
 
+// Demande d'ajout d'une ligne à un budget déjà soumis ou validé (BudgetDemandeLigne).
+enum StatutDemandeLigne {
+  EN_ATTENTE
+  ACCEPTEE
+  REFUSEE
+}
+
 // Journal d'audit d'un budget (BudgetHistorique.action).
 enum ActionBudget {
   CREATION
@@ -847,6 +855,8 @@ model DemandeBudget {
   commentaires BudgetCommentaire[]
   depassements BudgetDepassement[]
   historique   BudgetHistorique[]
+
+  demandesLignes BudgetDemandeLigne[]
 }
 
 // Départements invités à saisir leurs lignes dans un budget collectif.
@@ -911,6 +921,8 @@ model DemandeBudgetLigne {
   commandes            CommandeFournisseur[]
   facturesPrestataires FactureFournisseur[]
   documents            DemandeBudgetAttachment[]
+  // Ligne ajoutée après la soumission, à la suite d'une demande acceptée.
+  demandeAjout         BudgetDemandeLigne?
 
   @@index([departementId])
 }
@@ -983,6 +995,39 @@ model BudgetDepassement {
   ligne         DemandeBudgetLigne @relation(fields: [ligneId], references: [id], onDelete: Cascade)
 }
 
+// Demande d'ajout d'une ligne oubliée, sur un budget déjà soumis ou validé. Acceptée par le comptable
+// ou l'administrateur (jamais par son auteur) : la ligne est alors créée (ligneId) EN_ATTENTE et son
+// montant est décidé par le valideur habituel. Si ce type de budget doit être signé, la ligne n'est
+// dépensable qu'avec un scan signé joint APRÈS sa décision (lib/budgetSuivi.ts, lignesASigner).
+// Jamais supprimée : c'est aussi la trace de qui a demandé et qui a accepté ou refusé.
+model BudgetDemandeLigne {
+  id              String             @id @default(uuid())
+  demandeBudgetId String
+  designation     String
+  montant         Decimal            @db.Decimal(12, 2)
+  categorie       CategorieDepense
+  modePaiement    String
+  departementId   String
+  detail          String?
+  dateLimite      DateTime?
+  motif           String
+  statut          StatutDemandeLigne @default(EN_ATTENTE)
+  demandeParEmail String
+  demandeParNom   String?
+  decideParEmail  String?
+  decideParNom    String?
+  decideAt        DateTime?
+  motifRefus      String?
+  ligneId         String?            @unique
+  createdAt       DateTime           @default(now())
+
+  demandeBudget DemandeBudget       @relation(fields: [demandeBudgetId], references: [id], onDelete: Cascade)
+  departement   Departement         @relation(fields: [departementId], references: [id])
+  ligne         DemandeBudgetLigne? @relation(fields: [ligneId], references: [id], onDelete: SetNull)
+
+  @@index([demandeBudgetId, statut])
+}
+
 // Journal d'audit : une ligne par action sur un budget (qui, quand, quoi). Jamais modifié.
 model BudgetHistorique {
   id              String       @id @default(uuid())
@@ -999,8 +1044,9 @@ model BudgetHistorique {
   @@index([demandeBudgetId, createdAt])
 }
 
-// Commentaire sur une ligne de budget. Un fil ne peut être ouvert que par un rôle
-// "canValidateBudgetMensuel" ou "canPayBudget" ; les autres ne peuvent que répondre.
+// Commentaire sur une ligne de budget, à toutes les étapes (préparation comprise). Ouvrir un fil et y
+// répondre : valideurs, comptable et personnes concernées par la ligne, si elles la voient
+// (lib/budgetDiscussion.ts, droitsLigne). Ni modifiable ni supprimable.
 model BudgetCommentaire {
   id              String             @id @default(uuid())
   demandeBudgetId String

@@ -2,13 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ActionBudget, CategorieDepense, StatutDemandeBudget, StatutLigneBudget } from "@prisma/client";
 import prisma from "@/lib/prisma";
-import { requireBudgetUser, isSameEmail } from "@/lib/budgetAuth";
+import { requireBudgetUser } from "@/lib/budgetAuth";
+import { droitsLigne, PREFIXES_DISCUSSION } from "@/lib/budgetDiscussion";
 import { logBudget, majStatutApresDecision } from "@/lib/budgetSuivi";
 import { toDateJour } from "@/lib/budgetSchema";
 import { erreurDepartementsLignes } from "@/lib/departementsServeur";
 import { codeMoyenSchema } from "@/lib/moyensPaiement";
 import { erreurMoyensPaiement } from "@/lib/moyensPaiementServeur";
-import { sendDemandeValideeNotification, sendLigneCorrigeeNotification, sendDemandeRejeteeNotification } from "@/lib/email/demandeBudget";
+import { sendDemandeValideeNotification, sendLigneCorrigeeNotification, sendLigneRetireeNotification, sendDemandeRejeteeNotification } from "@/lib/email/demandeBudget";
 
 class CorrectionError extends Error {}
 
@@ -32,13 +33,13 @@ const schema = z.discriminatedUnion("action", [
 ]);
 
 /**
- * PATCH /api/demandes-budget/[id]/lignes/[ligneId] — le demandeur (ou le comptable, même règle que
- * la re-soumission) traite une ligne renvoyée en correction (A_CORRIGER) :
- *  - MODIFIER : nouvelle désignation / catégorie / montant → la ligne repart en validation
- *    (EN_ATTENTE) et les valideurs compétents sont prévenus ;
+ * PATCH /api/demandes-budget/[id]/lignes/[ligneId] — une personne concernée par la ligne (auteur, son
+ * département dans un budget collectif, demandeur, responsable) ou le comptable traite une ligne
+ * renvoyée en correction (A_CORRIGER) :
+ *  - MODIFIER : nouvelle désignation / catégorie / montant → la ligne repart en validation (EN_ATTENTE) ;
  *  - RETIRER : la ligne sort du budget (conservée, barrée, hors totaux) — le budget peut alors
  *    passer entièrement validé.
- * Une réponse facultative est ajoutée au fil de commentaires de la ligne.
+ * Une réponse facultative est ajoutée à la discussion de la ligne ; tous ses participants sont prévenus.
  */
 export async function PATCH(
   request: NextRequest,
@@ -59,15 +60,6 @@ export async function PATCH(
     const { resultat, demande, designation } = await prisma.$transaction(async (tx) => {
       const demande = await tx.demandeBudget.findUnique({ where: { id }, include: { lignes: true } });
       if (!demande) throw new CorrectionError("Demande introuvable.");
-      // Budget collectif : le département de la ligne (ou qui l'a saisie) la corrige aussi.
-      const ligneCible = demande.lignes.find((l) => l.id === ligneId);
-      const sonDepartement =
-        demande.collectif &&
-        !!ligneCible &&
-        ((!!ligneCible.departementId && caps.departementIds.includes(ligneCible.departementId)) || isSameEmail(ligneCible.ajouteeParEmail ?? "", caps.email));
-      if (!isSameEmail(demande.requesterEmail, caps.email) && !isSameEmail(demande.responsableEmail ?? "", caps.email) && !caps.canPay && !sonDepartement) {
-        throw new CorrectionError("Seuls le demandeur, le département de la ligne (budget collectif) ou le comptable peuvent corriger cette ligne.");
-      }
       if (demande.statut !== StatutDemandeBudget.SOUMISE && demande.statut !== StatutDemandeBudget.VALIDATION_PARTIELLE) {
         throw new CorrectionError("Ce budget n'est plus en cours de validation.");
       }
@@ -77,6 +69,9 @@ export async function PATCH(
       const actuelle = await tx.demandeBudgetLigne.findUnique({ where: { id: ligne.id } });
       if (actuelle?.statutValidation !== StatutLigneBudget.A_CORRIGER) {
         throw new CorrectionError("Seule une ligne renvoyée en correction peut être modifiée ou retirée.");
+      }
+      if (!droitsLigne(caps, demande, actuelle).corriger) {
+        throw new CorrectionError("Seuls la personne qui a saisi la ligne, son département (budget collectif), le demandeur, le responsable ou le comptable peuvent la corriger.");
       }
 
       if (data.action === "MODIFIER") {
@@ -121,13 +116,14 @@ export async function PATCH(
           auteurEmail: caps.email,
           auteurNom: caps.name,
           montant: Number(ligne.montant),
-          details: `${ligne.designation} — retirée du budget par le demandeur`,
+          details: `${ligne.designation} — retirée du budget`,
         });
       }
 
       if (data.reponse) {
+        const contenu = data.action === "RETIRER" ? `${PREFIXES_DISCUSSION.RETRAIT}${data.reponse}` : data.reponse;
         await tx.budgetCommentaire.create({
-          data: { demandeBudgetId: id, ligneId: ligne.id, auteurEmail: caps.email, auteurNom: caps.name, contenu: data.reponse },
+          data: { demandeBudgetId: id, ligneId: ligne.id, auteurEmail: caps.email, auteurNom: caps.name, contenu },
         });
       }
 
@@ -136,16 +132,15 @@ export async function PATCH(
       return { resultat, demande: demandeAJour, designation: data.action === "MODIFIER" ? data.designation : ligne.designation };
     });
 
-    if (data.action === "MODIFIER") {
-      sendLigneCorrigeeNotification(demande, { designation, auteur: caps.name || caps.email }).catch((err) =>
-        console.error("Erreur lors de l'envoi de la notification de ligne corrigée:", err)
-      );
-    }
+    const prevenir = data.action === "MODIFIER" ? sendLigneCorrigeeNotification : sendLigneRetireeNotification;
+    prevenir(demande, { acteur: caps, ligneId, designation, reponse: data.reponse || undefined }).catch((err) =>
+      console.error("Erreur lors de l'envoi de la notification de ligne corrigée ou retirée:", err)
+    );
     if (resultat?.devenuValide) {
-      sendDemandeValideeNotification(demande).catch((err) => console.error("Erreur lors de l'envoi de la notification de validation:", err));
+      sendDemandeValideeNotification(demande, caps).catch((err) => console.error("Erreur lors de l'envoi de la notification de validation:", err));
     }
     if (resultat?.devenuRejete) {
-      sendDemandeRejeteeNotification(demande).catch((err) => console.error("Erreur lors de l'envoi de la notification de rejet:", err));
+      sendDemandeRejeteeNotification(demande, caps).catch((err) => console.error("Erreur lors de l'envoi de la notification de rejet:", err));
     }
 
     return NextResponse.json({ success: true, statut: resultat?.statut });

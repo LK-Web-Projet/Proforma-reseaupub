@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { requireBudgetUser } from "@/lib/budgetAuth";
-import { etatDepensable, getLigneDisponible } from "@/lib/budgetSuivi";
+import { etatDepensable, getLigneDisponible, lignesASigner, messageLigneASigner } from "@/lib/budgetSuivi";
 import { facturesPrestatairesPayables } from "@/lib/commandeFournisseurSuivi";
 
 const commandeSelect = {
@@ -40,6 +40,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
         numero: true,
         type: true,
         statut: true,
+        validatedAt: true,
         modePaiement: true,
         lignes: {
           where: { statutValidation: "ACCORDEE" },
@@ -52,10 +53,17 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     const budgetsAvecReste = [];
     for (const b of budgets) {
       // Budget ouvert ET budget signé joint s'il est exigé (sinon aucune ligne n'est proposée).
-      const { depensable, motif } = await etatDepensable(prisma, b);
+      const etat = await etatDepensable(prisma, b);
+      const { depensable } = etat;
+      let { motif } = etat;
       const lignes = [];
       if (depensable) {
+        // Lignes ajoutées après coup, en attente d'un nouveau budget signé : pas encore dépensables.
+        const aSigner = await lignesASigner(prisma, b);
+        const bloquees = b.lignes.filter((l) => aSigner.has(l.id));
+        if (bloquees.length > 0 && bloquees.length === b.lignes.length) motif = messageLigneASigner(bloquees.map((l) => l.designation).join(", "));
         for (const l of b.lignes) {
+          if (aSigner.has(l.id)) continue;
           const d = await getLigneDisponible(prisma, l);
           lignes.push({ id: l.id, designation: l.designation, modePaiement: l.modePaiement, reste: Math.max(d.reste, 0), commandes: l.commandes });
         }

@@ -2,12 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { requireBudgetUser } from "@/lib/budgetAuth";
 import { requirePage } from "@/lib/authz";
-import { actionSchema, appliquerActionPreparation, BudgetCollectifError, membresDepartements, preparateurs } from "@/lib/budgetCollectifServeur";
+import { actionSchema, appliquerActionPreparation, BudgetCollectifError, membresDepartements, preparateurs, type SuiteNotification } from "@/lib/budgetCollectifServeur";
 import {
   sendBudgetCollectifCorrection,
   sendBudgetCollectifInvitation,
   sendBudgetCollectifPret,
   sendDemandeSoumiseNotification,
+  sendLigneCorrigeeNotification,
 } from "@/lib/email/demandeBudget";
 
 /**
@@ -30,23 +31,26 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (suite) {
       const demande = await prisma.demandeBudget.findUniqueOrThrow({ where: { id }, include: { lignes: true } });
       const auteur = caps.name || caps.email;
-      const envoyer = async () => {
-        if (suite.type === "invitation") {
+      const envoyer = async (suite: Exclude<SuiteNotification, null>): Promise<void> => {
+        if (suite.type === "lot") {
+          // Un envoi qui échoue n'empêche pas les suivants.
+          for (const s of suite.suites) await envoyer(s).catch((err) => console.error("Erreur lors d'une notification du budget collectif :", err));
+        } else if (suite.type === "invitation") {
           const to = await membresDepartements(prisma, suite.departementIds, [caps.email]);
           await sendBudgetCollectifInvitation(demande, { to, departements: suite.noms, auteur });
         } else if (suite.type === "correction") {
           const ligne = demande.lignes.find((l) => l.id === suite.ligneId);
-          if (!ligne) return;
-          const membres = ligne.departementId ? await membresDepartements(prisma, [ligne.departementId], [caps.email]) : [];
-          const to = [...new Set([...membres, ...(ligne.ajouteeParEmail && ligne.ajouteeParEmail.toLowerCase() !== caps.email ? [ligne.ajouteeParEmail.toLowerCase()] : [])])];
-          await sendBudgetCollectifCorrection(demande, { to, ligne, retiree: suite.retiree, motif: suite.motif, auteur });
+          if (ligne) await sendBudgetCollectifCorrection(demande, { acteur: caps, ligneId: ligne.id, designation: ligne.designation, retiree: suite.retiree, motif: suite.motif });
+        } else if (suite.type === "corrigee") {
+          const ligne = demande.lignes.find((l) => l.id === suite.ligneId);
+          if (ligne) await sendLigneCorrigeeNotification(demande, { acteur: caps, ligneId: ligne.id, designation: ligne.designation });
         } else if (suite.type === "pret") {
           await sendBudgetCollectifPret(demande, { to: (await preparateurs(prisma)).filter((e) => e !== caps.email), auteur });
         } else if (suite.type === "soumise") {
           await sendDemandeSoumiseNotification(demande, caps.plafond);
         }
       };
-      envoyer().catch((err) => console.error("Erreur lors d'une notification du budget collectif :", err));
+      envoyer(suite).catch((err) => console.error("Erreur lors d'une notification du budget collectif :", err));
     }
     return NextResponse.json({ success: true, message });
   } catch (error) {

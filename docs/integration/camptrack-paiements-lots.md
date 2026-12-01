@@ -25,6 +25,8 @@ Réponse : `{ proformaId, aBudget, budgets[{ id, numero, statut }], lignes[{ id,
 | `aBudget: true`, `lignes` non vide | Liste **obligatoire**. Les lignes dont le `reste` est inférieur au total du lot sont désactivées |
 | `aBudget: true`, `lignes` vide | Budget pas encore validé, **budget signé pas encore joint**, ou budget clôturé : le paiement est bloqué |
 
+Depuis le 2026-12-01, une **ligne ajoutée après coup** à un budget qui doit être signé n'est renvoyée (et payable) qu'une fois un nouveau budget signé joint dans Proforma. Les autres lignes ne sont pas concernées, et le format des réponses ne change pas. Payer quand même cette ligne renvoie une erreur 400 « La ligne « … » a été ajoutée après coup… ».
+
 ## 2. Paiement d'un lot
 
 ```

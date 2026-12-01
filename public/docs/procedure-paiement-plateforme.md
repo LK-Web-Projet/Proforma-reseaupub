@@ -122,7 +122,7 @@ Plateforme | Budget **validé** : dépenses possibles sur les lignes accordées 
 ```
 
 1. **Le chef de projet crée le budget** (*Budget → Faire une demande*), type « Campagne », en le liant à **la** proforma du client (un budget n'a qu'**une seule** proforma). Pour chaque ligne, il indique la désignation, le **département** concerné (liste gérée dans *Prestataires → Départements* ; le total par département s'affiche sous le total du budget), la catégorie, le **moyen de paiement prévu** (liste gérée dans *Finance → Moyens de paiement*) et le montant. Le total par moyen de paiement s'affiche. Chaque ligne peut aussi recevoir, au choix, un **délai** (sa propre date limite : chaque service a ses échéances) et un **détail** (quantités, prix unitaires, fournisseur pressenti… via l'icône carnet de la ligne). Sur la fiche du budget, un clic sur la désignation d'une ligne ouvre sa fenêtre **Détail** ; un badge signale un délai proche (3 jours ou moins) ou dépassé.
-2. La **DG (ou le valideur) décide d'abord sur la plateforme**, ligne par ligne : **Accorder**, **Ajuster** (un montant plus bas, avec un motif) ou **Demander une correction**. Le bouton *Tout valider* accorde d'un coup toutes les lignes en attente. Le demandeur corrige ou retire les lignes renvoyées.
+2. La **DG (ou le valideur) décide d'abord sur la plateforme**, ligne par ligne : **Accorder**, **Ajuster** (un montant plus bas, avec un motif) ou **Demander une correction**. Le bouton *Tout valider* accorde d'un coup toutes les lignes en attente. La personne qui a saisi la ligne corrige ou retire les lignes renvoyées (voir *Discuter d'une ligne et la faire modifier*).
 3. Dès qu'une ligne est accordée, **le demandeur reçoit une notification** « Budget signé à joindre ». Sur la fiche du budget, la section **Budget signé à joindre** s'affiche **en rouge**.
 4. Le demandeur **imprime** le budget (bouton *Imprimer*), le fait **signer par la DG**, puis **joint le scan signé** (*Joindre le budget signé*).
 5. Le statut du budget :
@@ -135,7 +135,42 @@ Plateforme | Budget **validé** : dépenses possibles sur les lignes accordées 
 
 6. Si une ligne ne suffit plus, le comptable ou le demandeur fait une **demande de dépassement**, que la DG approuve. Sans cette approbation, aucune dépense ne peut dépasser le plafond.
 
-**Quels budgets doivent être signés ?** Par défaut, les budgets de **campagne** et les budgets **mensuels**. L'administrateur peut en ajouter ou en retirer dans **Paramètres → Rôles**, carte « Budget signé exigé ». Pour les types non cochés, le budget passe « Validé » dès que toutes les lignes sont décidées. Un budget déjà validé n'est jamais bloqué après coup.
+**Quels budgets doivent être signés ?** Par défaut, les budgets de **campagne** et les budgets **mensuels**. L'administrateur peut en ajouter ou en retirer dans **Paramètres → Rôles**, carte « Budget signé exigé ». Pour les types non cochés, le budget passe « Validé » dès que toutes les lignes sont décidées. Un budget déjà validé n'est jamais bloqué après coup (une **nouvelle ligne** ajoutée ensuite doit, elle, être couverte par un nouveau scan signé : voir plus bas).
+
+### Discuter d'une ligne et la faire modifier
+
+**Qui peut écrire ?** Sur chaque ligne, les trois profils peuvent **commencer** une discussion et **répondre**, à toutes les étapes (préparation, validation, ligne accordée) : l'administrateur ou le valideur, le comptable, et la personne qui a saisi la ligne. Dans un budget collectif, les collègues de son département aussi. Le demandeur et le responsable du budget peuvent également écrire. Il faut toujours avoir le droit de **voir** la ligne. Les messages ne se modifient pas et ne se suppriment pas.
+
+**Qui est prévenu ?** À chaque message, demande de correction, correction, réduction de montant ou retrait, **tous les autres participants** de la ligne, jamais celui qui vient d'agir. La notification ouvre directement la ligne ; l'e-mail ne montre que cette ligne, sans le total du budget. Pendant la préparation d'un budget collectif, l'administrateur n'est prévenu que s'il participe déjà à la discussion. Une ligne accordée au montant demandé n'envoie pas de message : un seul part quand tout le budget est **validé** ou **rejeté**, et chacun n'y voit que ses lignes. Les canaux (cloche, e-mail) se règlent dans *Paramètres → Notifications*.
+
+**Faire modifier une ligne soumise, pas encore accordée :**
+
+1. L'administrateur, le valideur ou le comptable clique **Demander une correction** (motif obligatoire). Le comptable ne peut pas le faire sur une ligne qu'il a saisie lui-même.
+2. La personne qui a saisi la ligne peut aussi cliquer **Demander à modifier** : l'administrateur et le comptable sont prévenus, et l'un d'eux doit renvoyer la ligne en correction pour qu'elle puisse la changer. Le badge « Modification demandée » reste affiché en attendant.
+3. La ligne renvoyée est **modifiée** (elle repart en validation) ou **retirée** du budget.
+
+**Une ligne accordée n'est plus modifiable**, mais on peut toujours en discuter. Pour augmenter son montant : demande de dépassement.
+
+**Budget rejeté :**
+
+- **collectif** : il revient **en préparation**, avec ses lignes, leurs auteurs et leurs discussions. Chaque département corrige ses lignes (une date limite de saisie déjà passée est retirée), puis le comptable soumet à nouveau ;
+- **individuel** : *Modifier et soumettre à nouveau*. Les lignes conservées gardent leur discussion ; les messages d'une ligne enlevée sont copiés dans l'historique.
+
+Dans les deux cas, l'ancien scan signé ne vaut plus : il est gardé comme simple document.
+
+### Ajouter une ligne oubliée
+
+Sur un budget **déjà soumis ou validé**, une dépense oubliée s'ajoute en deux étapes :
+
+1. **Demander** : sur la fiche du budget, encadré **Nouvelles lignes demandées → Demander une nouvelle ligne** (désignation, département, catégorie, montant, moyen de paiement et **motif**). Dans un budget collectif, chacun demande pour ses départements ; le demandeur, le responsable, le comptable et l'administrateur, pour tous. Dans un budget individuel : le demandeur, le comptable et l'administrateur.
+2. **Accepter l'ajout** : le comptable ou l'administrateur (ou le valideur du budget) ajoute la ligne, ou refuse avec un motif. **Personne n'accepte sa propre demande.**
+3. **Accorder le montant** : c'est toujours le **valideur habituel**, plafonds compris, et jamais la personne qui a demandé la ligne. S'il accepte lui-même la demande, il peut tout faire d'un clic : **Ajouter et accorder le montant**.
+
+Pendant ce temps, un budget déjà validé repasse en **« Validation partielle »** : ses autres lignes restent utilisables et il ne peut plus être rejeté en entier. Dès que la nouvelle ligne est décidée, il redevient validé.
+
+**Budget qui doit être signé :** la nouvelle ligne n'est utilisable (budget, proforma, CampTrack) qu'après un **nouveau scan signé**, joint après l'accord du montant. La fiche l'indique en rouge. Les autres lignes ne sont pas bloquées.
+
+On ne peut pas ajouter de ligne à un budget clôturé, ni à un budget mensuel dont le mois est terminé. À la clôture, les demandes en attente sont refusées d'office.
 
 ---
 
@@ -395,6 +430,8 @@ Ajout | *Ajouter le justificatif* : **Oui**, fichier protégé | vert
 | « Vous avez validé ce budget … séparation des tâches » | Une autre personne enregistre la dépense |
 | « Le budget … n'est pas ouvert aux dépenses » | Faire valider le budget, ou en créer un nouveau s'il est clôturé |
 | « Le budget signé n'est pas encore joint » | Le demandeur imprime le budget, le fait signer par la DG et joint le scan sur la fiche du budget |
+| « La ligne … a été ajoutée après coup » | Imprimer le budget à jour, le faire signer par la DG et joindre le nouveau scan. Les autres lignes restent utilisables |
+| « Ce budget a déjà été validé : il ne peut plus être rejeté » | Décider seulement la ligne ajoutée : accorder, ajuster ou demander une correction |
 
 ## Budget collectif (plusieurs départements)
 
@@ -414,12 +451,13 @@ Comptable | **Soumet à la direction** : la validation ligne par ligne commence 
   - Une **date limite de saisie** est facultative : un rappel part la veille ; après elle, seuls le responsable et le comptable peuvent encore saisir (une ligne renvoyée en correction se corrige toujours).
 - **Saisir** : sur la fiche du budget, encadré « Budget collectif en préparation », chaque département a son **tableau de lignes**, comme un budget ponctuel : on écrit directement dans les champs (désignation, catégorie, moyen de paiement, montant, délai, détail), **+ Ajouter une ligne** ajoute une rangée, et les **totaux se recalculent pendant la saisie** (département, total général, par moyen de paiement). Rien n'est envoyé tant qu'on n'a pas cliqué **Enregistrer** (tout ou rien) ; **Annuler** revient aux lignes enregistrées. Uniquement pour ses départements (*Paramètres → Utilisateurs*, colonne « Départements »), tant que le budget est en préparation.
 - **Justifier les prix** : le **trombone** d'une ligne enregistrée permet de joindre (ou retirer) un devis du fournisseur, une facture ou une autre pièce — jamais obligatoire. Le document est rattaché à la ligne : il est vu par ceux qui voient la ligne (son département, le comptable, le responsable), avec le nom de qui l'a joint. Supprimer la ligne pendant la préparation retire aussi ses documents.
+- **Discuter** : la **bulle** d'une ligne ouvre sa discussion (messages, motifs de correction ou de retrait). Écrire un message ne fait pas perdre les lignes pas encore enregistrées. Une ligne qui a une discussion n'est jamais effacée : supprimée, elle reste visible, **barrée**, hors du total.
 - **Qui voit quoi** :
   - le droit **Voir toutes les lignes de tous les départements** voit tout (au départ : ceux qui valident ou paient) ;
   - le responsable du budget et le comptable voient tout le budget ;
   - les autres voient **les lignes de leurs départements**, leur total et ce qui les concerne (décisions, dépenses, dépassements, commentaires).
 - **Vérifier et soumettre** (comptable) : *Correction* (le département corrige sa ligne) ou *Retirer* (avec un motif) ; il ne modifie pas lui-même la ligne d'un département. Puis **Soumettre à la direction**. Sur une campagne, le responsable peut signaler **« Prêt à soumettre »** au comptable.
-- **Département oublié** : tant qu'aucune ligne n'est décidée par la direction, le comptable peut **Rouvrir la préparation** ; ensuite, le département fait un budget ponctuel.
+- **Ligne ou département oublié** : tant qu'aucune ligne n'est décidée par la direction, le comptable peut **Rouvrir la préparation** (les demandes de nouvelle ligne en attente sont alors refusées d'office : on ajoute la ligne directement). Ensuite, on utilise **Demander une nouvelle ligne** ; pour un département qui n'est pas invité, c'est le comptable, le responsable ou l'administrateur qui la demande.
 - Le responsable (ou le comptable, ou l'administrateur) peut **transférer la responsabilité** du budget à un autre compte.
 
 ## Départements

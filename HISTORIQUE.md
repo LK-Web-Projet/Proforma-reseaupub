@@ -25,6 +25,47 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-01 — Budgets : discussion ouverte aux trois profils, notifications dans les deux sens, nouvelle ligne sur demande
+
+**Demande / Contexte**
+Quand l'administrateur commentait une ligne, la personne qui l'avait saisie ne pouvait pas répondre. Demandé : administrateur, comptable et auteur de la ligne commentent et répondent, demandent des modifications, et sont prévenus dans les deux sens. Choix de l'utilisateur : **1a** (prévenir l'auteur et son département), **2a** (les trois profils peuvent demander une modification avant l'accord), **3a** (ligne accordée : on discute, on ne modifie plus), **4a** (rejet : discussions et auteurs gardés, un budget collectif revient en préparation). Ajout : pouvoir **demander une nouvelle ligne** sur un budget déjà soumis ou validé, acceptée par le comptable ou l'administrateur.
+
+**Causes trouvées**
+- L'écran avait sa propre règle (valideurs, comptable, accueil, demandeur) et cachait la réponse à l'auteur de la ligne d'un budget collectif, alors que le serveur l'acceptait.
+- Les notifications partaient à la personne qui avait ouvert le budget, pas à l'auteur de la ligne ; les réponses, réductions et retraits ne prévenaient personne.
+- Les e-mails d'une ligne (et ceux d'invitation, de rappel et de correction des budgets collectifs) contenaient le total du budget, parfois toutes ses lignes.
+- L'envoi d'un commentaire acceptait un compte (accueil, valideur, comptable) qui ne voyait pas la ligne.
+- Soumettre à nouveau un budget rejeté recréait toutes ses lignes : discussions et auteurs perdus. L'ancien scan signé restait valable.
+- La fiche se rechargeait en entier après chaque action : un commentaire pendant la préparation aurait effacé les lignes pas encore enregistrées.
+
+**Modifications apportées**
+- **Une seule règle pour l'écran et le serveur** : `lib/budgetDiscussion.ts` (nouveau, `droitsLigne`) et `lib/budgetPortee.ts` (`estAuteurLigne`, `estConcerneLigne`). `GET /api/demandes-budget/[id]` envoie les droits de chaque ligne. `lib/budgetDiscussionPrefixes.ts` : débuts des messages ajoutés d'office.
+- **Discussion** (`BudgetLigneCommentaires.tsx`, route `commentaires`) : à toutes les étapes, aussi pendant la préparation (bulle sur chaque ligne, fenêtre de discussion). Les motifs de correction, de réduction et de retrait s'y ajoutent. Bouton **Demander à modifier** et badge « Modification demandée ».
+- **Corrections** (`lignes/[ligneId]/decider`, `lignes/[ligneId]`) : le comptable peut aussi renvoyer une ligne en correction, sauf la sienne ; il n'accorde toujours pas de montant. Le montant est relu sous verrou avant d'être accordé.
+- **Notifications** (`lib/budgetParticipants.ts`, nouveau ; `lib/email/demandeBudget.ts`) : tous les participants sauf celui qui agit, et seulement ceux qui voient la ligne. L'e-mail ne montre que la ligne concernée, sans le total ; le lien ouvre la ligne. Budget validé ou rejeté : un seul message par personne, avec ses lignes. Nouveaux événements réglables dans Paramètres → Notifications : ligne retirée, montant réduit, modification demandée, nouvelle ligne demandée, nouvelle ligne traitée. En préparation, l'administrateur n'est prévenu que s'il participe à la discussion (ou s'il est concerné par la ligne, ou seul à pouvoir préparer le budget).
+- **Rejet** (`rejeter`, `retourEnPreparation` dans `lib/budgetCollectifServeur.ts`, `resoumettre`) : le budget collectif revient en préparation (date limite passée retirée) ; s'il était déjà rejeté, le comptable le rouvre. Budget individuel : les lignes conservées sont mises à jour avec leur discussion et leur auteur ; les commentaires des lignes enlevées vont dans l'historique. Le scan signé devient un simple document. En préparation, une ligne qui a une discussion, un bon, une facture, une dépense ou un dépassement est barrée au lieu d'être effacée.
+- **Nouvelle ligne sur demande** : table `BudgetDemandeLigne` (migration `20261201100000_demandes_lignes_budget`, une table ajoutée, aucune colonne modifiée), `lib/budgetDemandeLigneServeur.ts`, routes `demandes-lignes` et `demandes-lignes/[id]/decider`, `BudgetNouvellesLignesCard.tsx`, compteur dans la liste des budgets.
+  - Le comptable, l'administrateur ou le valideur du budget accepte ou refuse, **jamais l'auteur de la demande**. Le valideur habituel accorde ensuite le montant (plafonds compris), jamais la personne qui a demandé la ligne, même avec « Tout valider ». Qui peut valider peut accepter et accorder d'un clic.
+  - Un budget déjà validé repasse en « Validation partielle » : ses autres lignes restent dépensables, même sans scan d'origine (anciens budgets). Il ne peut plus être rejeté en entier ; la date et l'auteur de sa validation ne changent pas, et il n'est pas annoncé une deuxième fois.
+  - **Budget signé** : `lignesASigner` (`lib/budgetSuivi.ts`) — la nouvelle ligne n'est dépensable (budget, proforma, avance, facture, rattachement, CampTrack) qu'avec un scan joint **après** l'accord de son montant.
+  - Impossible sur un budget clôturé, rejeté, en préparation (ajout direct), un ancien budget soldé sans suivi, ou un mensuel dont le mois est terminé. Les demandes en attente sont refusées d'office à la clôture, au rejet et au retour en préparation.
+  - Verrou sur le budget (`verrouillerBudget`) quand son statut est recalculé : une dépense simultanée ne referme pas un budget qui attend la décision sur une ligne.
+- Historique de la fiche : libellés lisibles pour les actions sur les lignes et la préparation. Guide et document d'intégration CampTrack à jour (aucun changement à faire dans CampTrack).
+
+**Erreurs rencontrées & solutions**
+- Commande trop longue pour Windows : rien n'a été exécuté, modifications refaites en plusieurs fichiers.
+- Un ancien budget validé sans scan aurait été bloqué en repassant en « Validation partielle » : un budget déjà validé n'attend plus le scan d'origine, seule la nouvelle ligne attend le nouveau.
+
+**Vérifications**
+- **127/127** avec les vraies routes, un compte fictif par profil, dans trois transactions annulées (47 + 53 + 27, dont une vérification « base intacte » par partie). E-mails interceptés pour contrôler destinataires et contenu : aucun envoyé. La migration n'a été appliquée que dans ces transactions.
+- tsc 0, eslint 0, `git diff --check` propre. Construction complète du site réussie (dossier séparé, configuration inchangée).
+
+**À tester / points d'attention**
+- **Lancer `pnpm prisma migrate deploy` AVANT d'ouvrir ou de mettre en ligne cette version** : sans la nouvelle table, les budgets et les paiements sur une ligne de budget renvoient une erreur.
+- Pas encore fait : contrôle à l'écran, envoi de vrais e-mails, actions vraiment simultanées (le verrou n'a pas été testé avec deux connexions).
+- Les lignes créées avant ce changement par un budget soumis à nouveau peuvent ne plus avoir d'auteur : dans un budget collectif, leur département peut tout de même répondre.
+- **Choix de l'utilisateur (2026-12-01), laissé tel quel** : un administrateur qui n'est pas le demandeur d'un budget collectif peut accorder une ligne **normale** qu'il a saisie lui-même. Ce n'est interdit que pour les nouvelles lignes demandées.
+
 ## 2026-11-30 (suite 2) — Paiement individuel CampTrack : protection contre le double paiement (côté Proforma)
 
 **Demande / Contexte**
