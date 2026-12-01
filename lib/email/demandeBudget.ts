@@ -4,6 +4,8 @@ import { notifier, texteBrut } from "@/lib/notifications/notifier";
 import type { EvenementNotification } from "@/lib/notifications/evenements";
 import { getBudgetRecipients, requiresValidationAdmin } from "@/lib/budgetAuth";
 import { getEntrepriseConfig } from "@/lib/entreprise";
+import { groupesBudget, participantsLigne } from "@/lib/budgetParticipants";
+import type { LigneVisible } from "@/lib/budgetPortee";
 
 const plafondDelegue = async () => Number((await getEntrepriseConfig()).plafondValidationDeleguee);
 
@@ -45,9 +47,9 @@ function buildLignesRows(lignes: DemandeBudgetForEmail["lignes"]) {
     .join("");
 }
 
-function buildBaseHtml(opts: { title: string; intro: string; demande: DemandeBudgetForEmail; footer?: string }) {
-  const { title, intro, demande, footer } = opts;
-  const url = `${getAppUrl()}/budget/demandes/${demande.id}`;
+function buildBaseHtml(opts: { title: string; intro: string; demande: DemandeBudgetForEmail; footer?: string; partiel?: boolean; lien: string }) {
+  const { title, intro, demande, footer, partiel } = opts;
+  const url = `${getAppUrl()}${opts.lien}`;
 
   return `
   <div style="font-family:'Segoe UI',Arial,sans-serif;background:#f4f6f8;padding:32px 0;">
@@ -79,7 +81,7 @@ function buildBaseHtml(opts: { title: string; intro: string; demande: DemandeBud
           </tr>
         </table>
 
-        <p style="margin:0 0 10px;color:#0f172a;font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;">Produits / Dépenses</p>
+        ${partiel && demande.lignes.length === 0 ? "" : `<p style="margin:0 0 10px;color:#0f172a;font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;">${partiel ? "Ligne(s) concernée(s)" : "Produits / Dépenses"}</p>
         <table style="width:100%;border-collapse:collapse;border:1px solid #eef0f3;border-radius:8px;overflow:hidden;">
           <thead>
             <tr style="background:#0f172a;">
@@ -90,13 +92,13 @@ function buildBaseHtml(opts: { title: string; intro: string; demande: DemandeBud
           <tbody>
             ${buildLignesRows(demande.lignes)}
           </tbody>
-          <tfoot>
+          ${partiel ? "" : `<tfoot>
             <tr style="background:#eef2ff;">
               <td style="padding:10px 14px;color:#4338ca;font-size:13px;font-weight:700;">Total</td>
               <td style="padding:10px 14px;color:#4338ca;font-size:13px;font-weight:700;text-align:right;">${new Intl.NumberFormat("fr-FR").format(Number(demande.montantTotal))} XOF</td>
             </tr>
-          </tfoot>
-        </table>
+          </tfoot>`}
+        </table>`}
 
         ${footer ? `<div style="margin-top:24px;padding:14px 18px;background:#fef2f2;border-radius:10px;border:1px solid #fecaca;">
           <p style="margin:0;color:#991b1b;font-size:13px;line-height:1.5;">${footer}</p>
@@ -118,21 +120,48 @@ function buildBaseHtml(opts: { title: string; intro: string; demande: DemandeBud
 /**
  * Notification d'un événement de budget (email et/ou cloche selon Paramètres > Notifications) :
  * même email qu'avant ; dans l'application, l'introduction en texte brut et un lien vers la fiche.
+ * `partiel` : destinataires qui ne voient pas tout le budget — l'email ne montre que `demande.lignes`
+ * (déjà filtrées par l'appelant), jamais le total du budget. `ancre` : endroit de la fiche à ouvrir.
  */
 async function notifierBudget(
   evenement: EvenementNotification,
   demande: DemandeBudgetForEmail,
-  opts: { to: string | string[]; cc?: string | string[]; subject: string; title: string; intro: string; footer?: string }
+  opts: { to: string | string[]; cc?: string | string[]; subject: string; title: string; intro: string; footer?: string; partiel?: boolean; ancre?: string }
 ) {
+  const lien = `/budget/demandes/${demande.id}${opts.ancre ? `?${opts.ancre}` : ""}`;
   await notifier(evenement, {
     to: opts.to,
     cc: opts.cc,
     subject: opts.subject,
-    html: buildBaseHtml({ title: opts.title, intro: opts.intro, demande, footer: opts.footer }),
+    html: buildBaseHtml({ title: opts.title, intro: opts.intro, demande, footer: opts.footer, partiel: opts.partiel, lien }),
     message: texteBrut(opts.footer ? `${opts.intro} — ${opts.footer}` : opts.intro),
-    lien: `/budget/demandes/${demande.id}`,
+    lien,
   });
 }
+
+/**
+ * Événement sur UNE ligne : prévient tous ses participants (personnes concernées, comptables, valideurs,
+ * auteurs de la discussion) sauf `acteur`, et ne montre que cette ligne. Le lien ouvre sa discussion.
+ */
+async function notifierLigne(
+  evenement: EvenementNotification,
+  demande: DemandeBudgetForEmail,
+  ligneId: string,
+  opts: { acteur: string; subject: string; title: string; intro: string; footer?: string }
+) {
+  const ligne = demande.lignes.find((l) => l.id === ligneId);
+  if (!ligne) return;
+  const to = await participantsLigne(demande, ligne, { acteur: opts.acteur, plafond: await plafondDelegue() });
+  if (to.length === 0) return;
+  await notifierBudget(evenement, { ...demande, lignes: [ligne] }, { ...opts, to, partiel: true, ancre: `ligne=${ligne.id}` });
+}
+
+/** Qui vient d'agir : son adresse (jamais prévenue de sa propre action) et le nom affiché. */
+export interface ActeurBudget {
+  email: string;
+  name: string | null;
+}
+const nomActeur = (a: ActeurBudget) => escapeHtml(a.name || a.email);
 
 const TYPE_LABELS: Record<string, string> = {
   MENSUEL: "budget mensuel",
@@ -170,6 +199,7 @@ export async function sendBudgetCollectifInvitation(demande: DemandeBudgetForEma
   if (opts.to.length === 0) return;
   const limite = dateFr(demande.dateLimiteSaisie);
   await notifierBudget("BUDGET_COLLECTIF_INVITATION", { ...demande, lignes: [] }, {
+    partiel: true,
     to: opts.to,
     subject: `Budget ${demande.numero} : saisissez les lignes de votre département`,
     title: "🗂️ Budget collectif à remplir",
@@ -182,6 +212,7 @@ export async function sendBudgetCollectifInvitation(demande: DemandeBudgetForEma
 export async function sendBudgetCollectifRappel(demande: DemandeBudgetForEmail, opts: { to: string[] }) {
   if (opts.to.length === 0) return;
   await notifierBudget("BUDGET_COLLECTIF_RAPPEL", { ...demande, lignes: [] }, {
+    partiel: true,
     to: opts.to,
     subject: `Budget ${demande.numero} : date limite de saisie demain`,
     title: "⏰ Date limite de saisie demain",
@@ -189,17 +220,16 @@ export async function sendBudgetCollectifRappel(demande: DemandeBudgetForEmail, 
   });
 }
 
-/** Le comptable demande une correction, ou retire une ligne, pendant la préparation. */
+/** Pendant la préparation : ligne à corriger (comptable), ou retirée (comptable, ou son département). */
 export async function sendBudgetCollectifCorrection(
   demande: DemandeBudgetForEmail,
-  opts: { to: string[]; ligne: DemandeBudgetForEmail["lignes"][number]; retiree: boolean; motif: string; auteur: string }
+  opts: { acteur: ActeurBudget; ligneId: string; designation: string; retiree: boolean; motif: string }
 ) {
-  if (opts.to.length === 0) return;
-  await notifierBudget("BUDGET_COLLECTIF_CORRECTION", { ...demande, lignes: [opts.ligne] }, {
-    to: opts.to,
-    subject: opts.retiree ? `Budget ${demande.numero} : une ligne de votre département a été retirée` : `Budget ${demande.numero} : ligne à corriger`,
+  await notifierLigne("BUDGET_COLLECTIF_CORRECTION", demande, opts.ligneId, {
+    acteur: opts.acteur.email,
+    subject: opts.retiree ? `Budget ${demande.numero} : une ligne a été retirée` : `Budget ${demande.numero} : ligne à corriger`,
     title: opts.retiree ? "➖ Ligne retirée du budget" : "✏️ Ligne à corriger",
-    intro: `${escapeHtml(opts.auteur)} ${opts.retiree ? "a retiré" : "demande de corriger"} la ligne « ${escapeHtml(opts.ligne.designation)} » du budget <strong>${escapeHtml(demande.numero)}</strong> : ${escapeHtml(opts.motif)}`,
+    intro: `<strong>${nomActeur(opts.acteur)}</strong> ${opts.retiree ? "a retiré" : "demande de corriger"} la ligne « ${escapeHtml(opts.designation)} » du budget <strong>${escapeHtml(demande.numero)}</strong> :<br/><em>${escapeHtml(opts.motif)}</em><br/>Vous pouvez répondre dans la discussion de la ligne.`,
   });
 }
 
@@ -214,15 +244,34 @@ export async function sendBudgetCollectifPret(demande: DemandeBudgetForEmail, op
   });
 }
 
-export async function sendDemandeValideeNotification(demande: DemandeBudgetForEmail) {
-  const recipients = await getBudgetRecipients("canPayBudget");
-  if (recipients.length === 0) return;
-  await notifierBudget("BUDGET_VALIDE", demande, {
-    to: recipients,
-    subject: `Demande de budget ${demande.numero} validée — à traiter`,
+/**
+ * Événement sur le budget ENTIER (validé, rejeté) : un seul message, à tous ses participants sauf
+ * `acteur`, chacun ne voyant que les lignes auxquelles il a accès.
+ */
+async function notifierBudgetEntier(
+  evenement: EvenementNotification,
+  demande: DemandeBudgetForEmail,
+  acteur: string,
+  message: (groupe: { comptable: boolean; complet: boolean }) => { subject: string; title: string; intro: string; footer?: string }
+) {
+  const groupes = await groupesBudget(demande, { acteur, plafond: await plafondDelegue() });
+  for (const g of groupes) {
+    const lignes = g.complet ? demande.lignes : demande.lignes.filter((l) => g.ligneIds.includes(l.id));
+    // Un envoi qui échoue n'empêche pas les autres groupes d'être prévenus.
+    await notifierBudget(evenement, { ...demande, lignes }, { ...message(g), to: g.emails, partiel: !g.complet }).catch((err) =>
+      console.error(`[notifications] Échec de l'envoi (${evenement}) :`, err)
+    );
+  }
+}
+
+/** Budget entièrement validé → comptables (à payer), valideurs et personnes concernées par ses lignes. */
+export async function sendDemandeValideeNotification(demande: DemandeBudgetForEmail, acteur: ActeurBudget) {
+  const parQui = demande.validatedByEmail ? ` par ${escapeHtml(demande.validatedByEmail)}` : "";
+  await notifierBudgetEntier("BUDGET_VALIDE", demande, acteur.email, (g) => ({
+    subject: g.comptable ? `Demande de budget ${demande.numero} validée — à traiter` : `Budget ${demande.numero} validé`,
     title: "✅ Demande de budget validée",
-    intro: `La demande de budget <strong>${escapeHtml(demande.numero)}</strong> a été validée${demande.validatedByEmail ? ` par ${escapeHtml(demande.validatedByEmail)}` : ""}. Vous pouvez désormais enregistrer les dépenses ligne par ligne.`,
-  });
+    intro: `La demande de budget <strong>${escapeHtml(demande.numero)}</strong> a été validée${parQui}.${g.comptable ? " Vous pouvez désormais enregistrer les dépenses ligne par ligne." : g.complet ? "" : " Voici le résultat pour les lignes qui vous concernent."}`,
+  }));
 }
 
 const fmt = (n: number) => `${new Intl.NumberFormat("fr-FR").format(n)} XOF`;
@@ -288,16 +337,42 @@ export async function sendDepenseAnnuleeNotification(
   });
 }
 
-/** Validation ligne par ligne : une ligne est renvoyée au demandeur pour correction. */
+/** Ligne renvoyée en correction par un valideur ou le comptable (budget soumis). */
 export async function sendLigneACorrigerNotification(
   demande: DemandeBudgetForEmail,
-  opts: { designation: string; motif: string; auteur: string }
+  opts: { acteur: ActeurBudget; ligneId: string; designation: string; motif: string }
 ) {
-  await notifierBudget("LIGNE_A_CORRIGER", demande, {
-    to: demande.requesterEmail,
+  await notifierLigne("LIGNE_A_CORRIGER", demande, opts.ligneId, {
+    acteur: opts.acteur.email,
     subject: `Budget ${demande.numero} : une ligne est à corriger`,
     title: "✏️ Ligne à corriger",
-    intro: `<strong>${escapeHtml(opts.auteur)}</strong> demande une correction sur la ligne « ${escapeHtml(opts.designation)} » :<br/><em>${escapeHtml(opts.motif)}</em><br/>Depuis la fiche du budget, modifiez la ligne (elle repartira en validation) ou retirez-la du budget. Les lignes déjà accordées restent utilisables.`,
+    intro: `<strong>${nomActeur(opts.acteur)}</strong> demande une correction sur la ligne « ${escapeHtml(opts.designation)} » :<br/><em>${escapeHtml(opts.motif)}</em><br/>La personne qui l'a saisie (ou son département) la modifie ou la retire depuis la fiche du budget ; chacun peut répondre dans la discussion de la ligne.`,
+  });
+}
+
+/** Montant accordé inférieur au montant demandé : le motif ouvre aussi la discussion de la ligne. */
+export async function sendLigneReduiteNotification(
+  demande: DemandeBudgetForEmail,
+  opts: { acteur: ActeurBudget; ligneId: string; designation: string; demande: number; accorde: number; motif: string }
+) {
+  await notifierLigne("LIGNE_REDUITE", demande, opts.ligneId, {
+    acteur: opts.acteur.email,
+    subject: `Budget ${demande.numero} : montant d'une ligne réduit`,
+    title: "⚖️ Montant réduit",
+    intro: `<strong>${nomActeur(opts.acteur)}</strong> a accordé <strong>${fmt(opts.accorde)}</strong> sur ${fmt(opts.demande)} demandés pour la ligne « ${escapeHtml(opts.designation)} » :<br/><em>${escapeHtml(opts.motif)}</em><br/>Vous pouvez répondre dans la discussion de la ligne.`,
+  });
+}
+
+/** Ligne renvoyée en correction, puis retirée du budget soumis. */
+export async function sendLigneRetireeNotification(
+  demande: DemandeBudgetForEmail,
+  opts: { acteur: ActeurBudget; ligneId: string; designation: string; reponse?: string }
+) {
+  await notifierLigne("LIGNE_RETIREE", demande, opts.ligneId, {
+    acteur: opts.acteur.email,
+    subject: `Budget ${demande.numero} : une ligne a été retirée`,
+    title: "➖ Ligne retirée du budget",
+    intro: `<strong>${nomActeur(opts.acteur)}</strong> a retiré la ligne « ${escapeHtml(opts.designation)} » du budget.${opts.reponse ? `<br/><em>${escapeHtml(opts.reponse)}</em>` : ""}`,
   });
 }
 
@@ -307,7 +382,7 @@ export async function sendLigneACorrigerNotification(
  */
 export async function sendBudgetSigneDemandeNotification(demande: DemandeBudgetForEmail, opts: { toutDecide: boolean }) {
   await notifierBudget("BUDGET_SIGNE_A_JOINDRE", demande, {
-    to: demande.requesterEmail,
+    to: [demande.requesterEmail, ...(demande.responsableEmail ? [demande.responsableEmail] : [])],
     subject: `Budget ${demande.numero} : joignez le budget signé`,
     title: "✍️ Budget signé à joindre",
     intro: opts.toutDecide
@@ -316,40 +391,129 @@ export async function sendBudgetSigneDemandeNotification(demande: DemandeBudgetF
   });
 }
 
-/** Validation ligne par ligne : une ligne corrigée par le demandeur repart en validation. */
-export async function sendLigneCorrigeeNotification(demande: DemandeBudgetForEmail, opts: { designation: string; auteur: string }) {
-  const recipients = await getBudgetRecipients(
-    requiresValidationAdmin(demande, await plafondDelegue()) ? "canValidateBudgetMensuel" : "canValidateBudget"
-  );
-  if (recipients.length === 0) return;
-  await notifierBudget("LIGNE_CORRIGEE", demande, {
-    to: recipients,
-    subject: `Budget ${demande.numero} : ligne corrigée, à valider`,
+/** Ligne corrigée : de nouveau à valider (budget soumis), ou à vérifier (budget en préparation). */
+export async function sendLigneCorrigeeNotification(
+  demande: DemandeBudgetForEmail,
+  opts: { acteur: ActeurBudget; ligneId: string; designation: string; reponse?: string }
+) {
+  const preparation = demande.statut === "EN_PREPARATION";
+  await notifierLigne("LIGNE_CORRIGEE", demande, opts.ligneId, {
+    acteur: opts.acteur.email,
+    subject: `Budget ${demande.numero} : ligne corrigée${preparation ? "" : ", à valider"}`,
     title: "🔁 Ligne corrigée",
-    intro: `<strong>${escapeHtml(opts.auteur)}</strong> a corrigé la ligne « ${escapeHtml(opts.designation)} ». Elle attend de nouveau votre validation.`,
+    intro: `<strong>${nomActeur(opts.acteur)}</strong> a corrigé la ligne « ${escapeHtml(opts.designation)} ».${opts.reponse ? `<br/><em>${escapeHtml(opts.reponse)}</em><br/>` : ""}${preparation ? "" : " Elle attend de nouveau la validation."}`,
   });
 }
 
-/** Prévient le demandeur qu'un commentaire a été ouvert sur une ligne de son budget. */
+/** Commentaire, réponse ou demande de modification → tous les participants de la ligne. */
 export async function sendCommentaireLigneNotification(
   demande: DemandeBudgetForEmail,
-  opts: { designation: string; auteur: string; contenu: string }
+  opts: { acteur: ActeurBudget; ligneId: string; designation: string; contenu: string; nature: "COMMENTAIRE" | "REPONSE" | "DEMANDE_MODIFICATION" }
 ) {
-  await notifierBudget("COMMENTAIRE_LIGNE", demande, {
-    to: demande.requesterEmail,
-    subject: `Commentaire sur votre demande de budget ${demande.numero}`,
-    title: "💬 Nouveau commentaire",
-    intro: `<strong>${escapeHtml(opts.auteur)}</strong> a commenté la ligne « ${escapeHtml(opts.designation)} » :<br/><em>${escapeHtml(opts.contenu)}</em><br/>Vous pouvez répondre depuis la fiche de la demande.`,
+  const textes = {
+    COMMENTAIRE: { sujet: "commentaire sur une ligne", titre: "💬 Nouveau commentaire", action: "a commenté la ligne", suite: "Vous pouvez répondre depuis la fiche du budget." },
+    REPONSE: { sujet: "réponse sur une ligne", titre: "💬 Nouvelle réponse", action: "a répondu sur la ligne", suite: "Vous pouvez répondre depuis la fiche du budget." },
+    DEMANDE_MODIFICATION: {
+      sujet: "demande de modification d'une ligne",
+      titre: "✋ Demande de modification",
+      action: "demande à modifier la ligne",
+      suite: "Pour l'accepter, le valideur ou le comptable renvoie la ligne en correction depuis la fiche du budget ; sinon, répondez dans la discussion.",
+    },
+  }[opts.nature];
+  await notifierLigne(opts.nature === "DEMANDE_MODIFICATION" ? "LIGNE_MODIFICATION_DEMANDEE" : "COMMENTAIRE_LIGNE", demande, opts.ligneId, {
+    acteur: opts.acteur.email,
+    subject: `Budget ${demande.numero} : ${textes.sujet}`,
+    title: textes.titre,
+    intro: `<strong>${nomActeur(opts.acteur)}</strong> ${textes.action} « ${escapeHtml(opts.designation)} » :<br/><em>${escapeHtml(opts.contenu)}</em><br/>${textes.suite}`,
   });
 }
 
-export async function sendDemandeRejeteeNotification(demande: DemandeBudgetForEmail) {
-  await notifierBudget("BUDGET_REJETE", demande, {
-    to: demande.requesterEmail,
+/**
+ * Budget rejeté → demandeur, responsable, personnes concernées par ses lignes, comptables et valideurs.
+ * Un budget collectif revient en préparation : chaque département corrige ses lignes.
+ */
+export async function sendDemandeRejeteeNotification(demande: DemandeBudgetForEmail, acteur: ActeurBudget) {
+  const suite =
+    demande.statut === "EN_PREPARATION"
+      ? " Il revient en préparation : chaque département corrige ses lignes, puis le comptable le soumet à nouveau."
+      : "";
+  await notifierBudgetEntier("BUDGET_REJETE", demande, acteur.email, () => ({
     subject: `Demande de budget ${demande.numero} rejetée`,
     title: "❌ Demande de budget rejetée",
-    intro: `Votre demande de budget <strong>${escapeHtml(demande.numero)}</strong> a été rejetée.`,
+    intro: `La demande de budget <strong>${escapeHtml(demande.numero)}</strong> a été rejetée.${suite}`,
     footer: demande.rejectionReason ? `Motif du rejet : ${escapeHtml(demande.rejectionReason)}` : undefined,
+  }));
+}
+
+// ── Nouvelle ligne demandée sur un budget soumis ou validé ───────────────────────────────────
+
+interface DemandeLigneNotifiee {
+  designation: string;
+  montant: unknown;
+  motif: string;
+  departementId: string;
+  demandeParEmail: string;
+  demandeParNom: string | null;
+}
+
+/** Participants d'une ligne demandée, pas encore créée : comme si elle était au budget. */
+const participantsDemandeLigne = async (demande: DemandeBudgetForEmail, d: DemandeLigneNotifiee, acteur: string) => {
+  const ligne: LigneVisible = { departementId: d.departementId, ajouteeParEmail: d.demandeParEmail };
+  return participantsLigne(demande, ligne, { acteur, plafond: await plafondDelegue() });
+};
+
+/** Demande d'ajout d'une ligne → comptables et valideurs (à décider), personnes concernées. */
+export async function sendDemandeLigneNotification(demande: DemandeBudgetForEmail, d: DemandeLigneNotifiee) {
+  const to = await participantsDemandeLigne(demande, d, d.demandeParEmail);
+  if (to.length === 0) return;
+  await notifierBudget("LIGNE_AJOUT_DEMANDE", { ...demande, lignes: [] }, {
+    to,
+    partiel: true,
+    ancre: "demandes=1",
+    subject: `Budget ${demande.numero} : nouvelle ligne demandée`,
+    title: "➕ Nouvelle ligne demandée",
+    intro: `<strong>${escapeHtml(d.demandeParNom || d.demandeParEmail)}</strong> demande d'ajouter la ligne « ${escapeHtml(d.designation)} » (<strong>${fmt(Number(d.montant))}</strong>) :<br/><em>${escapeHtml(d.motif)}</em><br/>Le comptable ou l'administrateur accepte ou refuse cette demande depuis la fiche du budget.`,
+  });
+}
+
+/** Réponse à une demande de ligne : refusée, ajoutée (montant à accorder) ou ajoutée et accordée. */
+export async function sendDemandeLigneDecisionNotification(
+  demande: DemandeBudgetForEmail,
+  d: DemandeLigneNotifiee,
+  opts: { acteur: ActeurBudget; ligneId: string | null; accordee: boolean; motifRefus?: string | null; aSigner: boolean }
+) {
+  const to = await participantsDemandeLigne(demande, d, opts.acteur.email);
+  if (to.length === 0) return;
+  const ligne = demande.lignes.find((l) => l.id === opts.ligneId);
+  const suite = opts.accordee
+    ? ` et en a accordé le montant.${opts.aSigner ? SUITE_LIGNE_A_SIGNER : " Elle est utilisable."}`
+    : ". Le valideur du budget doit maintenant en accorder le montant.";
+  await notifierBudget("LIGNE_AJOUT_DECIDE", { ...demande, lignes: ligne ? [ligne] : [] }, {
+    to,
+    partiel: true,
+    ancre: ligne ? `ligne=${ligne.id}` : "demandes=1",
+    subject: `Budget ${demande.numero} : nouvelle ligne ${ligne ? (opts.accordee ? "ajoutée et accordée" : "ajoutée, à valider") : "refusée"}`,
+    title: ligne ? "✅ Nouvelle ligne ajoutée" : "❌ Nouvelle ligne refusée",
+    intro: ligne
+      ? `<strong>${nomActeur(opts.acteur)}</strong> a ajouté la ligne « ${escapeHtml(d.designation)} » (${fmt(Number(d.montant))})${suite}`
+      : `<strong>${nomActeur(opts.acteur)}</strong> a refusé d'ajouter la ligne « ${escapeHtml(d.designation)} » (${fmt(Number(d.montant))}).`,
+    footer: !ligne && opts.motifRefus ? `Motif du refus : ${escapeHtml(opts.motifRefus)}` : undefined,
+  });
+}
+
+const SUITE_LIGNE_A_SIGNER =
+  " Avant toute dépense sur cette ligne, le budget à jour doit être imprimé, signé par la Direction générale et son scan joint. Les autres lignes restent utilisables.";
+
+/** Une ligne ajoutée sur demande vient d'être accordée par le valideur (après son ajout). */
+export async function sendLigneAjouteeAccordeeNotification(
+  demande: DemandeBudgetForEmail,
+  opts: { acteur: ActeurBudget; ligneId: string; designation: string; accorde: number; motif?: string; aSigner: boolean }
+) {
+  await notifierLigne("LIGNE_AJOUT_DECIDE", demande, opts.ligneId, {
+    acteur: opts.acteur.email,
+    subject: `Budget ${demande.numero} : ligne ajoutée accordée`,
+    title: "✅ Ligne ajoutée accordée",
+    intro: `<strong>${nomActeur(opts.acteur)}</strong> a accordé <strong>${fmt(opts.accorde)}</strong> pour la ligne ajoutée « ${escapeHtml(opts.designation)} ».${opts.motif ? `<br/><em>${escapeHtml(opts.motif)}</em><br/>` : ""}${opts.aSigner ? SUITE_LIGNE_A_SIGNER : " Elle est utilisable."}`,
   });
 }
 

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { AlertTriangle, CalendarClock, Check, Info, RotateCcw, Send, UserCog, Users, XCircle } from 'lucide-react';
@@ -14,6 +15,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { totauxParModePaiement } from '@/lib/budgetTypes';
 import { useMoyensPaiement } from '@/lib/useMoyensPaiement';
 import { LignesDepartementEditables, type EtatSection } from '@/components/budget/LignesDepartementEditables';
+import { DiscussionLigneDialog, type BudgetCommentaire, type DroitsLigneEcran } from '@/components/budget/BudgetLigneCommentaires';
 import { DocumentsLigneDialog, type DocumentLigne } from '@/components/budget/DocumentsLigneDialog';
 import { cn } from '@/lib/utils';
 
@@ -31,6 +33,8 @@ export interface LignePreparation {
   motifDecision: string | null;
   ajouteeParEmail?: string | null;
   ajouteeParNom?: string | null;
+  /** Ce que ce compte peut faire sur la ligne, calculé par le serveur. */
+  droits?: DroitsLigneEcran;
 }
 
 export interface BudgetPreparation {
@@ -48,6 +52,7 @@ export interface BudgetPreparation {
   lignes: LignePreparation[];
   /** Documents du budget ; ceux qui ont un `ligneId` justifient une ligne (joints pendant la préparation). */
   attachments?: DocumentLigne[];
+  commentaires?: BudgetCommentaire[];
   vuePartielle?: boolean;
   preparation?: {
     toutVoir: boolean;
@@ -92,6 +97,7 @@ export function PreparationBudgetCard({ demande, onChange }: { demande: BudgetPr
   const p = demande.preparation;
   const enPreparation = demande.statut === 'EN_PREPARATION';
   const [documentsDe, setDocumentsDe] = useState<{ ligne: LignePreparation; modifiable: boolean } | null>(null);
+  const [discussionDe, setDiscussionDe] = useState<string | null>(null);
   const [etats, setEtats] = useState<Record<string, EtatSection>>({});
   const { moyens } = useMoyensPaiement();
   const [dialogue, setDialogue] = useState<DialogueAction>(null);
@@ -126,6 +132,13 @@ export function PreparationBudgetCard({ demande, onChange }: { demande: BudgetPr
     window.addEventListener('beforeunload', prevenir);
     return () => window.removeEventListener('beforeunload', prevenir);
   }, [nonEnregistre]);
+  // Lien d'une notification (?ligne=) : ouvre la discussion de la ligne.
+  const ligneCiblee = useSearchParams().get('ligne');
+  useEffect(() => {
+    if (enPreparation && ligneCiblee) setDiscussionDe(ligneCiblee);
+  }, [enPreparation, ligneCiblee]);
+  const ligneDiscutee = demande.lignes.find((l) => l.id === discussionDe) ?? null;
+  const commentairesLigne = (ligneId: string) => (demande.commentaires ?? []).filter((c) => c.ligneId === ligneId);
   const documentsLigne = (ligneId: string) => (demande.attachments ?? []).filter((a) => a.ligneId === ligneId);
   const saisiePour = new Set(p?.departementsSaisie.map((d) => d.id) ?? []);
   // Modifiable par ce compte : sa ligne, non retirée, et saisie ouverte (une ligne à corriger le reste après la date limite).
@@ -202,7 +215,7 @@ export function PreparationBudgetCard({ demande, onChange }: { demande: BudgetPr
                 <Send className="h-4 w-4" /> Soumettre à la direction
               </Button>
             )}
-            {demande.statut === 'SOUMISE' && p.preparer && (
+            {(demande.statut === 'SOUMISE' || demande.statut === 'REJETEE') && p.preparer && (
               <Button size="sm" variant="outline" className="gap-1" onClick={() => void executer({ action: 'rouvrir' })} loading={envoi} disabled={envoi}>
                 <RotateCcw className="h-4 w-4" /> Rouvrir la préparation
               </Button>
@@ -238,6 +251,8 @@ export function PreparationBudgetCard({ demande, onChange }: { demande: BudgetPr
                 estModifiable={estModifiable}
                 peutCorriger={(l) => p.preparer && l.statutValidation !== 'RETIREE' && !saLigne(l)}
                 nbDocuments={(id) => documentsLigne(id).length}
+                nbCommentaires={(id) => commentairesLigne(id).length}
+                onDiscussion={(ligne) => setDiscussionDe(ligne.id)}
                 onDocuments={(ligne, modifiable) => setDocumentsDe({ ligne, modifiable })}
                 onCorrection={(ligne) => ouvrir({ type: 'correction', ligne })}
                 onRetirer={(ligne) => ouvrir({ type: 'retirerLigne', ligne })}
@@ -262,6 +277,15 @@ export function PreparationBudgetCard({ demande, onChange }: { demande: BudgetPr
           </div>
         </CardContent>
       )}
+
+      <DiscussionLigneDialog
+        demandeId={demande.id}
+        ligne={enPreparation ? ligneDiscutee : null}
+        commentaires={ligneDiscutee ? commentairesLigne(ligneDiscutee.id) : []}
+        peutEcrire={!!ligneDiscutee?.droits?.commenter}
+        onClose={() => setDiscussionDe(null)}
+        onAdded={onChange}
+      />
 
       <DocumentsLigneDialog
         budgetId={demande.id}

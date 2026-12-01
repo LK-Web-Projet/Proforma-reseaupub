@@ -40,6 +40,8 @@ import { ChampAutoHauteur } from '@/components/budget/ChampAutoHauteur';
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 
 interface Ligne {
+  /** Modification d'une demande rejetée : ligne existante, qui garde sa discussion et son auteur. */
+  id?: string;
   designation: string;
   // Département de la ligne (obligatoire) : id d'un département de la table Départements.
   departementId: string;
@@ -140,6 +142,8 @@ export interface DemandeBudgetInitialData {
   dateLimiteSouhaitee: string | null;
   proformaIds: string[];
   lignes: {
+    /** Modification : identifiant de la ligne, pour qu'elle garde sa discussion et son auteur. */
+    id?: string;
     designation: string;
     montant: number;
     departementId?: string | null;
@@ -241,6 +245,7 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
     });
     setLignes(
       initialData.lignes.map((l) => ({
+        id: mode === 'edit' ? l.id : undefined,
         designation: l.designation,
         departementId: l.departementId ?? l.departement?.id ?? '',
         montant: String(l.montant),
@@ -434,6 +439,7 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
         'lignes',
         JSON.stringify(
           lignesValides.map((l) => ({
+            id: l.id,
             designation: l.designation,
             departementId: l.departementId,
             montant: Number(l.montant),

@@ -31,6 +31,15 @@ const ACTION_META: Record<string, { label: string; dot: string }> = {
   DEPASSEMENT_APPROUVE: { label: 'Dépassement approuvé', dot: 'bg-green-500' },
   DEPASSEMENT_REJETE: { label: 'Dépassement refusé', dot: 'bg-red-500' },
   CLOTURE: { label: 'Budget clôturé', dot: 'bg-slate-700' },
+  LIGNE_ACCORDEE: { label: 'Ligne accordée', dot: 'bg-green-500' },
+  LIGNE_A_CORRIGER: { label: 'Ligne à corriger', dot: 'bg-amber-500' },
+  LIGNE_CORRIGEE: { label: 'Ligne corrigée', dot: 'bg-blue-500' },
+  LIGNE_RETIREE: { label: 'Ligne retirée', dot: 'bg-slate-400' },
+  LIGNE_AJOUTEE: { label: 'Ligne ajoutée', dot: 'bg-teal-500' },
+  LIGNE_MODIFIEE: { label: 'Ligne modifiée', dot: 'bg-slate-400' },
+  PREPARATION: { label: 'Préparation', dot: 'bg-violet-500' },
+  SOUMISSION: { label: 'Budget soumis à la direction', dot: 'bg-violet-500' },
+  PREPARATION_ROUVERTE: { label: 'Préparation rouverte', dot: 'bg-violet-500' },
   PAIEMENT_ANCIEN_CIRCUIT: { label: 'Marquée payée (ancien circuit)', dot: 'bg-green-500' },
 };
 

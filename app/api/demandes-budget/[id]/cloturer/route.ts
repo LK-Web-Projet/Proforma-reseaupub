@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { ActionBudget, StatutDemandeBudget } from "@prisma/client";
 import prisma from "@/lib/prisma";
-import { getBudgetTotaux, logBudget, refuserDepassementsEnAttente, retirerLignesNonAccordees } from "@/lib/budgetSuivi";
+import { getBudgetTotaux, logBudget, refuserDemandesLignesEnAttente, refuserDepassementsEnAttente, retirerLignesNonAccordees } from "@/lib/budgetSuivi";
 import { requireBudgetUser } from "@/lib/budgetAuth";
 
 // POST /api/demandes-budget/[id]/cloturer — clôt un budget partiellement consommé (ex. fin de
@@ -47,6 +47,7 @@ export async function POST(
         details: `Consommé ${consomme.toLocaleString("fr-FR")} / ${plafond.toLocaleString("fr-FR")} FCFA — reste figé : ${Math.max(plafond - consomme, 0).toLocaleString("fr-FR")} FCFA`,
       });
       await refuserDepassementsEnAttente(tx, id, caps.email);
+      await refuserDemandesLignesEnAttente(tx, id, caps.email, "Budget clôturé");
       await retirerLignesNonAccordees(tx, id, caps.email);
       return updated;
     });

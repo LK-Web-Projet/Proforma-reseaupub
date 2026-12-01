@@ -12,6 +12,7 @@ import { ArrowLeft, Pencil } from 'lucide-react';
 interface DemandeBudgetRaw {
   id: string;
   statut: string;
+  collectif?: boolean;
   type: string;
   periodeMois: string | null;
   requesterEmail: string;
@@ -22,6 +23,7 @@ interface DemandeBudgetRaw {
   dateLimiteSouhaitee: string | null;
   proformas: { invoice: { id: string } }[];
   lignes: {
+    id: string;
     designation: string;
     montant: number;
     categorie: string | null;
@@ -77,7 +79,7 @@ export default function ModifierDemandeBudgetPage() {
   const isAutorise =
     !!demande && (role.canPay || role.email?.toLowerCase() === demande.requesterEmail.toLowerCase());
 
-  if (!demande || demande.statut !== 'REJETEE' || !isAutorise) {
+  if (!demande || demande.statut !== 'REJETEE' || demande.collectif || !isAutorise) {
     return (
       <div className="max-w-6xl mx-auto text-center py-20">
         <p className="text-gray-500 text-lg">
@@ -85,6 +87,8 @@ export default function ModifierDemandeBudgetPage() {
             ? 'Demande introuvable.'
             : demande.statut !== 'REJETEE'
               ? 'Seule une demande rejetée peut être modifiée.'
+              : demande.collectif
+              ? 'Un budget collectif se corrige en préparation : le comptable le rouvre depuis sa fiche.'
               : "Vous n'êtes pas autorisé à modifier cette demande."}
         </p>
         <Button variant="outline" className="mt-4" onClick={() => router.push(`/budget/demandes/${id}`)}>

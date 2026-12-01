@@ -16,6 +16,8 @@ export function moisMensuelAccepte(periode: Date, now = new Date()): boolean {
 }
 
 const ligneSchema = z.object({
+  // Re-soumission : ligne existante à mettre à jour (elle garde sa discussion et son auteur).
+  id: z.string().optional(),
   designation: z.string().min(1),
   // Département de la ligne : obligatoire (vérifié existant et actif par la route).
   departementId: z.string({ message: "Choisissez le département de chaque ligne." }).min(1, "Choisissez le département de chaque ligne."),
@@ -77,11 +79,15 @@ export type DemandeBudgetInput = z.infer<typeof demandeBudgetSchema>;
 
 /**
  * Lignes prêtes à créer : chaque ligne porte son moyen de paiement (celui de la demande par défaut),
- * son détail (vide → null) et son délai (date du jour, à midi UTC).
+ * son détail (vide → null) et son délai (date du jour, à midi UTC). Sans l'identifiant d'une ligne
+ * existante : il ne sert qu'à la re-soumission.
  */
 export function lignesAvecMode(data: DemandeBudgetInput) {
   return data.lignes.map((l) => ({
-    ...l,
+    designation: l.designation,
+    departementId: l.departementId,
+    montant: l.montant,
+    categorie: l.categorie,
     modePaiement: l.modePaiement ?? data.modePaiement,
     detail: l.detail ? l.detail : null,
     dateLimite: toDateJour(l.dateLimite),

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ActionBudget, Prisma, StatutDemandeBudget, StatutDepassement, TypeBudget } from "@prisma/client";
+import { ActionBudget, Prisma, StatutDemandeBudget, StatutDemandeLigne, StatutDepassement, TypeBudget } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { logBudget, cloturerBudgetsMensuelsEchus, montantAccordeLigne } from "@/lib/budgetSuivi";
 import { erreurDepartementsLignes } from "@/lib/departementsServeur";
@@ -87,12 +87,13 @@ export async function GET(request: NextRequest) {
         depenses: { where: { annuleeAt: null }, select: { ligneId: true, montant: true, createdAt: true, source: true, _count: { select: { attachments: true } } } },
         depassements: { where: { statut: { in: [StatutDepassement.APPROUVE, StatutDepassement.EN_ATTENTE] } }, select: { ligneId: true, montant: true, statut: true } },
         departementsInvites: { select: { departementId: true, departement: { select: { nom: true } } } },
+        demandesLignes: { where: { statut: StatutDemandeLigne.EN_ATTENTE }, select: { departementId: true, demandeParEmail: true } },
       },
     });
 
     const maintenant = new Date();
     return NextResponse.json(
-      demandes.map(({ depenses: toutesDepenses, depassements: tousDepassements, ...budget }) => {
+      demandes.map(({ depenses: toutesDepenses, depassements: tousDepassements, demandesLignes, ...budget }) => {
         // Vue partielle (budget collectif d'autres départements) : seulement ses lignes et ce qui les concerne.
         const toutVoir = voitToutLeBudget(caps, budget);
         const lignes = toutVoir ? budget.lignes : budget.lignes.filter((l) => ligneVisible(caps, budget, l));
@@ -117,6 +118,8 @@ export async function GET(request: NextRequest) {
           (dep) => etatJustificatif({ createdAt: dep.createdAt, nbJustificatifs: dep._count.attachments, source: dep.source }, maintenant) === "EN_RETARD"
         ).length,
         nbDepassementsEnAttente: depassements.filter((x) => x.statut === StatutDepassement.EN_ATTENTE).length,
+        // Nouvelles lignes demandées, en attente d'une réponse (celles que ce compte voit).
+        nbNouvellesLignesDemandees: demandesLignes.filter((x) => ligneVisible(caps, budget, { departementId: x.departementId, ajouteeParEmail: x.demandeParEmail })).length,
         nbLignesACorriger: d.lignes.filter((l) => l.statutValidation === "A_CORRIGER").length,
         // Départements des lignes (non retirées), du plus gros montant au plus petit.
         departements: departementsDuBudget(d.lignes),
@@ -189,7 +192,7 @@ export async function POST(request: NextRequest) {
         pourLeCompteDe: data.type === TypeBudget.MENSUEL ? null : data.pourLeCompteDe,
         dateLimiteSouhaitee: data.dateLimiteSouhaitee ? new Date(data.dateLimiteSouhaitee) : undefined,
         bonCommandeId: data.bonCommandeId || undefined,
-        lignes: { create: lignesAvecMode(data) },
+        lignes: { create: lignesAvecMode(data).map((l) => ({ ...l, ajouteeParEmail: caps.email, ajouteeParNom: caps.name })) },
         proformas: { create: data.proformaIds.map((invoiceId) => ({ invoiceId })) },
       },
       include: { lignes: true },

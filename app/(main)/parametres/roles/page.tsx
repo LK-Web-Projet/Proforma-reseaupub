@@ -60,7 +60,7 @@ const BUDGET_FLAGS: { key: BudgetFlag; label: string; short: string; description
     key: "canPayBudget",
     label: "Enregistrer les dépenses de budget",
     short: "Dépenses",
-    description: "Comptable : enregistre les dépenses dans le journal de caisse, clôture les budgets, ouvre des commentaires.",
+    description: "Comptable : enregistre les dépenses dans le journal de caisse, clôture les budgets, renvoie une ligne en correction et répond aux demandes de nouvelle ligne.",
   },
   {
     key: "canSaisirCaisse",

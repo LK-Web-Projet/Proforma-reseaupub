@@ -3,7 +3,8 @@ import prisma from "@/lib/prisma";
 import { requireBudgetUser } from "@/lib/budgetAuth";
 import { accesAuBudget, estResponsable, ligneVisible, refusSaisieDepartement, saisieOuverte, voitToutLeBudget } from "@/lib/budgetPortee";
 import { facturesPrestatairesPayables } from "@/lib/commandeFournisseurSuivi";
-import { typesBudgetSigneRequis } from "@/lib/budgetSuivi";
+import { lignesASigner, typesBudgetSigneRequis } from "@/lib/budgetSuivi";
+import { demandeLigneTousDepartements, droitsLigne, refusAccorderNouvelleLigne, refusDeciderDemandeLigne, refusDemanderLigne } from "@/lib/budgetDiscussion";
 
 export async function GET(
   _request: NextRequest,
@@ -14,7 +15,7 @@ export async function GET(
   if (caps instanceof NextResponse) return caps;
 
   try {
-    const demande = await prisma.demandeBudget.findUnique({
+    const budget = await prisma.demandeBudget.findUnique({
       where: { id },
       include: {
         lignes: {
@@ -60,12 +61,19 @@ export async function GET(
         depassements: { orderBy: { createdAt: "desc" } },
         historique: { orderBy: { createdAt: "desc" } },
         departementsInvites: { include: { departement: { select: { id: true, nom: true, code: true, couleur: true, actif: true } } } },
+        demandesLignes: { orderBy: { createdAt: "desc" }, include: { departement: { select: { id: true, nom: true } } } },
       },
     });
 
-    if (!demande) {
+    if (!budget) {
       return NextResponse.json({ error: "Demande introuvable." }, { status: 404 });
     }
+    const aSigner = await lignesASigner(prisma, budget);
+    // Ce que ce compte peut faire sur chaque ligne : l'écran suit exactement les règles du serveur.
+    const demande = {
+      ...budget,
+      lignes: budget.lignes.map((l) => ({ ...l, droits: droitsLigne(caps, budget, l), aSigner: aSigner.has(l.id) })),
+    };
 
     // Consultable par qui voit tout, ou (budget collectif) par les départements invités / ayant une
     // ligne visible — jamais par un autre employé qui devinerait l'URL.
@@ -73,6 +81,19 @@ export async function GET(
       return NextResponse.json({ error: "Accès refusé à cette demande." }, { status: 403 });
     }
     const toutVoir = voitToutLeBudget(caps, demande);
+    // Nouvelles lignes demandées : toutes, ou (vue partielle) les siennes et celles de ses départements.
+    const demandesLignes = budget.demandesLignes
+      .filter((d) => ligneVisible(caps, budget, { departementId: d.departementId, ajouteeParEmail: d.demandeParEmail }))
+      .map((d) => ({
+        ...d,
+        peutDecider: d.statut === "EN_ATTENTE" && refusDeciderDemandeLigne(caps, budget, d) === null,
+        peutAccorder: d.statut === "EN_ATTENTE" && refusAccorderNouvelleLigne(caps, budget, d) === null,
+      }));
+    const nouvelleLigne = {
+      peutDemander: refusDemanderLigne(caps, { ...budget, nbDepenses: budget.depenses.length }, null) === null,
+      // Départements proposés : null = tous, sinon seulement ceux de ce compte.
+      departementIds: demandeLigneTousDepartements(caps, budget) ? null : caps.departementIds,
+    };
     // Ce que ce compte peut faire pendant la préparation (budget collectif), pour l'écran.
     const preparation = {
       toutVoir,
@@ -128,13 +149,15 @@ export async function GET(
         historique: demande.historique.filter((h) => ACTIONS_GENERALES.includes(h.action) || h.auteurEmail?.toLowerCase() === caps.email),
         depensesARattacher: [],
         facturesPrestataires: [],
+        demandesLignes,
+        nouvelleLigne,
         budgetSigneRequis,
         vuePartielle: true,
         preparation,
       });
     }
 
-    return NextResponse.json({ ...demande, depensesARattacher, facturesPrestataires, budgetSigneRequis, vuePartielle: false, preparation });
+    return NextResponse.json({ ...demande, demandesLignes, nouvelleLigne, depensesARattacher, facturesPrestataires, budgetSigneRequis, vuePartielle: false, preparation });
   } catch (error) {
     console.error(`Erreur lors de la récupération de la demande ${id}:`, error);
     return NextResponse.json({ error: "Erreur interne du serveur" }, { status: 500 });

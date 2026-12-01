@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ActionBudget, TypeBudget } from "@prisma/client";
 import prisma from "@/lib/prisma";
-import { logBudget } from "@/lib/budgetSuivi";
+import { annulerScansSignes, logBudget, verrouillerBudget } from "@/lib/budgetSuivi";
 import { erreurDepartementsLignes } from "@/lib/departementsServeur";
 import { erreurMoyensPaiement } from "@/lib/moyensPaiementServeur";
 import { journaliserProforma } from "@/lib/proformaHistoriqueServeur";
@@ -13,7 +13,14 @@ import { parseDemandeBudgetFormData, toPeriodeMois, firstZodMessage, lignesAvecM
 import { saveTypedDemandeBudgetAttachments, assertTypedAttachmentsAllowed, describeFsError, UploadRejectedError } from "@/lib/uploadDemandeBudget";
 import { sendDemandeSoumiseNotification } from "@/lib/email/demandeBudget";
 
-// POST /api/demandes-budget/[id]/resoumettre - Modifier une demande rejetée et la resoumettre
+class ResoumissionError extends Error {}
+
+/**
+ * POST /api/demandes-budget/[id]/resoumettre — modifie une demande individuelle rejetée et la soumet à
+ * nouveau. Les lignes conservées (identifiant envoyé par le formulaire) gardent leur discussion et leur
+ * auteur ; les lignes enlevées sont supprimées, leurs commentaires recopiés dans l'historique. L'ancien
+ * scan signé ne vaut plus. Un budget collectif se corrige en préparation, pas ici.
+ */
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -31,6 +38,10 @@ export async function POST(
     }
     if (existing.statut !== "REJETEE") {
       return NextResponse.json({ error: "Seule une demande rejetée peut être modifiée et resoumise." }, { status: 400 });
+    }
+
+    if (existing.collectif) {
+      return NextResponse.json({ error: "Un budget collectif se corrige en préparation : le comptable le rouvre depuis sa fiche." }, { status: 400 });
     }
 
     // Seul l'auteur de la demande ou le comptable peuvent la corriger et la resoumettre.
@@ -54,7 +65,7 @@ export async function POST(
 
     // Départements des lignes : existants et actifs — un département désactivé depuis reste accepté
     // s'il était déjà sur ce budget.
-    const anciennesLignes = await prisma.demandeBudgetLigne.findMany({ where: { demandeBudgetId: id }, select: { departementId: true, modePaiement: true } });
+    const anciennesLignes = await prisma.demandeBudgetLigne.findMany({ where: { demandeBudgetId: id }, select: { id: true, departementId: true, modePaiement: true } });
     const erreurDepartements = await erreurDepartementsLignes(
       prisma,
       data.lignes.map((l) => l.departementId),
@@ -71,17 +82,35 @@ export async function POST(
     if (erreurMoyens) return NextResponse.json({ error: erreurMoyens }, { status: 400 });
     const montantTotal = data.lignes.reduce((sum, l) => sum + l.montant, 0);
 
-    // Une demande rejetée n'a jamais eu de dépense ni de dépassement (ils n'existent qu'à partir
-    // de VALIDEE). Ses lignes peuvent en revanche porter des commentaires, supprimés avec elles :
-    // on les recopie dans le journal d'audit pour n'en perdre aucune trace.
+    // Lignes conservées : celles de ce budget dont l'identifiant revient (une seule fois chacune).
+    const idsExistants = new Set(anciennesLignes.map((l) => l.id));
+    const conservees = new Set<string>();
+    const lignesPretes = lignesAvecMode(data).map((ligne, i) => {
+      const ligneId = data.lignes[i].id;
+      if (!ligneId || !idsExistants.has(ligneId) || conservees.has(ligneId)) return { ligneId: null, ligne };
+      conservees.add(ligneId);
+      return { ligneId, ligne };
+    });
+    // Commentaires des lignes enlevées, supprimés avec elles : recopiés dans l'historique.
     const anciensCommentaires = await prisma.budgetCommentaire.findMany({
-      where: { demandeBudgetId: id },
+      where: { demandeBudgetId: id, ligneId: { notIn: [...conservees] } },
       orderBy: { createdAt: "asc" },
       include: { ligne: { select: { designation: true } } },
     });
 
     const demande = await prisma.$transaction(async (tx) => {
-      await tx.demandeBudgetLigne.deleteMany({ where: { demandeBudgetId: id } });
+      await verrouillerBudget(tx, id);
+      const actuelle = await tx.demandeBudget.findUniqueOrThrow({ where: { id }, select: { statut: true } });
+      if (actuelle.statut !== "REJETEE") throw new ResoumissionError("Ce budget a déjà été soumis à nouveau : rechargez la page.");
+      await annulerScansSignes(tx, id);
+      await tx.demandeBudgetLigne.deleteMany({ where: { demandeBudgetId: id, id: { notIn: [...conservees] } } });
+      for (const { ligneId, ligne } of lignesPretes) {
+        if (!ligneId) continue;
+        await tx.demandeBudgetLigne.update({
+          where: { id: ligneId },
+          data: { ...ligne, statutValidation: "EN_ATTENTE", montantAccorde: null, decideParEmail: null, decideAt: null, motifDecision: null },
+        });
+      }
       await tx.demandeBudgetProforma.deleteMany({ where: { demandeBudgetId: id } });
 
       return tx.demandeBudget.update({
@@ -103,12 +132,14 @@ export async function POST(
           pourLeCompteDe: data.type === TypeBudget.MENSUEL ? null : data.pourLeCompteDe,
           dateLimiteSouhaitee: data.dateLimiteSouhaitee ? new Date(data.dateLimiteSouhaitee) : null,
           bonCommandeId: data.bonCommandeId || undefined,
-          lignes: { create: lignesAvecMode(data) },
+          lignes: {
+            create: lignesPretes.filter((l) => !l.ligneId).map(({ ligne }) => ({ ...ligne, ajouteeParEmail: caps.email, ajouteeParNom: caps.name })),
+          },
           proformas: { create: data.proformaIds.map((invoiceId) => ({ invoiceId })) },
         },
         include: { lignes: true },
       });
-    });
+    }, { maxWait: 10_000, timeout: 60_000 });
 
     const attachmentRows = await saveTypedDemandeBudgetAttachments(id, formData, { date: new Date(), montant: montantTotal });
     if (attachmentRows.length > 0) {
@@ -139,6 +170,9 @@ export async function POST(
 
     return NextResponse.json(demande);
   } catch (error) {
+    if (error instanceof ResoumissionError) {
+      return NextResponse.json({ error: error.message }, { status: 409 });
+    }
     if (error instanceof UploadRejectedError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
