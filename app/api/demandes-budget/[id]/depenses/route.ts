@@ -33,6 +33,8 @@ const depenseSchema = z
     factureFournisseurId: z.string().optional(),
     // Saisie lancée depuis la fiche proforma (même opération, origine tracée).
     depuisProforma: z.boolean().optional(),
+    // Saisie lancée depuis le journal de caisse (« Nouvelle opération »).
+    depuisCaisse: z.boolean().optional(),
   })
   .refine((d) => d.nature === NatureDepense.NORMALE || !!d.commandeId, {
     message: "Choisissez le bon de commande concerné par cette avance ou ce solde.",
@@ -83,6 +85,7 @@ export async function POST(
       ligneCommandeId: (formData.get("ligneCommandeId") as string) || undefined,
       factureFournisseurId: (formData.get("factureFournisseurId") as string) || undefined,
       depuisProforma: formData.get("depuisProforma") === "true",
+      depuisCaisse: formData.get("depuisCaisse") === "true",
     });
     if (!validation.success) {
       return NextResponse.json({ error: validation.error.issues[0]?.message ?? "Données invalides." }, { status: 400 });
@@ -122,7 +125,7 @@ export async function POST(
     const resultat = await prisma.$transaction(
       (tx) =>
         enregistrerDepense(tx, {
-          source: data.depuisProforma ? SourceDepense.PROFORMA : SourceDepense.MANUEL,
+          source: data.depuisCaisse ? SourceDepense.CAISSE : data.depuisProforma ? SourceDepense.PROFORMA : SourceDepense.MANUEL,
           auteur: { userId: caps.userId, email: caps.email, name: caps.name },
           montant: data.montant,
           dateDepense,

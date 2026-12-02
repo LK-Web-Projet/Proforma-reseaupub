@@ -1,4 +1,4 @@
-import { OperationType, PaiementType, Prisma } from "@prisma/client";
+import { CategorieDepense, OperationType, PaiementType, Prisma } from "@prisma/client";
 import { safeCreatedById } from "@/lib/authz";
 import { recordCashMovement } from "@/lib/cashJournal";
 import { auteurDepuisUtilisateur, journaliserProforma, type AuteurHistorique } from "@/lib/proformaHistoriqueServeur";
@@ -10,6 +10,7 @@ interface RecordCashDepenseInput {
   libelle: string;
   date_operation: Date;
   createdById?: string | null;
+  categorie?: CategorieDepense | null;
 }
 
 /**
@@ -21,7 +22,7 @@ interface RecordCashDepenseInput {
  */
 export async function recordCashDepense(
   tx: Prisma.TransactionClient,
-  { cashRegisterId, montant, libelle, date_operation, createdById }: RecordCashDepenseInput
+  { cashRegisterId, montant, libelle, date_operation, createdById, categorie }: RecordCashDepenseInput
 ) {
   // Le contrôle « solde insuffisant » est fait par recordCashMovement, sous verrou de la caisse.
   return recordCashMovement(tx, {
@@ -31,6 +32,7 @@ export async function recordCashDepense(
     libelle,
     date_operation,
     createdById,
+    categorie,
   });
 }
 
@@ -46,6 +48,7 @@ interface RecordDepensePaiementInput {
   createdById?: string | null;
   /** Auteur pour l'historique de la proforma (à défaut : l'utilisateur createdById). */
   auteur?: AuteurHistorique | null;
+  categorie?: CategorieDepense | null;
 }
 
 /**
@@ -58,9 +61,9 @@ interface RecordDepensePaiementInput {
  */
 export async function recordDepensePaiement(
   tx: Prisma.TransactionClient,
-  { invoiceId, cashRegisterId, montant, libelle, date_operation, methode, reference, notes, createdById, auteur }: RecordDepensePaiementInput
+  { invoiceId, cashRegisterId, montant, libelle, date_operation, methode, reference, notes, createdById, auteur, categorie }: RecordDepensePaiementInput
 ) {
-  const cashJournalEntry = await recordCashDepense(tx, { cashRegisterId, montant, libelle, date_operation, createdById });
+  const cashJournalEntry = await recordCashDepense(tx, { cashRegisterId, montant, libelle, date_operation, createdById, categorie });
   const safeCreatorId = await safeCreatedById(tx, createdById);
 
   const paiement = await tx.paiement.create({

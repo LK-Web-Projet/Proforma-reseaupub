@@ -25,6 +25,92 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-02 (suite) — Journal de caisse, point d'entrée unique (étape 1) : « Nouvelle opération » guidée, encaissement avec facture obligatoire, catégorie sur toutes les dépenses
+
+**Demande / Contexte**
+Centraliser la saisie des recettes et des dépenses dans le journal de caisse, en réutilisant les catégories des budgets pour l'analyse. Analyse faite puis validée avec l'utilisateur. Décisions :
+1. les autres écrans gardent leurs boutons, mais ouvrent les mêmes fenêtres que la caisse ;
+2. la facture normalisée est **exigée** à chaque encaissement ;
+3. les dépenses hors budget libres restent possibles, avec catégorie obligatoire ;
+4. la nature d'un encaissement est : paiement total, acompte, 1re, 2e ou 3e tranche, solde ; chacune demande sa facture ;
+5. une catégorie peut être donnée après coup aux anciennes écritures.
+
+Découpage : étape 1 (ici) la fenêtre guidée ; étape 2 « Factures à payer » et avances dans la caisse ; étape 3 rapport par catégorie ; étape 4 cohérence des autres écrans (faite ici pour la fiche proforma).
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20261202120000_caisse_point_entree_unique` (ajouts seulement) :
+  - `CashJournal.categorie` (mêmes catégories que les lignes de budget) ;
+  - énumération `NatureEncaissement` ;
+  - `Paiement.natureEncaissement` et `Paiement.factureDocumentId` (lien vers la facture normalisée, `DocumentProforma.encaissements`) ;
+  - valeur `CAISSE` dans `SourceDepense`.
+  - **Reprises** : les dépenses de budget existantes prennent la catégorie de leur ligne ; la nature des anciens encaissements est déduite de l'ancienne « référence » choisie dans la liste (Paiement Total, Avance, 1ère tranche, 2eme Tranche).
+- `lib/encaissement.ts` (nouveau) : libellés des natures, contrôle commun écran / serveur (« Paiement total » et « Solde » = tout le reste ; « Paiement total » seulement pour un premier encaissement ; jamais plus que le reste).
+- Catégorie portée par l'écriture : `lib/cashJournal.ts`, `lib/paiements.ts`, `lib/depenses/enregistrerDepense.ts`. La catégorie de la ligne de budget prime ; sinon celle saisie ; « saisie depuis le journal de caisse » dans l'historique du budget.
+- `lib/depenses/budgetsDepensables.ts` (nouveau) : budgets, lignes accordées et reste de chacune (sorti de la route `lignes-depense` de la proforma, qui l'utilise désormais).
+- Routes :
+  - `POST /api/factures/[id]/paiements` :
+    - encaissement : nature et facture normalisée obligatoires (une facture de la proforma, ou une nouvelle jointe sur place, rangée dans les pièces et notée dans l'historique) ;
+    - dépense d'une campagne sans budget : catégorie obligatoire ;
+    - origine caisse.
+  - `GET /api/factures/a-encaisser` (nouveau) : proformas avec un reste à payer, avec leurs factures normalisées et le déjà encaissé sur chacune.
+  - `GET /api/cash-journal/budgets-depense` (nouveau) : budgets validés hors campagne.
+  - `PATCH /api/cash-journal/[id]/categorie` (nouveau) : classer une sortie ; refusé si la catégorie vient de la ligne de budget.
+  - `POST /api/cash-journal` : dépense libre avec catégorie obligatoire.
+  - `POST /api/demandes-budget/[id]/depenses` : `depuisCaisse`.
+  - `DELETE` d'une pièce de proforma : une facture liée à un encaissement ne se retire plus.
+  - `GET /api/factures/[id]` : la facture de chaque encaissement.
+- Écrans (`components/caisse/`, nouveau) :
+  - `NouvelleOperationCaisse` (fenêtre guidée : Recette — encaissement client, apport, autre ; Dépense — campagne ? → proforma → ligne de budget ou dépense directe ; sinon budget ? → budget → ligne ; sinon hors budget ; Payer une facture → liste des factures ; Transfert), qui ne propose que ce que les droits permettent ;
+  - `EncaissementClientDialog` ;
+  - `DepenseCampagneDialog` (sorti de la fiche proforma, catégorie en plus) ;
+  - `OperationLibreDialog` (remplace `components/AddEntryModal.tsx`, supprimé) ;
+  - `CategorieEcriture` (pastille dans le journal, cliquable pour classer).
+- `components/depenses/CategorieDepenseSelect.tsx` (nouveau).
+- `ChoixLigneBudgetDialog` : texte réglable, type et objet du budget, catégorie de chaque ligne.
+- `BudgetDepenseDialog` : option `depuisCaisse`.
+- Journal de caisse :
+  - bouton « Nouvelle opération » visible dès qu'un des droits existe (caisse, dépenses de budget, petites dépenses, encaissement) ;
+  - colonne « Type / Catégorie ».
+- Fiche proforma :
+  - « Paiement » et « Dépense » (campagne sans budget) ouvrent les fenêtres communes ; l'ancienne fenêtre et son code sont retirés ;
+  - pastilles nature et facture sur chaque encaissement.
+- Fiche budget et rapport « Dépenses par département » : origine « Journal de caisse ».
+- Guide des équipes : « Qui saisit quoi, et où », section 7 (Nouvelle opération, catégories), alerte « facture manquante ».
+
+**Erreurs rencontrées & solutions**
+- Python absent de la machine → remplacements faits par un petit script Node qui garde les fins de ligne Windows.
+- Premier test : la base de test n'avait pas reçu les trois mises à jour précédentes (30/11, 01/12, 02/12) → elles sont jouées aussi dans la transaction annulée.
+- Relecture : la fenêtre de dépense de campagne et la dépense de budget ouverte depuis la caisse se remettaient à zéro à chaque nouvel affichage de la page → remise à zéro seulement à l'ouverture.
+
+**Vérifications**
+- Base de test (les 4 mises à jour jouées, puis transaction annulée, base inchangée) : **27 / 27**. Le test couvre :
+  - les règles des natures ;
+  - les deux reprises ;
+  - pas de catégorie sur une recette ;
+  - une dépense libre catégorisée ;
+  - les budgets hors campagne avec leurs lignes et leur catégorie ;
+  - la catégorie de la ligne qui prime ;
+  - l'ancienne ligne non catégorisée ;
+  - une campagne sans budget (catégorie, dépense sur la proforma) ;
+  - un encaissement lié à sa facture (déjà encaissé, retrait bloqué) ;
+  - le classement après coup ;
+  - le solde de la caisse.
+- Vérification des types et du style : aucune erreur.
+- **Pas encore essayé dans le navigateur.**
+
+**À tester / points d'attention**
+- **Mises à jour de la base à appliquer** : `pnpm prisma migrate deploy`, 4 en attente sur la base de test (jamais de `reset`), puis redémarrer le serveur. **Sans elles, le journal et les proformas affichent une erreur.**
+- À l'écran :
+  - chaque chemin de « Nouvelle opération » ;
+  - un encaissement avec une nouvelle facture, puis avec une facture déjà jointe ;
+  - « Paiement total » refusé après un premier encaissement ;
+  - le classement d'une ancienne écriture ;
+  - les boutons de la fiche proforma.
+- L'origine CAISSE n'a pas pu être testée en base (une valeur ajoutée à une liste n'est utilisable qu'une fois la mise à jour validée) : elle n'est que transmise par les routes.
+- Étapes suivantes : « Factures à payer » et avances dans la caisse (la fenêtre envoie pour l'instant vers la liste des factures), puis le rapport « Dépenses par catégorie ». Les factures payées par la caisse seule restent sans catégorie (à classer) jusqu'à l'étape 2.
+
+---
+
 ## 2026-12-02 — Budget : discussions des lignes repliées dans une fenêtre, messages non lus signalés en rouge
 
 **Demande / Contexte**

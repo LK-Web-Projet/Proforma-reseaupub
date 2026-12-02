@@ -79,6 +79,14 @@ export async function DELETE(_request: Request, { params }: Params) {
   try {
     const doc = await charger(id, documentId);
     if (!doc) return NextResponse.json({ error: "Pièce introuvable." }, { status: 404 });
+    // Une facture normalisée liée à un encaissement en est la pièce : elle ne se retire pas.
+    const nbEncaissements = await prisma.paiement.count({ where: { factureDocumentId: documentId } });
+    if (nbEncaissements > 0) {
+      return NextResponse.json(
+        { error: `Cette facture est liée à ${nbEncaissements} encaissement(s) : elle ne peut pas être retirée. Modifiez-la si besoin.` },
+        { status: 400 }
+      );
+    }
     const auteur = await prisma.user.findUnique({ where: { id: droits.userId }, select: { nom: true } });
     await prisma.$transaction(async (tx) => {
       await tx.documentProforma.delete({ where: { id: documentId } });

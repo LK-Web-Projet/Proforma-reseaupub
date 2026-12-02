@@ -6,7 +6,7 @@ import { mkdirSync, existsSync } from "fs";
 import { writeFile } from "fs/promises";
 import { assertAllowedUpload, safeUploadFileName } from "@/lib/uploadSecurity";
 import { auth } from "@clerk/nextjs/server";
-import { NatureDepense, SourceDepense } from "@prisma/client";
+import { CategorieDepense, NatureDepense, NatureEncaissement, SourceDepense } from "@prisma/client";
 import { codeMoyenSchema } from "@/lib/moyensPaiement";
 import { erreurMoyenEtCaisse } from "@/lib/moyensPaiementServeur";
 import { DepenseError, enregistrerDepense } from "@/lib/depenses/enregistrerDepense";
@@ -20,6 +20,11 @@ import { requirePermission } from "@/lib/authz";
 import { proformaDansPortee } from "@/lib/proformaPortee";
 import { auteurDepuisUtilisateur, journaliserProforma } from "@/lib/proformaHistoriqueServeur";
 import { fcfa, libelleStatutProforma } from "@/lib/proformaHistorique";
+import { erreurNatureEncaissement, NATURE_ENCAISSEMENT_LABELS, TOLERANCE_ENCAISSEMENT } from "@/lib/encaissement";
+import { getEntrepriseConfig } from "@/lib/entreprise";
+import { descriptionDocument, validerChampsDocument, type ChampsDocument } from "@/lib/documentProformaServeur";
+import { saveDocumentProforma } from "@/lib/uploadDocumentProforma";
+import { UploadRejectedError } from "@/lib/uploadSecurity";
 
 // ✅ Schéma de validation
 const paiementSchema = z.object({
@@ -44,6 +49,25 @@ const paiementSchema = z.object({
   ligneCommandeId: z.string().optional(),
   factureFournisseurId: z.string().optional(),
   nomReceveur: z.string().optional(),
+  // Encaissement : nature (paiement total, acompte, tranche, solde) et facture normalisée réglée —
+  // une facture déjà jointe à la proforma (factureDocumentId), ou une nouvelle (fichier `factureFile`
+  // + informations `facture`). L'une ou l'autre est obligatoire.
+  natureEncaissement: z.nativeEnum(NatureEncaissement).optional(),
+  factureDocumentId: z.string().optional(),
+  facture: z
+    .object({
+      numeroFacture: z.string().optional(),
+      montant: z.union([z.number(), z.string()]).optional(),
+      dateEmission: z.string().optional(),
+      dateEnvoiClient: z.string().optional(),
+      delaiRelanceJours: z.union([z.number(), z.string()]).optional(),
+      precision: z.string().optional(),
+    })
+    .optional(),
+  // Dépense d'une campagne sans budget : catégorie (mêmes catégories que les lignes de budget).
+  categorie: z.nativeEnum(CategorieDepense).optional(),
+  // Saisie lancée depuis le journal de caisse (origine notée dans l'historique).
+  depuisCaisse: z.boolean().optional(),
 });
 
 export async function POST(
@@ -81,7 +105,10 @@ export async function POST(
       );
     }
 
-    const { montant, methode, cashRegisterId, type, commandeId, nature, ligneCommandeId, factureFournisseurId, nomReceveur, ...rest } = validation.data;
+    const {
+      montant, methode, cashRegisterId, type, commandeId, nature, ligneCommandeId, factureFournisseurId, nomReceveur,
+      natureEncaissement, factureDocumentId, facture: champsFacture, categorie, depuisCaisse, ...rest
+    } = validation.data;
     const montantDecimal = parseFloat(montant.toFixed(2));
 
     // Une dépense imputée à une proforma est une sortie de caisse hors budget : même droit que la
@@ -101,6 +128,9 @@ export async function POST(
       const caisseCaps = await requireCaisseUser();
       if (caisseCaps instanceof NextResponse) return caisseCaps;
       auteur = { email: caisseCaps.email, name: caisseCaps.name };
+      if (!categorie) {
+        return NextResponse.json({ error: "Choisissez la catégorie de la dépense." }, { status: 400 });
+      }
     }
 
     // La caisse est celle choisie (plus de caisse imposée pour les espèces depuis le 2026-11-24 :
@@ -125,10 +155,12 @@ export async function POST(
         resteAPayer: true,
         numero: true,
         objet: true,
+        statut: true,
         totalTTC: true,
         devise: true,
         client: { select: { nom: true } },
         produits: { select: { designation: true, quantite: true } },
+        _count: { select: { paiements: { where: { type: "PAIEMENT" } } } },
       },
     });
 
@@ -150,6 +182,41 @@ export async function POST(
         },
         { status: 400 },
       );
+    }
+
+    // Encaissement : nature contrôlée, et facture normalisée obligatoire (déjà jointe, ou jointe ici).
+    let nouvelleFacture: { fichier: { url: string; fileName: string; fileType: string }; champs: ChampsDocument } | null = null;
+    let factureExistante: { id: string; numeroFacture: string | null; fileName: string | null } | null = null;
+    if (type === "PAIEMENT") {
+      const reste = parseFloat(invoice.resteAPayer.toString());
+      const erreurNature = erreurNatureEncaissement(natureEncaissement, montantDecimal, reste, invoice._count.paiements > 0);
+      if (erreurNature) return NextResponse.json({ error: erreurNature }, { status: 400 });
+      const factureFile = formData.get("factureFile");
+      if (factureDocumentId) {
+        const doc = await prisma.documentProforma.findUnique({ where: { id: factureDocumentId } });
+        if (!doc || doc.invoiceId !== invoiceId || doc.type !== "FACTURE_NORMALISEE") {
+          return NextResponse.json({ error: "Cette facture normalisée n'appartient pas à cette proforma." }, { status: 400 });
+        }
+        factureExistante = { id: doc.id, numeroFacture: doc.numeroFacture, fileName: doc.fileName };
+      } else if (factureFile instanceof File && factureFile.size > 0) {
+        const config = await getEntrepriseConfig();
+        // Encaissement qui solde la proforma : la facture n'a plus de délai de relance.
+        const soldee = montantDecimal >= reste - TOLERANCE_ENCAISSEMENT;
+        const champs = validerChampsDocument("FACTURE_NORMALISEE", champsFacture ?? {}, config.delaiRelanceFactureClient, { soldee });
+        if ("erreur" in champs) return NextResponse.json({ error: champs.erreur }, { status: 400 });
+        try {
+          const fichier = await saveDocumentProforma(factureFile, "FACTURE_NORMALISEE", invoice.numero);
+          nouvelleFacture = { fichier, champs };
+        } catch (e) {
+          if (e instanceof UploadRejectedError) return NextResponse.json({ error: e.message }, { status: 400 });
+          throw e;
+        }
+      } else {
+        return NextResponse.json(
+          { error: "Joignez la facture normalisée de cet encaissement (ou choisissez une facture déjà jointe à la proforma)." },
+          { status: 400 },
+        );
+      }
     }
 
     if (type === "DEPENSE") {
@@ -174,7 +241,11 @@ export async function POST(
       }
     }
 
-    const libelle = `${rest.reference || (type === "PAIEMENT" ? "Paiement" : "Dépense")} (Proforma ${invoice.numero} de ${invoice.client.nom} pour ${invoice.objet})`;
+    const natureLabel = natureEncaissement ? NATURE_ENCAISSEMENT_LABELS[natureEncaissement] : null;
+    const libelle =
+      type === "PAIEMENT"
+        ? `${natureLabel ?? "Paiement"}${rest.reference ? ` — ${rest.reference}` : ""} (Proforma ${invoice.numero} de ${invoice.client.nom} pour ${invoice.objet})`
+        : `${rest.reference || "Dépense"} (Proforma ${invoice.numero} de ${invoice.client.nom} pour ${invoice.objet})`;
     const dateOperation = rest.datePaiement
       ? new Date(rest.datePaiement)
       : new Date();
@@ -186,7 +257,8 @@ export async function POST(
         // Même opération que partout ailleurs (lib/depenses/enregistrerDepense.ts) : refusée si la
         // campagne a un budget (la dépense doit alors porter sur une ligne), bon de commande géré.
         const { cashJournalEntry } = await enregistrerDepense(tx, {
-          source: SourceDepense.PROFORMA,
+          source: depuisCaisse ? SourceDepense.CAISSE : SourceDepense.PROFORMA,
+          categorie,
           auteur: { userId: createdById, ...auteur },
           montant: montantDecimal,
           dateDepense: dateOperation,
@@ -234,6 +306,33 @@ export async function POST(
         data: { balance: newBalance },
       });
 
+      // Facture normalisée jointe avec l'encaissement : rangée dans les pièces de la proforma.
+      const auteurHisto = (await auteurDepuisUtilisateur(tx, createdById)) ?? { email: auteur.email };
+      let factureId = factureExistante?.id ?? null;
+      let factureTexte = factureExistante ? `facture ${factureExistante.numeroFacture ?? factureExistante.fileName ?? ""}`.trim() : "";
+      if (nouvelleFacture) {
+        const doc = await tx.documentProforma.create({
+          data: {
+            invoiceId,
+            type: "FACTURE_NORMALISEE",
+            ...nouvelleFacture.fichier,
+            ...nouvelleFacture.champs,
+            ajouteParEmail: auteurHisto.email ?? auteur.email,
+            ajouteParNom: auteurHisto.nom ?? null,
+          },
+        });
+        factureId = doc.id;
+        factureTexte = `facture ${doc.numeroFacture ?? doc.fileName ?? ""}`.trim();
+        await journaliserProforma(
+          tx,
+          invoiceId,
+          "PIECE_AJOUTEE",
+          `${descriptionDocument("FACTURE_NORMALISEE", doc)} ajoutée (avec l'encaissement)`,
+          auteurHisto,
+          { documentId: doc.id, type: "FACTURE_NORMALISEE", url: doc.url }
+        );
+      }
+
       await tx.paiement.create({
         data: {
           invoiceId,
@@ -241,6 +340,9 @@ export async function POST(
           methode,
           type,
           ...rest,
+          reference: rest.reference?.trim() || natureLabel || undefined,
+          natureEncaissement: natureEncaissement ?? null,
+          factureDocumentId: factureId,
           cashJournalEntryId: newCashJournalEntry.id,
           createdById,
         },
@@ -265,16 +367,15 @@ export async function POST(
       });
 
       // Historique : l'encaissement, et le statut s'il a changé (posé par l'encaissement).
-      const auteurHisto = (await auteurDepuisUtilisateur(tx, createdById)) ?? { email: auteur.email };
       const caisse = await tx.cashRegister.findUnique({ where: { id: finalCashRegisterId }, select: { name: true } });
       const moyen = await tx.moyenPaiement.findUnique({ where: { code: methode }, select: { nom: true } });
       await journaliserProforma(
         tx,
         invoiceId,
         "ENCAISSEMENT",
-        `Encaissement de ${fcfa(montantDecimal)} par ${moyen?.nom ?? methode} (caisse ${caisse?.name ?? finalCashRegisterId})${rest.reference ? ` — ${rest.reference}` : ""} — reste à payer ${fcfa(newResteAPayer)}`,
+        `Encaissement${natureLabel ? ` (${natureLabel.toLowerCase()})` : ""} de ${fcfa(montantDecimal)} par ${moyen?.nom ?? methode} (caisse ${caisse?.name ?? finalCashRegisterId})${rest.reference ? ` — ${rest.reference}` : ""}${factureTexte ? ` — ${factureTexte}` : ""}${depuisCaisse ? " — saisi depuis le journal de caisse" : ""} — reste à payer ${fcfa(newResteAPayer)}`,
         auteurHisto,
-        { montant: montantDecimal, methode, cashRegisterId: finalCashRegisterId, resteAPayer: newResteAPayer }
+        { montant: montantDecimal, methode, cashRegisterId: finalCashRegisterId, resteAPayer: newResteAPayer, natureEncaissement: natureEncaissement ?? null, factureDocumentId: factureId }
       );
       if (updatedInvoice.statut !== statutAvant) {
         await journaliserProforma(

@@ -40,7 +40,9 @@ Bon et facture | Facture **payée**, bon **payé** s'il ne reste rien | orange
 
 ## Qui saisit quoi, et où
 
-**La règle tient en une phrase : un budget lié à une proforma se saisit sur la proforma ; tous les autres sur la fiche budget. Les factures se paient depuis la liste des factures.**
+**Le plus simple : Journal de caisse → « Nouvelle opération ».** La plateforme pose les questions (recette ou dépense ? pour une campagne ? sur un budget ?) puis ouvre la bonne saisie : caisse, proforma, budget et facture sont mis à jour ensemble. Ce sont exactement les mêmes saisies que sur la proforma et la fiche budget, qui restent possibles : rien n'est compté deux fois.
+
+**Sinon, la règle : un budget lié à une proforma se saisit sur la proforma ; tous les autres sur la fiche budget. Les factures se paient depuis la liste des factures.**
 
 ```choix
 titre: J'ai une dépense à enregistrer : où aller ?
@@ -61,6 +63,7 @@ Prestataires terrain | **Camptrack**, avec la ligne de budget du lot | violet
 | Prestataires terrain (lots) | **Camptrack** (avec la ligne de budget) | Comptable Camptrack |
 | Campagne **sans budget** (ancien fonctionnement) | Proforma → *Dépense* | Droit caisse |
 | Apports, transferts, création de caisse | Journal de caisse | Droit caisse |
+| **Tout ce qui précède** (sauf Camptrack, et le paiement des factures, qui ouvre la liste des factures) | **Journal de caisse → Nouvelle opération** | Selon le cas, mêmes droits |
 
 Sur la fiche d'un budget lié à une proforma, le bouton s'appelle **« Saisir sur la proforma »** : il ouvre la proforma avec la ligne déjà choisie.
 
@@ -381,7 +384,18 @@ Ligne pas encore envoyée | Marqué **« à rattacher »** : le comptable choisi
 
 ## 7. Dépenses courantes et caisse
 
-- La saisie directe au journal de caisse (dépense, recette, transfert, création de caisse) demande le droit **Saisir au journal de caisse**. Les autres rôles consultent le journal sans pouvoir y écrire.
+- **Nouvelle opération** (journal de caisse) : une fenêtre guidée, qui ne propose que ce que vos droits permettent.
+  - **Recette** :
+    - *Encaissement d'un client* : la proforma, la **nature du paiement** (paiement total, acompte, 1re, 2e ou 3e tranche, solde) et **la facture normalisée, obligatoire** (une facture déjà jointe à la proforma, ou une nouvelle, jointe sur place et rangée dans les pièces de la proforma). « Paiement total » et « Solde » règlent tout le reste à payer ; « Paiement total » n'est possible que pour un premier encaissement.
+    - *Apport de caisse*, *Autre recette*.
+  - **Dépense** :
+    - *pour une campagne* : on choisit la proforma ; si elle a un budget, on choisit la ligne ; sinon, la dépense est imputée directement à la proforma, avec sa catégorie ;
+    - *sur un budget hors campagne* (mensuel, ponctuel…) : on choisit le budget puis la ligne ;
+    - *hors budget* : dépense libre, **catégorie obligatoire**.
+  - **Payer une facture** : ouvre la liste des factures (« Appliquer le paiement »).
+  - **Transfert** entre caisses.
+- **Catégorie des dépenses** : les mêmes catégories que les lignes de budget. Une dépense sur une ligne de budget prend la catégorie de sa ligne ; les autres la reçoivent à la saisie. Les écritures plus anciennes s'affichent « Non catégorisée » : un clic sur la pastille permet de les classer (seul le classement change, ni le montant ni le solde).
+- La saisie libre au journal de caisse (apport, autre recette, dépense hors budget, transfert, création de caisse) demande le droit **Saisir au journal de caisse**. Les autres rôles consultent le journal sans pouvoir y écrire.
 > **Aucune sortie ne dépasse le solde** de la caisse : saisie manuelle, transfert, budget, proforma et Camptrack sont tous contrôlés.
 
 ---
@@ -494,7 +508,7 @@ Comptable | **Soumet à la direction** : la validation ligne par ligne commence 
 - **Ajouter une pièce ne change jamais le statut** de la proforma : seuls les encaissements (Payée, Soldée) et les décisions des utilisateurs le font avancer.
 - **Facture normalisée** : on indique sa date d'émission, sa **date d'envoi au client** et le **délai de relance** (30 jours proposés, réglables dans Paramètres → Rôles, modifiable pour chaque facture), et au besoin son numéro et son montant. **Échéance = date d'envoi + délai.** Sans date d'envoi, pas de relance : la renseigner dès que la facture part.
 - **Alertes rouges** (fiche et liste des proformas, avec filtres) :
-  - *Facture normalisée manquante* : proforma validée, en cours de paiement ou soldée — ou recette déjà encaissée — sans facture normalisée. Juste après un encaissement, la plateforme propose de la joindre tout de suite.
+  - *Facture normalisée manquante* : proforma validée, en cours de paiement ou soldée — ou recette déjà encaissée — sans facture normalisée. Depuis le 2 décembre 2026, **chaque encaissement exige sa facture normalisée** : l'alerte ne concerne plus que les proformas plus anciennes.
   - *Paiement à réclamer* : l'échéance d'une facture envoyée est atteinte et la proforma n'est pas soldée (orange 2 jours avant). Les comptables et la direction sont prévenus **une fois**, le matin (jours ouvrés).
 - **Dossier complet** : facture normalisée + attestation de bonne fin + proforma soldée. La fiche affiche « Dossier complet » ou ce qui manque ; l'archivage reste manuel.
 - **Historique de la proforma** : toutes les actions la concernant (création, modifications, statuts, encaissements, dépenses — y compris celles du budget et de Camptrack —, annulations, pièces, justificatifs, e-mails, budget lié, relances), avec leur auteur. Pour les proformas existantes, l'historique a été reconstitué à partir des données (marqué « repris de l'existant »).

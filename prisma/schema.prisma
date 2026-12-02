@@ -208,6 +208,8 @@ model DocumentProforma {
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
   invoice           Invoice              @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  // Encaissements couverts par cette facture normalisée (une facture peut en couvrir plusieurs).
+  encaissements     Paiement[]           @relation("EncaissementFacture")
 
   @@index([invoiceId, type])
 }
@@ -281,7 +283,13 @@ model Paiement {
   // Dépense reçue de Camptrack (ancien appel, sans ligne de budget) sur une proforma qui a un
   // budget : à rattacher à une ligne de budget par le comptable (crée alors la BudgetDepense).
   aRattacherBudget   Boolean      @default(false)
+  // Encaissement d'un client : nature (paiement total, acompte, tranche, solde) et facture
+  // normalisée correspondante (obligatoire depuis le 2026-12-02 ; null = encaissements antérieurs).
+  natureEncaissement NatureEncaissement?
+  factureDocumentId  String?
+  factureDocument    DocumentProforma? @relation("EncaissementFacture", fields: [factureDocumentId], references: [id], onDelete: SetNull)
 
+  @@index([factureDocumentId])
   @@map("paiements")
 }
 
@@ -306,6 +314,9 @@ model CashJournal {
   createdAt            DateTime                @default(now())
   cashRegisterId       Int                     @default(1)
   isApportDeCaisse     Boolean?                @default(false)
+  // Catégorie d'une sortie (mêmes catégories que les lignes de budget) : prise de la ligne de budget
+  // payée, sinon choisie à la saisie ; null = écriture non catégorisée (antérieure, transfert).
+  categorie            CategorieDepense?
   createdById          String?
   cashRegister         CashRegister            @relation(fields: [cashRegisterId], references: [id])
   createdBy            User?                   @relation("CashJournalCreatedBy", fields: [createdById], references: [id])
@@ -606,6 +617,16 @@ model LigneCommandeFournisseur {
 enum PaiementType {
   PAIEMENT
   DEPENSE
+}
+
+// Nature d'un encaissement client (libellés : lib/encaissement.ts).
+enum NatureEncaissement {
+  PAIEMENT_TOTAL
+  ACOMPTE
+  TRANCHE_1
+  TRANCHE_2
+  TRANCHE_3
+  SOLDE
 }
 
 enum StatusFacture {
@@ -1152,6 +1173,7 @@ enum SourceDepense {
   MANUEL // saisie depuis la fiche budget
   PROFORMA // saisie depuis la fiche proforma
   CAMPTRACK // reçue de Camptrack (paiement des prestataires)
+  CAISSE // saisie depuis le journal de caisse (« Nouvelle opération »)
 }
 
 // Imputation d'un paiement sur une ligne de produit d'un bon de commande — source UNIQUE du payé

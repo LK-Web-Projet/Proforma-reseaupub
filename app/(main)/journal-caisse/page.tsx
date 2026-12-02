@@ -3,7 +3,8 @@
 import { useState, useEffect, useMemo, useTransition } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { AddEntryModal } from '@/components/AddEntryModal';
+import { NouvelleOperationCaisse, peutAjouterOperation, type DroitsCaisse } from '@/components/caisse/NouvelleOperationCaisse';
+import { CategorieEcriture } from '@/components/caisse/CategorieEcriture';
 import { Button } from '@/components/ui/button';
 import { ArrowUpDown, Wallet, Plus, RefreshCcw, Eye, EyeOff } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -28,6 +29,9 @@ interface CashJournalEntry {
   cashRegisterId: number;
   cashRegister: { name: string };
   isApportDeCaisse?: boolean; // New field
+  // Catégorie de la sortie ; celle d'une dépense de budget vient de sa ligne.
+  categorie?: string | null;
+  budgetDepense?: { ligne: { categorie: string | null } } | null;
   attachments: {
     id: string;
     url: string;
@@ -63,15 +67,30 @@ export default function CashJournalPage() {
   const [addRegisterModalOpen, setAddRegisterModalOpen] = useState(false);
   const [isRecalculating, setIsRecalculating] = useState(false);
   const [isPending, startTransition] = useTransition();
-  // Droit « Saisir au journal de caisse » (Paramètres > Rôles) : sans lui, consultation seule.
-  // Le serveur reste juge (403) ; ceci ne fait que masquer les boutons inutilisables.
-  const [peutSaisir, setPeutSaisir] = useState(false);
+  // Droits de saisie (Paramètres > Rôles) : « Saisir au journal de caisse », « Enregistrer les
+  // dépenses de budget », petites dépenses, « Enregistrer un encaissement ». Le serveur reste juge
+  // (403) ; ceci ne fait que proposer les bons choix dans « Nouvelle opération ».
+  const [droitsBudget, setDroitsBudget] = useState<Omit<DroitsCaisse, 'peutEncaisser'>>({
+    canSaisirCaisse: false,
+    canPay: false,
+    canPetiteDepense: false,
+    plafondPetiteDepense: 0,
+  });
+  const peutSaisir = droitsBudget.canSaisirCaisse;
+  const droitsCaisse: DroitsCaisse = { ...droitsBudget, peutEncaisser: peut('proforma.encaisser') };
 
   useEffect(() => {
     fetch('/api/demandes-budget/me-role')
       .then((res) => (res.ok ? res.json() : null))
-      .then((data) => setPeutSaisir(!!data?.canSaisirCaisse))
-      .catch(() => setPeutSaisir(false));
+      .then((data) =>
+        setDroitsBudget({
+          canSaisirCaisse: !!data?.canSaisirCaisse,
+          canPay: !!data?.canPay,
+          canPetiteDepense: !!data?.canPetiteDepense,
+          plafondPetiteDepense: Number(data?.plafondPetiteDepense ?? 0),
+        })
+      )
+      .catch(() => undefined);
   }, []);
 
 
@@ -298,11 +317,12 @@ export default function CashJournalPage() {
             {isRecalculating ? "Recalcul en cours..." : "Recalculer les soldes"}
           </Button>
           )}
-          {peutSaisir ? (
-            <AddEntryModal
-              onEntryAdded={() => fetchData(year)}
-              cashRegisters={cashRegisters}
+          {peutAjouterOperation(droitsCaisse) ? (
+            <NouvelleOperationCaisse
+              droits={droitsCaisse}
+              cashRegisters={visibleRegisters}
               selectedCashRegisterId={selectedCashRegisterId}
+              onSuccess={() => fetchData(year)}
             />
           ) : (
             <p className="text-xs text-muted-foreground self-center max-w-[260px]">
@@ -396,7 +416,7 @@ export default function CashJournalPage() {
                 <TableHead>Date Opé. / Saisie</TableHead>
                 <TableHead>Caisse</TableHead>
                 <TableHead>Libellé</TableHead>
-                <TableHead>Type d&apos;Entrée</TableHead>
+                <TableHead>Type / Catégorie</TableHead>
                 <TableHead className="text-right">Montant</TableHead>
                 <TableHead className="text-right">Solde</TableHead>
                 <TableHead className="hidden md:table-cell">Fichier📄</TableHead>
@@ -454,11 +474,17 @@ export default function CashJournalPage() {
                       {entry.lotPaiement && <LotPaiementDetail lot={entry.lotPaiement} className="max-w-[420px]" />}
                     </TableCell>
                     <TableCell className="hidden sm:table-cell">
-                      {entry.type === "RECETTE"
-                        ? entry.isApportDeCaisse
-                          ? "Apport de Caisse"
-                          : "Recette"
-                        : ""}
+                      {entry.type === "RECETTE" ? (
+                        entry.isApportDeCaisse ? "Apport de Caisse" : "Recette"
+                      ) : (
+                        <CategorieEcriture
+                          ecriture={entry}
+                          peutModifier={peutSaisir || droitsBudget.canPay}
+                          onModifiee={(categorie) =>
+                            setAllEntries((prev) => prev.map((e) => (e.id === entry.id ? { ...e, categorie } : e)))
+                          }
+                        />
+                      )}
                     </TableCell>
                     <TableCell className="text-right">
                       {entry.type === "RECETTE" ? (

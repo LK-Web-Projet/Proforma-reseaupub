@@ -80,6 +80,8 @@ export async function GET(
         documents: { orderBy: { createdAt: "desc" } },
         paiements: {
           include: {
+            // Encaissement : facture normalisée qu'il règle.
+            factureDocument: { select: { id: true, numeroFacture: true, fileName: true, url: true } },
             cashJournalEntry: {
               include: {
                 attachments: true,

@@ -81,7 +81,7 @@ interface BudgetDepense {
   contreEcritureId: number | null;
   createdAt: string;
   nature: 'NORMALE' | 'AVANCE' | 'SOLDE';
-  source: 'MANUEL' | 'PROFORMA' | 'CAMPTRACK';
+  source: 'MANUEL' | 'PROFORMA' | 'CAMPTRACK' | 'CAISSE';
   referenceExterne: string | null;
   lotPaiement: {
     reference: string;
@@ -1309,7 +1309,7 @@ export default function DemandeBudgetDetailPage() {
                       {d.notes && <p className="text-xs text-muted-foreground">{d.notes}</p>}
                       {d.source !== 'MANUEL' && (
                         <Badge variant="outline" className="mt-0.5 h-5 px-1.5 text-[10px] font-normal">
-                          {d.source === 'CAMPTRACK' ? 'Camptrack' : 'Saisie depuis la proforma'}
+                          {d.source === 'CAMPTRACK' ? 'Camptrack' : d.source === 'CAISSE' ? 'Saisie depuis la caisse' : 'Saisie depuis la proforma'}
                         </Badge>
                       )}
                       {d.lotPaiement && <LotPaiementDetail lot={d.lotPaiement} />}

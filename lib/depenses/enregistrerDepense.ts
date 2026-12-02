@@ -1,5 +1,6 @@
 import {
   ActionBudget,
+  CategorieDepense,
   NatureDepense,
   Prisma,
   SourceDepense,
@@ -73,6 +74,11 @@ export interface EntreeDepense {
    * et garde l'écriture de caisse (FactureFournisseur.paiementCaisseId). Pas de dépense de budget.
    */
   sansBudget?: boolean;
+  /**
+   * Catégorie de la sortie quand aucune ligne de budget ne la donne (campagne sans budget, facture
+   * payée par la caisse seule). Avec une ligne catégorisée, la catégorie de la ligne prime.
+   */
+  categorie?: CategorieDepense | null;
 }
 
 /** Budgets liés à une proforma (pour la règle « avec budget, la ligne est obligatoire »). */
@@ -227,6 +233,9 @@ export async function enregistrerDepense(tx: Db, e: EntreeDepense) {
       ? `${demande ? `Budget ${demande.numero} — ` : ""}${nature === NatureDepense.SOLDE ? "Solde" : "Avance"} BC ${paiementCommande.commande.numero} — ${e.nomReceveur}`
       : `${demande ? `Budget ${demande.numero} — ${ligne!.designation}` : "Dépense"} — ${e.nomReceveur}`);
 
+  // Catégorie de l'écriture : celle de la ligne de budget payée, sinon celle choisie à la saisie.
+  const categorie = ligne?.categorie ?? e.categorie ?? null;
+
   let paiement: Prisma.PaiementGetPayload<object> | null = null;
   let cashJournalEntry: Prisma.CashJournalGetPayload<object>;
   if (invoiceId) {
@@ -241,6 +250,7 @@ export async function enregistrerDepense(tx: Db, e: EntreeDepense) {
       notes: e.notes ?? undefined,
       createdById: e.auteur.userId,
       auteur: { email: e.auteur.email, nom: e.source === SourceDepense.CAMPTRACK ? "CampTrack" : e.auteur.name },
+      categorie,
     });
     paiement = r.paiement;
     cashJournalEntry = r.cashJournalEntry;
@@ -251,6 +261,7 @@ export async function enregistrerDepense(tx: Db, e: EntreeDepense) {
       libelle,
       date_operation: e.dateDepense,
       createdById: e.auteur.userId,
+      categorie,
     });
   }
 
@@ -331,6 +342,7 @@ export async function enregistrerDepense(tx: Db, e: EntreeDepense) {
         `caisse n° ${e.cashRegisterId}, écriture n° ${cashJournalEntry.id}`,
         e.source === SourceDepense.CAMPTRACK ? `Camptrack${e.referenceExterne ? ` (${e.referenceExterne})` : ""}` : null,
         e.source === SourceDepense.PROFORMA ? "saisie depuis la proforma" : null,
+        e.source === SourceDepense.CAISSE ? "saisie depuis le journal de caisse" : null,
         justificatifs.length === 0 && !e.justifieAilleurs ? `SANS JUSTIFICATIF (${e.motifSansJustificatif ?? "—"})` : null,
       ]
         .filter(Boolean)
