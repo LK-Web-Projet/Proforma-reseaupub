@@ -913,6 +913,8 @@ model DemandeBudgetLigne {
   demandeBudget        DemandeBudget             @relation(fields: [demandeBudgetId], references: [id], onDelete: Cascade)
   depenses             BudgetDepense[]
   commentaires         BudgetCommentaire[]
+  // Jusqu'où chaque personne a lu la discussion de la ligne (messages non lus signalés à l'écran).
+  lectures             BudgetLigneLecture[]
   depassements         BudgetDepassement[]
   // Qui a saisi la ligne (budget collectif : chaque département saisit les siennes).
   ajouteeParEmail      String?
@@ -1057,6 +1059,19 @@ model BudgetCommentaire {
   createdAt       DateTime           @default(now())
   demandeBudget   DemandeBudget      @relation(fields: [demandeBudgetId], references: [id], onDelete: Cascade)
   ligne           DemandeBudgetLigne @relation(fields: [ligneId], references: [id], onDelete: Cascade)
+}
+
+// Dernière lecture de la discussion d'une ligne par une personne (email en minuscules) : les
+// messages des autres postérieurs à `luAt` sont « non lus ». Une ligne par personne et par ligne.
+model BudgetLigneLecture {
+  id        String             @id @default(uuid())
+  ligneId   String
+  userEmail String
+  luAt      DateTime
+  ligne     DemandeBudgetLigne @relation(fields: [ligneId], references: [id], onDelete: Cascade)
+
+  @@unique([ligneId, userEmail])
+  @@index([userEmail])
 }
 
 model DemandeBudgetProforma {

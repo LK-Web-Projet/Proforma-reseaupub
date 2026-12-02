@@ -4,6 +4,7 @@ import prisma from "@/lib/prisma";
 import { requireBudgetUser } from "@/lib/budgetAuth";
 import { droitsLigne, PREFIXES_DISCUSSION } from "@/lib/budgetDiscussion";
 import { sendCommentaireLigneNotification } from "@/lib/email/demandeBudget";
+import { marquerLu } from "@/lib/budgetLecture";
 
 const commentaireSchema = z.object({
   ligneId: z.string().min(1),
@@ -17,7 +18,8 @@ const commentaireSchema = z.object({
  * étapes (préparation comprise). Ouvrir la discussion et y répondre : valideurs, comptable et
  * personnes concernées par la ligne, si elles la voient (droitsLigne, la même règle que l'écran).
  * Tous les autres participants de la ligne sont prévenus, au premier message comme aux réponses.
- * Les commentaires ne sont ni modifiables ni supprimables (trace).
+ * Les commentaires ne sont ni modifiables ni supprimables (trace). Écrire vaut lecture de la
+ * discussion (lib/budgetLecture.ts).
  */
 export async function POST(
   request: NextRequest,
@@ -62,6 +64,8 @@ export async function POST(
         contenu: demandeModification ? `${PREFIXES_DISCUSSION.DEMANDE_MODIFICATION}${contenu}` : contenu,
       },
     });
+    // Celui qui écrit a lu la discussion jusqu'à son message.
+    await marquerLu(prisma, ligneId, caps.email, commentaire.createdAt);
 
     sendCommentaireLigneNotification(demande, {
       acteur: caps,

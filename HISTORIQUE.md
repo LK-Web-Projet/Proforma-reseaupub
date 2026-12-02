@@ -25,6 +25,36 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-02 — Budget : discussions des lignes repliées dans une fenêtre, messages non lus signalés en rouge
+
+**Demande / Contexte**
+Les messages de chaque ligne prenaient de la place dans le tableau. Demande : les replier derrière un bouton qui montre le nombre de messages, signaler clairement les nouveaux messages non lus (couleur, chiffre en couleur), et ouvrir la discussion dans une fenêtre qui rappelle les informations de la ligne.
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20261202100000_lecture_commentaires_budget` (ajout seulement) : table `BudgetLigneLecture` (ligne, e-mail en minuscules, `luAt`), une par personne et par ligne, supprimée avec la ligne. **Reprise** : pour chaque ligne qui a déjà des messages, chaque compte est enregistré comme ayant lu jusqu'au dernier message, pour ne pas tout signaler d'un coup comme non lu.
+- `lib/budgetLecture.ts` (nouveau) : `nbNonLus` (messages des autres plus récents que la lecture ; sans lecture, tous ceux des autres ; jamais les siens), `lecturesDuCompte`, `marquerLu` (date jamais dans le futur, ne recule jamais : un message arrivé entre-temps reste non lu).
+- `POST /api/demandes-budget/[id]/commentaires/lu` (nouveau) : enregistre la lecture jusqu'au dernier message affiché ; seulement sur une ligne que le compte voit (403 sinon). Écrire un message vaut lecture (`commentaires/route.ts`). `GET /api/demandes-budget/[id]` renvoie `lectures` du compte, limitées aux lignes visibles en vue partielle.
+- `components/budget/BudgetLigneCommentaires.tsx` : nouveau `BoutonDiscussionLigne` (« Commenter », « 3 messages », rouge avec « 1 nouveau ») ; `DiscussionLigneDialog` élargie : rappel de la ligne, nombre de messages et de nouveaux, nouveaux messages encadrés de rouge avec « Nouveau » (gardé tant que la fenêtre est ouverte), ouverture sur le premier non lu, lecture enregistrée à l'ouverture, ouverture directe sur « Demander à modifier ».
+- `components/budget/BudgetLigneDetailDialog.tsx` : le contenu de la fenêtre « Détail » devient `BudgetLigneResume`, réutilisé par la discussion (montants connus seulement, détail réduit).
+- Fiche du budget (`app/(main)/budget/demandes/[id]/page.tsx`) : plus de fil de messages dans le tableau, un bouton par ligne (+ « Demander à modifier » quand c'est possible et pas déjà demandé) ; la lecture met à jour l'écran sans recharger ; une notification vers une ligne avec des non lus ouvre sa discussion. `BudgetCategoriesRows.tsx` : la rangée de catégorie affiche le nombre de messages et, en rouge, le nombre de nouveaux.
+- Préparation (`PreparationBudgetCard.tsx`, `LignesDepartementEditables.tsx`) : pastille rouge du nombre de non lus sur la bulle ; la fenêtre rappelle la ligne (département, catégorie, moyen, montant, délai, détail).
+- Guide (« Discuter d'une ligne ») mis à jour.
+
+**Erreurs rencontrées & solutions**
+- La reprise utilisait « maintenant » : dans une transaction, « maintenant » est l'heure du début de la transaction, donc des messages pouvaient rester non lus → la reprise prend la date du dernier message de chaque ligne.
+- Essais dans le navigateur : 5 échecs venaient des essais eux-mêmes (texte affiché en majuscules, total attendu faux, préfixe de demande mal imité) ; corrigés, l'écran n'a pas changé.
+
+**Vérifications**
+- Base (transaction annulée, « base intacte ») : 29/29 — non lus par personne, lecture qui ne recule pas, date future ramenée, réponse = lecture, refus (ligne non visible, autre budget, sans accès, données invalides), vue partielle, e-mail en minuscules, reprise (une lecture par compte, rejouable sans doublon), suppression en cascade. Non-régression des discussions (partie 3) : 27/27.
+- Navigateur (vraie page, données simulées) : 24/24 pour la discussion (couleurs, fenêtre, lecture, réponse sans saut de page, lien de notification, téléphone) ; fiche du budget 56/56 (le test « replier ne perd pas un commentaire en cours » n'a plus d'objet : la saisie se fait dans la fenêtre).
+- tsc, eslint, build.
+
+**À tester / points d'attention**
+- **Migration à appliquer** : `pnpm prisma migrate deploy` (3 en attente sur la base de test avec celle-ci).
+- Avec de vrais comptes : deux personnes sur la même ligne, chacune voit ses propres non lus.
+- L'écran de **préparation** d'un budget collectif (pastille rouge, fenêtre avec rappel de la ligne) n'a été vérifié que par le contrôle des types, pas dans le navigateur.
+- Non lus seulement dans la fiche du budget et la préparation : pas encore dans la liste des budgets.
+
 ## 2026-12-01 (suite) — Fiche du budget : lignes rangées par catégorie, total par catégorie, page qui reste en place
 
 **Demande / Contexte**

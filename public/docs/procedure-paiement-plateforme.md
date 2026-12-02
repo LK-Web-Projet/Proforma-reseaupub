@@ -143,6 +143,10 @@ Plateforme | Budget **validé** : dépenses possibles sur les lignes accordées 
 
 **Qui est prévenu ?** À chaque message, demande de correction, correction, réduction de montant ou retrait, **tous les autres participants** de la ligne, jamais celui qui vient d'agir. La notification ouvre directement la ligne ; l'e-mail ne montre que cette ligne, sans le total du budget. Pendant la préparation d'un budget collectif, l'administrateur n'est prévenu que s'il participe déjà à la discussion. Une ligne accordée au montant demandé n'envoie pas de message : un seul part quand tout le budget est **validé** ou **rejeté**, et chacun n'y voit que ses lignes. Les canaux (cloche, e-mail) se règlent dans *Paramètres → Notifications*.
 
+**Où lire les messages ?** Les messages ne s'affichent plus dans le tableau : chaque ligne a un bouton **« 3 messages »** (ou **« Commenter »** s'il n'y en a pas encore). Il ouvre une fenêtre qui rappelle la ligne (département, catégorie, moyen de paiement, montants, délai, décision du valideur, détail), puis la discussion et la zone de réponse.
+
+**Messages non lus :** quand quelqu'un d'autre a écrit depuis votre dernière lecture, le bouton passe **en rouge** avec le nombre de nouveaux messages (« 1 nouveau »). La rangée de la catégorie l'indique aussi, même repliée, et, pendant la préparation d'un budget collectif, la bulle de la ligne porte une pastille rouge. Dans la fenêtre, les nouveaux messages sont encadrés de rouge et marqués **« Nouveau »**. Ouvrir la fenêtre les marque comme lus, pour vous seulement : chacun a ses propres messages non lus, et vos propres messages ne le sont jamais. Une notification qui renvoie vers une ligne avec des messages non lus ouvre directement sa discussion. Les messages écrits avant cette mise à jour sont considérés comme déjà lus.
+
 **Faire modifier une ligne soumise, pas encore accordée :**
 
 1. L'administrateur, le valideur ou le comptable clique **Demander une correction** (motif obligatoire). Le comptable ne peut pas le faire sur une ligne qu'il a saisie lui-même.

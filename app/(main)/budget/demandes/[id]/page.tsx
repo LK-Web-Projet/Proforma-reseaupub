@@ -43,7 +43,8 @@ import { BudgetDepenseDialog, BudgetDepenseDialogLigne, type CommandeDeLigne, ty
 import { etatLiasse, NATURE_DEPENSE_LABELS } from '@/lib/commandeFournisseurLiasse';
 import { BudgetRattacherCard, type DepenseARattacher } from '@/components/budget/BudgetRattacherCard';
 import { BudgetJustificatifDialog } from '@/components/budget/BudgetJustificatifDialog';
-import { BudgetLigneCommentaires, BudgetCommentaire, type DroitsLigneEcran } from '@/components/budget/BudgetLigneCommentaires';
+import { BoutonDiscussionLigne, DiscussionLigneDialog, BudgetCommentaire, type DroitsLigneEcran } from '@/components/budget/BudgetLigneCommentaires';
+import { nbNonLus } from '@/lib/budgetLecture';
 import { BudgetNouvellesLignesCard, type NouvelleLigneDemandee } from '@/components/budget/BudgetNouvellesLignesCard';
 import { modificationDemandee } from '@/lib/budgetDiscussionPrefixes';
 import { BudgetDepassementDialog, BudgetDepassementDialogLigne } from '@/components/budget/BudgetDepassementDialog';
@@ -57,7 +58,7 @@ import { CLASSES_DELAI, etatDelaiLigne, libelleDelai } from '@/lib/budgetDelai';
 import { SANS_DEPARTEMENT, totauxParDepartement } from '@/lib/departements';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
-import { ArrowLeft, ChevronsDownUp, ChevronsUpDown, FileText, CheckCircle2, XCircle, Wallet, Paperclip, Pencil, Plus, Lock, FileWarning, FileCheck2, MessageSquare, TrendingUp, Undo2, Repeat, Copy, Check, Scale, AlertTriangle, Trash2, Printer, FileSignature, Clock, CalendarClock, NotebookText } from 'lucide-react';
+import { ArrowLeft, ChevronsDownUp, ChevronsUpDown, FileText, CheckCircle2, XCircle, Wallet, Paperclip, Pencil, Plus, Lock, FileWarning, FileCheck2, TrendingUp, Undo2, Repeat, Copy, Check, Scale, AlertTriangle, Trash2, Printer, FileSignature, Clock, CalendarClock, NotebookText, Hand } from 'lucide-react';
 import type { DocumentUploadType } from '@/lib/demandeBudgetAttachmentTypes';
 import { useDroits } from '@/components/DroitsProvider';
 import { PreparationBudgetCard, type BudgetPreparation } from '@/components/budget/PreparationBudgetCard';
@@ -168,6 +169,8 @@ interface DemandeBudgetDetail {
   facturesPrestataires: FacturePrestataire[];
   /** Scan du budget signé exigé pour ce type (Paramètres → Rôles). */
   budgetSigneRequis?: boolean;
+  /** Jusqu'où ce compte a lu la discussion de chaque ligne : { [ligneId]: date }. */
+  lectures?: Record<string, string>;
 }
 
 const sameEmail = (a: string | null | undefined, b: string | null | undefined) =>
@@ -199,6 +202,8 @@ export default function DemandeBudgetDetailPage() {
   const [decisionLigne, setDecisionLigne] = useState<BudgetLigneDecisionCible | null>(null);
   const [correctionLigne, setCorrectionLigne] = useState<BudgetLigneCorrectionCible | null>(null);
   const [detailLigne, setDetailLigne] = useState<BudgetLigneDetailCible | null>(null);
+  // Discussion ouverte (fenêtre), éventuellement directement sur « Demander à modifier ».
+  const [discussion, setDiscussion] = useState<{ ligneId: string; mode?: 'MODIFICATION' } | null>(null);
   const [isClotureOpen, setIsClotureOpen] = useState(false);
   const [isAddDocsOpen, setIsAddDocsOpen] = useState(false);
   const [addDocsType, setAddDocsType] = useState<DocumentUploadType>('DEVIS');
@@ -268,6 +273,8 @@ export default function DemandeBudgetDetailPage() {
     if (ligneCiblee && categorieDuLien) setCategoriesOuvertes((o) => ({ ...o, [categorieDuLien]: true }));
   }, [ligneCiblee, categorieDuLien]);
   const lienPret = categorieDuLien ? categorieOuverte(categorieDuLien) : true;
+  const nonLusDuLien =
+    ligneDuLien && demande ? nbNonLus(demande.commentaires.filter((c) => c.ligneId === ligneDuLien.id), role.email, demande.lectures?.[ligneDuLien.id]) : 0;
   const lienSuivi = useRef('');
   useEffect(() => {
     if (!budgetCharge || !lienPret) return;
@@ -281,7 +288,9 @@ export default function DemandeBudgetDetailPage() {
     if (!cible) return;
     lienSuivi.current = lien;
     cible.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [budgetCharge, lienPret, ligneCiblee, demandesCiblees]);
+    // Lien d'un message : la discussion s'ouvre si la ligne a des messages non lus.
+    if (ligneCiblee && nonLusDuLien > 0) setDiscussion({ ligneId: ligneCiblee });
+  }, [budgetCharge, lienPret, ligneCiblee, demandesCiblees, nonLusDuLien]);
 
   // Notifie clairement l'auteur (et l'admin/comptable) du motif de refus dès l'ouverture
   // de la fiche, plutôt que de le laisser en bas de page — voir aussi le bloc dédié plus
@@ -466,9 +475,15 @@ export default function DemandeBudgetDetailPage() {
         reste: Math.max(plafond - consomme, 0),
         depassementEnAttente: depassementsLigne.some((d) => d.statut === 'EN_ATTENTE'),
         commentaires: demande.commentaires.filter((c) => c.ligneId === l.id),
+        // Messages des autres pas encore lus par ce compte.
+        nonLus: nbNonLus(demande.commentaires.filter((c) => c.ligneId === l.id), role.email, demande.lectures?.[l.id]),
       };
     });
-  }, [demande]);
+  }, [demande, role.email]);
+  // Discussion lue : mise à jour sur place, sans recharger la fiche.
+  const discussionLue = useCallback((ligneId: string, luAt: string) => {
+    setDemande((d) => (d ? { ...d, lectures: { ...d.lectures, [ligneId]: luAt } } : d));
+  }, []);
 
   const groupesCategories = useMemo(() => lignesParCategorie(suiviLignes), [suiviLignes]);
 
@@ -568,8 +583,7 @@ export default function DemandeBudgetDetailPage() {
     l.statutValidation === 'ACCORDEE'
       ? l.accordeeReduite ? 'Accordée partiellement' : 'Accordée'
       : l.statutValidation === 'EN_ATTENTE' ? 'En attente' : l.statutValidation === 'A_CORRIGER' ? 'À corriger' : 'Retirée';
-  const ouvrirDetailLigne = (l: (typeof suiviLignes)[number]) =>
-    setDetailLigne({
+  const cibleLigne = (l: (typeof suiviLignes)[number]): BudgetLigneDetailCible => ({
       designation: l.designation,
       statutLibelle: statutLigneLibelle(l),
       categorie: categorieLabel(l.categorie),
@@ -584,6 +598,8 @@ export default function DemandeBudgetDetailPage() {
       etatDelai: etatDelaiLigne(l, budgetActifPourDelais, maintenant),
       motifDecision: l.motifDecision,
     });
+  const ouvrirDetailLigne = (l: (typeof suiviLignes)[number]) => setDetailLigne(cibleLigne(l));
+  const ligneDiscutee = discussion ? suiviLignes.find((l) => l.id === discussion.ligneId) ?? null : null;
   const documentsDemande = demande.attachments.filter((a) => !a.depenseId);
   // Total par département (lignes non retirées) : demandé, accordé, consommé.
   const totauxDepartements = totauxParDepartement(demande.lignes, new Map(suiviLignes.map((l) => [l.id, l.consomme])));
@@ -1008,11 +1024,6 @@ export default function DemandeBudgetDetailPage() {
                       {enValidation && l.statutValidation === 'EN_ATTENTE' && modificationDemandee(l.commentaires) && (
                         <Badge variant="outline" className="h-5 px-1.5 text-[10px] font-medium border-amber-300 bg-amber-50 text-amber-800">Modification demandée</Badge>
                       )}
-                      {l.commentaires.length > 0 && (
-                        <Badge variant="secondary" className="h-5 px-1.5 gap-1 text-[10px]" title="Ligne commentée">
-                          <MessageSquare className="h-3 w-3" /> {l.commentaires.length}
-                        </Badge>
-                      )}
                     </div>
                     {l.motifDecision && (l.statutValidation === 'A_CORRIGER' || l.accordeeReduite) && (
                       <p className={cn('text-xs mt-1', l.statutValidation === 'A_CORRIGER' ? 'text-amber-800' : 'text-orange-700')}>
@@ -1038,14 +1049,27 @@ export default function DemandeBudgetDetailPage() {
                         })}
                       </div>
                     )}
-                    <BudgetLigneCommentaires
-                      demandeId={id}
-                      ligneId={l.id}
-                      commentaires={l.commentaires}
-                      peutEcrire={l.droits.commenter}
-                      peutDemanderModification={l.droits.demanderModification}
-                      onAdded={() => void chargerDemande(l.id)}
-                    />
+                    {(l.commentaires.length > 0 || l.droits.commenter) && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                        <BoutonDiscussionLigne
+                          nb={l.commentaires.length}
+                          nonLus={l.nonLus}
+                          peutEcrire={l.droits.commenter}
+                          onClick={() => setDiscussion({ ligneId: l.id })}
+                        />
+                        {l.droits.demanderModification && !modificationDemandee(l.commentaires) && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 px-2 text-xs gap-1 text-amber-800"
+                            onClick={() => setDiscussion({ ligneId: l.id, mode: 'MODIFICATION' })}
+                          >
+                            <Hand className="h-3.5 w-3.5" /> Demander à modifier
+                          </Button>
+                        )}
+                      </div>
+                    )}
                   </TableCell>
                   <TableCell className="text-right whitespace-nowrap text-muted-foreground">{formatMontant(l.demandeLigne)}</TableCell>
                   <TableCell className="text-right font-medium whitespace-nowrap">
@@ -1474,6 +1498,22 @@ export default function DemandeBudgetDetailPage() {
       <BudgetLigneCorrectionDialog demandeId={id} ligne={correctionLigne} onClose={() => setCorrectionLigne(null)} onSuccess={() => void chargerDemande(correctionLigne?.id)} />
 
       <BudgetLigneDetailDialog numeroBudget={demande.numero} ligne={detailLigne} onClose={() => setDetailLigne(null)} />
+
+      <DiscussionLigneDialog
+        demandeId={id}
+        ligne={ligneDiscutee}
+        sousTitre={ligneDiscutee ? `Ligne du budget ${demande.numero} · ${statutLigneLibelle(ligneDiscutee)}` : undefined}
+        resume={ligneDiscutee ? cibleLigne(ligneDiscutee) : null}
+        commentaires={ligneDiscutee?.commentaires ?? []}
+        peutEcrire={!!ligneDiscutee?.droits.commenter}
+        peutDemanderModification={!!ligneDiscutee?.droits.demanderModification}
+        modeInitial={discussion?.mode}
+        emailCompte={role.email}
+        luAt={ligneDiscutee ? demande.lectures?.[ligneDiscutee.id] ?? null : null}
+        onClose={() => setDiscussion(null)}
+        onAdded={() => void chargerDemande(ligneDiscutee?.id)}
+        onLu={discussionLue}
+      />
 
       <BudgetHistoriqueCard historique={demande.historique} />
 

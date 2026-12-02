@@ -86,6 +86,7 @@ export function LignesDepartementEditables({
   peutCorriger,
   nbDocuments,
   nbCommentaires,
+  nbNonLus = () => 0,
   onDiscussion,
   onDocuments,
   onCorrection,
@@ -103,6 +104,8 @@ export function LignesDepartementEditables({
   peutCorriger: (l: LignePreparation) => boolean;
   nbDocuments: (ligneId: string) => number;
   nbCommentaires: (ligneId: string) => number;
+  /** Messages des autres pas encore lus par ce compte. */
+  nbNonLus?: (ligneId: string) => number;
   onDiscussion: (l: LignePreparation) => void;
   onDocuments: (l: LignePreparation, modifiable: boolean) => void;
   onCorrection: (l: LignePreparation) => void;
@@ -297,19 +300,26 @@ export function LignesDepartementEditables({
   /** Discussion de la ligne (messages, motifs de correction ou de retrait). */
   const boutonDiscussion = (l: LignePreparation) => {
     const n = nbCommentaires(l.id);
+    const nonLus = n > 0 ? nbNonLus(l.id) : 0;
     if (n === 0 && !l.droits?.commenter) return null;
+    const libelle = n > 0 ? `Discussion : ${n} message(s)${nonLus > 0 ? `, dont ${nonLus} non lu(s)` : ''}` : 'Commenter cette ligne';
     return (
       <Button
         type="button"
         variant="ghost"
         size="sm"
-        className={cn('h-8 gap-0.5 px-1.5', n > 0 ? 'text-blue-700' : 'text-muted-foreground')}
-        title={n > 0 ? `Discussion : ${n} message(s)` : 'Commenter cette ligne'}
-        aria-label={n > 0 ? `Discussion de la ligne, ${n} message(s)` : 'Commenter cette ligne'}
+        className={cn('relative h-8 gap-0.5 px-1.5', nonLus > 0 ? 'bg-red-50 text-red-700 hover:bg-red-100 hover:text-red-800' : n > 0 ? 'text-blue-700' : 'text-muted-foreground')}
+        title={libelle}
+        aria-label={libelle}
         onClick={() => onDiscussion(l)}
       >
         <MessageSquare className="h-4 w-4" />
         {n > 0 && <span className="text-xs">{n}</span>}
+        {nonLus > 0 && (
+          <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold leading-none text-white">
+            {nonLus}
+          </span>
+        )}
       </Button>
     );
   };

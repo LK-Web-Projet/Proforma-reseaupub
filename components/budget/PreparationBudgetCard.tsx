@@ -12,7 +12,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { montantsParCategorie, totauxParModePaiement } from '@/lib/budgetTypes';
+import { categorieLabel, montantsParCategorie, totauxParModePaiement } from '@/lib/budgetTypes';
+import { nbNonLus } from '@/lib/budgetLecture';
 import { useMoyensPaiement } from '@/lib/useMoyensPaiement';
 import { LignesDepartementEditables, type EtatSection } from '@/components/budget/LignesDepartementEditables';
 import { DiscussionLigneDialog, type BudgetCommentaire, type DroitsLigneEcran } from '@/components/budget/BudgetLigneCommentaires';
@@ -53,6 +54,8 @@ export interface BudgetPreparation {
   /** Documents du budget ; ceux qui ont un `ligneId` justifient une ligne (joints pendant la préparation). */
   attachments?: DocumentLigne[];
   commentaires?: BudgetCommentaire[];
+  /** Jusqu'où ce compte a lu la discussion de chaque ligne : { [ligneId]: date }. */
+  lectures?: Record<string, string>;
   vuePartielle?: boolean;
   preparation?: {
     toutVoir: boolean;
@@ -99,7 +102,10 @@ export function PreparationBudgetCard({ demande, onChange }: { demande: BudgetPr
   const [documentsDe, setDocumentsDe] = useState<{ ligne: LignePreparation; modifiable: boolean } | null>(null);
   const [discussionDe, setDiscussionDe] = useState<string | null>(null);
   const [etats, setEtats] = useState<Record<string, EtatSection>>({});
-  const { moyens } = useMoyensPaiement();
+  const { moyens, libelle: libelleMoyen } = useMoyensPaiement();
+  // Discussions lues depuis le dernier chargement (sans recharger le budget).
+  const [lusIci, setLusIci] = useState<Record<string, string>>({});
+  const discussionLue = useCallback((ligneId: string, luAt: string) => setLusIci((x) => ({ ...x, [ligneId]: luAt })), []);
   const [dialogue, setDialogue] = useState<DialogueAction>(null);
   const [texte, setTexte] = useState('');
   const [selection, setSelection] = useState<string[]>([]);
@@ -140,6 +146,13 @@ export function PreparationBudgetCard({ demande, onChange }: { demande: BudgetPr
   }, [enPreparation, ligneCiblee]);
   const ligneDiscutee = demande.lignes.find((l) => l.id === discussionDe) ?? null;
   const commentairesLigne = (ligneId: string) => (demande.commentaires ?? []).filter((c) => c.ligneId === ligneId);
+  // Dernière lecture connue : celle du serveur, ou celle enregistrée depuis sur cet écran si plus récente.
+  const luAt = (ligneId: string) => {
+    const serveur = demande.lectures?.[ligneId];
+    const ici = lusIci[ligneId];
+    return ici && (!serveur || new Date(ici) > new Date(serveur)) ? ici : serveur ?? null;
+  };
+  const nonLusLigne = (ligneId: string) => (p?.email ? nbNonLus(commentairesLigne(ligneId), p.email, luAt(ligneId)) : 0);
   const documentsLigne = (ligneId: string) => (demande.attachments ?? []).filter((a) => a.ligneId === ligneId);
   const saisiePour = new Set(p?.departementsSaisie.map((d) => d.id) ?? []);
   // Modifiable par ce compte : sa ligne, non retirée, et saisie ouverte (une ligne à corriger le reste après la date limite).
@@ -253,6 +266,7 @@ export function PreparationBudgetCard({ demande, onChange }: { demande: BudgetPr
                 peutCorriger={(l) => p.preparer && l.statutValidation !== 'RETIREE' && !saLigne(l)}
                 nbDocuments={(id) => documentsLigne(id).length}
                 nbCommentaires={(id) => commentairesLigne(id).length}
+                nbNonLus={nonLusLigne}
                 onDiscussion={(ligne) => setDiscussionDe(ligne.id)}
                 onDocuments={(ligne, modifiable) => setDocumentsDe({ ligne, modifiable })}
                 onCorrection={(ligne) => ouvrir({ type: 'correction', ligne })}
@@ -290,10 +304,31 @@ export function PreparationBudgetCard({ demande, onChange }: { demande: BudgetPr
       <DiscussionLigneDialog
         demandeId={demande.id}
         ligne={enPreparation ? ligneDiscutee : null}
+        sousTitre={ligneDiscutee ? `Ligne du budget ${demande.numero} · en préparation${ligneDiscutee.statutValidation === 'A_CORRIGER' ? ' · à corriger' : ligneDiscutee.statutValidation === 'RETIREE' ? ' · retirée' : ''}` : undefined}
+        resume={
+          ligneDiscutee
+            ? {
+                designation: ligneDiscutee.designation,
+                statutLibelle: '',
+                departement: ligneDiscutee.departement?.nom ?? 'Sans département',
+                categorie: categorieLabel(ligneDiscutee.categorie),
+                modePaiement: libelleMoyen(ligneDiscutee.modePaiement),
+                demande: Number(ligneDiscutee.montant),
+                accorde: null,
+                detail: ligneDiscutee.detail,
+                dateLimite: ligneDiscutee.dateLimite,
+                etatDelai: null,
+                motifDecision: ligneDiscutee.motifDecision,
+              }
+            : null
+        }
         commentaires={ligneDiscutee ? commentairesLigne(ligneDiscutee.id) : []}
         peutEcrire={!!ligneDiscutee?.droits?.commenter}
+        emailCompte={p?.email}
+        luAt={ligneDiscutee ? luAt(ligneDiscutee.id) : null}
         onClose={() => setDiscussionDe(null)}
         onAdded={onChange}
+        onLu={discussionLue}
       />
 
       <DocumentsLigneDialog

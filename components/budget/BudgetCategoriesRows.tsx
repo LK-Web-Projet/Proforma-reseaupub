@@ -28,6 +28,8 @@ interface LigneSuivie {
   dateLimite: string | null;
   departement: { nom: string } | null;
   commentaires: Parameters<typeof modificationDemandee>[0];
+  /** Messages des autres pas encore lus par ce compte. */
+  nonLus?: number;
 }
 
 /**
@@ -70,6 +72,7 @@ export function BudgetCategoriesRows<L extends LigneSuivie>({
     const enRetard = g.lignes.filter((l) => etatDelaiLigne(l, delaisActifs, maintenant) === 'DEPASSE').length;
     const proches = g.lignes.filter((l) => etatDelaiLigne(l, delaisActifs, maintenant) === 'PROCHE').length;
     const messages = g.lignes.reduce((s, l) => s + l.commentaires.length, 0);
+    const nonLus = g.lignes.reduce((s, l) => s + (l.nonLus ?? 0), 0);
     const departements = [...new Set(g.lignes.filter((l) => l.statutValidation !== 'RETIREE').map((l) => l.departement?.nom ?? SANS_DEPARTEMENT))].join(', ');
 
     return (
@@ -120,8 +123,17 @@ export function BudgetCategoriesRows<L extends LigneSuivie>({
                     </Badge>
                   )}
                   {messages > 0 && (
-                    <Badge variant="secondary" className="h-5 px-1.5 gap-1 text-[10px]" title="Messages sur les lignes de cette catégorie">
+                    <Badge
+                      variant={nonLus > 0 ? 'outline' : 'secondary'}
+                      className={cn('h-5 px-1.5 gap-1 text-[10px]', nonLus > 0 && 'border-red-300 bg-red-50 text-red-700 font-medium')}
+                      title={nonLus > 0 ? `${nonLus} message(s) non lu(s) sur les lignes de cette catégorie` : 'Messages sur les lignes de cette catégorie'}
+                    >
                       <MessageSquare className="h-3 w-3" /> {messages}
+                      {nonLus > 0 && (
+                        <span className="ml-0.5 rounded-full bg-red-600 px-1 text-[10px] font-semibold leading-4 text-white">
+                          {nonLus} nouveau{nonLus > 1 ? 'x' : ''}
+                        </span>
+                      )}
                     </Badge>
                   )}
                 </div>
