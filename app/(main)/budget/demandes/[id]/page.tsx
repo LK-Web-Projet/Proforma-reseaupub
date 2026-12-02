@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useRouter } from 'next-nprogress-bar';
 import Link from 'next/link';
@@ -31,11 +31,14 @@ import { DemandeBudgetAddDocumentsDialog } from '@/components/DemandeBudgetAddDo
 import { DemandeBudgetStatusBadge, DemandeBudgetStatus } from '@/components/DemandeBudgetStatusBadge';
 import { Badge } from '@/components/ui/badge';
 import { ATTACHMENT_TYPE_LABELS, ATTACHMENT_TYPE_COLORS } from '@/lib/demandeBudgetAttachmentTypes';
-import { TYPE_BUDGET_META, TypeBudgetValue, typeBudgetLabel, categorieLabel, totauxParModePaiement, typeValideParAdmin } from '@/lib/budgetTypes';
+import { TYPE_BUDGET_META, TypeBudgetValue, typeBudgetLabel, categorieLabel, cleCategorie, lignesParCategorie, totauxLignesBudget, totauxParModePaiement, typeValideParAdmin } from '@/lib/budgetTypes';
+import { useGarderPosition } from '@/lib/useGarderPosition';
 import { useMoyensPaiement } from '@/lib/useMoyensPaiement';
 import { echeanceJustificatif, etatJustificatif } from '@/lib/justificatifs';
 import { generateBudgetPdf } from '@/lib/pdf/budgetPdf';
 import { BudgetProgressBar } from '@/components/budget/BudgetProgressBar';
+import { BudgetCategoriesRows } from '@/components/budget/BudgetCategoriesRows';
+import { BudgetTotauxTable } from '@/components/budget/BudgetTotauxTable';
 import { BudgetDepenseDialog, BudgetDepenseDialogLigne, type CommandeDeLigne, type FacturePrestataire } from '@/components/budget/BudgetDepenseDialog';
 import { etatLiasse, NATURE_DEPENSE_LABELS } from '@/lib/commandeFournisseurLiasse';
 import { BudgetRattacherCard, type DepenseARattacher } from '@/components/budget/BudgetRattacherCard';
@@ -54,7 +57,7 @@ import { CLASSES_DELAI, etatDelaiLigne, libelleDelai } from '@/lib/budgetDelai';
 import { SANS_DEPARTEMENT, totauxParDepartement } from '@/lib/departements';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
-import { ArrowLeft, FileText, CheckCircle2, XCircle, Wallet, Paperclip, Pencil, Plus, Lock, FileWarning, FileCheck2, MessageSquare, TrendingUp, Undo2, Repeat, Copy, Check, Scale, AlertTriangle, Trash2, Printer, FileSignature, Clock, CalendarClock, NotebookText } from 'lucide-react';
+import { ArrowLeft, ChevronsDownUp, ChevronsUpDown, FileText, CheckCircle2, XCircle, Wallet, Paperclip, Pencil, Plus, Lock, FileWarning, FileCheck2, MessageSquare, TrendingUp, Undo2, Repeat, Copy, Check, Scale, AlertTriangle, Trash2, Printer, FileSignature, Clock, CalendarClock, NotebookText } from 'lucide-react';
 import type { DocumentUploadType } from '@/lib/demandeBudgetAttachmentTypes';
 import { useDroits } from '@/components/DroitsProvider';
 import { PreparationBudgetCard, type BudgetPreparation } from '@/components/budget/PreparationBudgetCard';
@@ -181,6 +184,12 @@ export default function DemandeBudgetDetailPage() {
   const [role, setRole] = useState<BudgetRole>(EMPTY_ROLE);
   const [loading, setLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Ligne dont « Accorder » est en cours : seul son bouton affiche le chargement.
+  const [accordEnCours, setAccordEnCours] = useState<string | null>(null);
+  // Catégories ouvertes ou fermées à la main (gardées pendant les actualisations).
+  const [categoriesOuvertes, setCategoriesOuvertes] = useState<Record<string, boolean>>({});
+  // Dernière ligne traitée : surlignée quelques secondes, pour s'y retrouver.
+  const [ligneTraitee, setLigneTraitee] = useState<string | null>(null);
   const [isRejectOpen, setIsRejectOpen] = useState(false);
   const [motifRejet, setMotifRejet] = useState('');
   const [depenseLigne, setDepenseLigne] = useState<BudgetDepenseDialogLigne | null>(null);
@@ -204,7 +213,11 @@ export default function DemandeBudgetDetailPage() {
   const ligneCiblee = searchParams.get('ligne');
   const demandesCiblees = searchParams.get('demandes');
 
-  const fetchDemande = useCallback(async () => {
+  // La page reste en place quand la fiche est actualisée après une action sur une ligne.
+  const memoriserPosition = useGarderPosition(demande);
+
+  // `ligneTraiteeId` : ligne qui vient d'être traitée — elle reste au même endroit de l'écran, visible.
+  const chargerDemande = useCallback(async (ligneTraiteeId?: string) => {
     if (!id) return;
     setLoading(true);
     try {
@@ -213,15 +226,31 @@ export default function DemandeBudgetDetailPage() {
         fetch('/api/demandes-budget/me-role'),
       ]);
       if (!demandeRes.ok) throw new Error();
-      setDemande(await demandeRes.json());
-      if (roleRes.ok) setRole({ ...EMPTY_ROLE, ...(await roleRes.json()) });
+      const donnees: DemandeBudgetDetail = await demandeRes.json();
+      const droits = roleRes.ok ? await roleRes.json() : null;
+      const traitee = ligneTraiteeId ? donnees.lignes.find((l) => l.id === ligneTraiteeId) : undefined;
+      if (traitee) {
+        // Une correction peut changer sa catégorie : son groupe est ouvert dans tous les cas.
+        setCategoriesOuvertes((o) => ({ ...o, [cleCategorie(traitee.categorie)]: true }));
+        setLigneTraitee(traitee.id);
+        memoriserPosition(`ligne-${traitee.id}`, 'tr[id^="ligne-"], tr[id^="categorie-"]');
+      }
+      setDemande(donnees);
+      if (droits) setRole({ ...EMPTY_ROLE, ...droits });
     } catch (error) {
       console.error(error);
       toast.error('Impossible de charger la demande de budget.');
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, memoriserPosition]);
+  const fetchDemande = useCallback(() => chargerDemande(), [chargerDemande]);
+
+  useEffect(() => {
+    if (!ligneTraitee) return;
+    const minuterie = setTimeout(() => setLigneTraitee(null), 4000);
+    return () => clearTimeout(minuterie);
+  }, [ligneTraitee]);
 
   // Recharge aussi quand une notification renvoie vers une autre ligne de la fiche déjà ouverte.
   useEffect(() => {
@@ -229,11 +258,30 @@ export default function DemandeBudgetDetailPage() {
   }, [fetchDemande, ligneCiblee, demandesCiblees]);
 
   const budgetCharge = demande?.id;
+  // Une seule catégorie : ouverte d'office ; sinon elles sont repliées au départ.
+  const uneSeuleCategorie = new Set((demande?.lignes ?? []).map((l) => cleCategorie(l.categorie))).size === 1;
+  const categorieOuverte = (cle: string) => categoriesOuvertes[cle] ?? uneSeuleCategorie;
+  // Ligne d'une notification : sa catégorie est ouverte, puis la page y descend (une seule fois par lien).
+  const ligneDuLien = ligneCiblee ? demande?.lignes.find((l) => l.id === ligneCiblee) : undefined;
+  const categorieDuLien = ligneDuLien ? cleCategorie(ligneDuLien.categorie) : null;
   useEffect(() => {
-    if (!budgetCharge || (!ligneCiblee && !demandesCiblees)) return;
+    if (ligneCiblee && categorieDuLien) setCategoriesOuvertes((o) => ({ ...o, [categorieDuLien]: true }));
+  }, [ligneCiblee, categorieDuLien]);
+  const lienPret = categorieDuLien ? categorieOuverte(categorieDuLien) : true;
+  const lienSuivi = useRef('');
+  useEffect(() => {
+    if (!budgetCharge || !lienPret) return;
+    const lien = ligneCiblee || demandesCiblees ? [budgetCharge, ligneCiblee, demandesCiblees].join('|') : '';
+    if (lien === lienSuivi.current) return;
+    if (!lien) {
+      lienSuivi.current = '';
+      return;
+    }
     const cible = ligneCiblee ? document.getElementById(`ligne-${ligneCiblee}`) : document.getElementById('nouvelles-lignes');
-    cible?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [budgetCharge, ligneCiblee, demandesCiblees]);
+    if (!cible) return;
+    lienSuivi.current = lien;
+    cible.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [budgetCharge, lienPret, ligneCiblee, demandesCiblees]);
 
   // Notifie clairement l'auteur (et l'admin/comptable) du motif de refus dès l'ouverture
   // de la fiche, plutôt que de le laisser en bas de page — voir aussi le bloc dédié plus
@@ -264,6 +312,7 @@ export default function DemandeBudgetDetailPage() {
   // Validation ligne par ligne : accorder une ligne au montant demandé (sans dialogue).
   const handleAccorderLigne = async (ligneId: string) => {
     setIsSubmitting(true);
+    setAccordEnCours(ligneId);
     try {
       const res = await fetch(`/api/demandes-budget/${id}/lignes/${ligneId}/decider`, {
         method: 'POST',
@@ -275,10 +324,11 @@ export default function DemandeBudgetDetailPage() {
         throw new Error(typeof err.error === 'string' ? err.error : 'Erreur lors de la décision.');
       }
       toast.success('Ligne accordée.');
-      await fetchDemande();
+      await chargerDemande(ligneId);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Erreur.');
     } finally {
+      setAccordEnCours(null);
       setIsSubmitting(false);
     }
   };
@@ -350,7 +400,8 @@ export default function DemandeBudgetDetailPage() {
           pourLeCompteDe: demande.pourLeCompteDe,
           contexteMotivation: demande.contexteMotivation,
           proformas: demande.proformas.map((p) => ({ numero: p.invoice.numero, client: p.invoice.client.nom, objet: p.invoice.objet })),
-          lignes: demande.lignes.map((l) => ({
+          // Rangées par catégorie, comme sur la fiche.
+          lignes: lignesParCategorie(demande.lignes).flatMap((g) => g.lignes).map((l) => ({
             designation: l.designation,
             detail: l.detail,
             departement: l.departement?.nom ?? null,
@@ -418,6 +469,8 @@ export default function DemandeBudgetDetailPage() {
       };
     });
   }, [demande]);
+
+  const groupesCategories = useMemo(() => lignesParCategorie(suiviLignes), [suiviLignes]);
 
   const proformasOptions = useMemo(
     () => (demande?.proformas ?? []).map((p) => ({ id: p.invoice.id, numero: p.invoice.numero, objet: p.invoice.objet })),
@@ -535,6 +588,11 @@ export default function DemandeBudgetDetailPage() {
   // Total par département (lignes non retirées) : demandé, accordé, consommé.
   const totauxDepartements = totauxParDepartement(demande.lignes, new Map(suiviLignes.map((l) => [l.id, l.consomme])));
   const nomsDepartements = totauxDepartements.map((t) => t.nom);
+  // Total par catégorie : mêmes groupes que les lignes dépliables.
+  const totauxCategories = groupesCategories
+    .map((g) => ({ cle: g.cle, nom: g.label, ...totauxLignesBudget(g.lignes) }))
+    .filter((t) => t.nbLignes > 0);
+  const toutesOuvertes = groupesCategories.every((g) => categorieOuverte(g.cle));
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
@@ -836,11 +894,27 @@ export default function DemandeBudgetDetailPage() {
 
       {demande.statut !== 'EN_PREPARATION' && (
       <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base flex items-center gap-2 text-indigo-700">
-            <FileText className="h-4 w-4" />
-            Produits / Dépenses
-          </CardTitle>
+        <CardHeader className="pb-3 flex flex-row flex-wrap items-start justify-between gap-2">
+          <div>
+            <CardTitle className="text-base flex items-center gap-2 text-indigo-700">
+              <FileText className="h-4 w-4" />
+              Produits / Dépenses
+            </CardTitle>
+            <p className="text-xs text-muted-foreground mt-1">
+              Cliquez sur une catégorie pour voir {peutDeciderLignes ? 'et valider ' : ''}ses lignes.
+            </p>
+          </div>
+          {groupesCategories.length > 1 && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1"
+              onClick={() => setCategoriesOuvertes(Object.fromEntries(groupesCategories.map((g) => [g.cle, !toutesOuvertes])))}
+            >
+              {toutesOuvertes ? <ChevronsDownUp className="h-4 w-4" /> : <ChevronsUpDown className="h-4 w-4" />}
+              {toutesOuvertes ? 'Tout replier' : 'Tout déplier'}
+            </Button>
+          )}
         </CardHeader>
         <CardContent className="p-0">
           <div className="overflow-x-auto">
@@ -853,17 +927,25 @@ export default function DemandeBudgetDetailPage() {
                 <TableHead className="text-right">Consommé</TableHead>
                 <TableHead className="text-right">Reste</TableHead>
                 <TableHead className="min-w-[140px]">Suivi</TableHead>
-                {(peutEnregistrerDepense || peutDemanderDepassement || afficherActions) && <TableHead className="text-right pr-6">Action</TableHead>}
+                {(peutEnregistrerDepense || peutDemanderDepassement || afficherActions) && <TableHead className="text-right pr-6 min-w-[190px]">Action</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
-              {suiviLignes.map((l) => (
+              <BudgetCategoriesRows
+                groupes={groupesCategories}
+                estOuverte={categorieOuverte}
+                onBasculer={(cle) => setCategoriesOuvertes((o) => ({ ...o, [cle]: !categorieOuverte(cle) }))}
+                avecActions={peutEnregistrerDepense || peutDemanderDepassement || afficherActions}
+                peutDecider={peutDeciderLignes}
+                enValidation={enValidation}
+                delaisActifs={budgetActifPourDelais}
+                renderLigne={(l, visible) => (
                 <TableRow
                   key={l.id}
                   id={`ligne-${l.id}`}
-                  className={cn('align-top', l.statutValidation === 'RETIREE' && 'opacity-60', l.id === ligneCiblee && 'bg-blue-50 outline outline-2 -outline-offset-2 outline-blue-300')}
+                  className={cn('align-top', !visible && 'hidden', l.statutValidation === 'RETIREE' && 'opacity-60', (l.id === ligneCiblee || l.id === ligneTraitee) && 'bg-blue-50 outline outline-2 -outline-offset-2 outline-blue-300')}
                 >
-                  <TableCell className="pl-6">
+                  <TableCell className="pl-10">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <button
                         type="button"
@@ -893,9 +975,6 @@ export default function DemandeBudgetDetailPage() {
                         title={l.departement ? `Département : ${l.departement.nom}` : 'Ligne sans département'}
                       >
                         {l.departement?.nom ?? SANS_DEPARTEMENT}
-                      </Badge>
-                      <Badge variant="outline" className="h-5 px-1.5 text-[10px] font-normal text-muted-foreground">
-                        {categorieLabel(l.categorie)}
                       </Badge>
                       <Badge variant="outline" className="h-5 px-1.5 text-[10px] font-normal text-muted-foreground" title="Moyen de paiement prévu">
                         {modePaiementLabel(l.modePaiement || demande.modePaiement)}
@@ -965,7 +1044,7 @@ export default function DemandeBudgetDetailPage() {
                       commentaires={l.commentaires}
                       peutEcrire={l.droits.commenter}
                       peutDemanderModification={l.droits.demanderModification}
-                      onAdded={fetchDemande}
+                      onAdded={() => void chargerDemande(l.id)}
                     />
                   </TableCell>
                   <TableCell className="text-right whitespace-nowrap text-muted-foreground">{formatMontant(l.demandeLigne)}</TableCell>
@@ -991,7 +1070,7 @@ export default function DemandeBudgetDetailPage() {
                             <Button
                               size="sm"
                               className="gap-1 bg-green-600 hover:bg-green-700"
-                              loading={isSubmitting} disabled={isSubmitting}
+                              loading={accordEnCours === l.id} disabled={isSubmitting}
                               onClick={() => handleAccorderLigne(l.id)}
                             >
                               <Check className="h-3.5 w-3.5" /> Accorder
@@ -1063,40 +1142,27 @@ export default function DemandeBudgetDetailPage() {
                     </TableCell>
                   )}
                 </TableRow>
-              ))}
+                )}
+              />
             </TableBody>
           </Table>
           </div>
           <Separator />
+          <div className="grid gap-6 p-4 pr-6 pb-0 lg:grid-cols-2">
+            <BudgetTotauxTable
+              titre="Total par département"
+              totaux={totauxDepartements.map((t) => ({ ...t, cle: t.id ?? 'aucun' }))}
+              afficherAccorde={nbLignesAccordees > 0}
+              afficherConsomme={totalConsomme > 0}
+            />
+            <BudgetTotauxTable
+              titre="Total par catégorie"
+              totaux={totauxCategories}
+              afficherAccorde={nbLignesAccordees > 0}
+              afficherConsomme={totalConsomme > 0}
+            />
+          </div>
           <div className="flex flex-col lg:flex-row lg:items-end justify-end gap-4 p-4 pr-6">
-            {totauxDepartements.length > 0 && (
-              <div className="text-sm min-w-[260px] lg:mr-auto">
-                <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Total par département</p>
-                <table className="w-full">
-                  <thead>
-                    <tr className="text-[11px] text-muted-foreground">
-                      <th className="text-left font-normal pr-4"></th>
-                      <th className="text-right font-normal">Demandé</th>
-                      {nbLignesAccordees > 0 && <th className="text-right font-normal pl-3">Accordé</th>}
-                      {totalConsomme > 0 && <th className="text-right font-normal pl-3">Consommé</th>}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {totauxDepartements.map((t) => (
-                      <tr key={t.id ?? 'aucun'}>
-                        <td className="pr-4 py-0.5">
-                          {t.nom}
-                          <span className="text-xs text-muted-foreground"> · {t.nbLignes} ligne{t.nbLignes > 1 ? 's' : ''}</span>
-                        </td>
-                        <td className="text-right py-0.5 whitespace-nowrap font-medium">{formatMontant(t.demande)}</td>
-                        {nbLignesAccordees > 0 && <td className="text-right py-0.5 pl-3 whitespace-nowrap text-muted-foreground">{formatMontant(t.accorde)}</td>}
-                        {totalConsomme > 0 && <td className="text-right py-0.5 pl-3 whitespace-nowrap text-muted-foreground">{formatMontant(t.consomme)}</td>}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
             {totauxParMode.length > 0 && (
               <div className="text-sm min-w-[260px]">
                 <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Prévu par moyen de paiement</p>
@@ -1379,7 +1445,7 @@ export default function DemandeBudgetDetailPage() {
         plafondPetiteDepense={plafondPetiteDepense}
         typeBudget={demande.type}
         onClose={() => setDepenseLigne(null)}
-        onSuccess={fetchDemande}
+        onSuccess={() => void chargerDemande(depenseLigne?.id)}
       />
 
       <BudgetJustificatifDialog
@@ -1393,7 +1459,7 @@ export default function DemandeBudgetDetailPage() {
         demandeId={id}
         ligne={depassementLigne}
         onClose={() => setDepassementLigne(null)}
-        onSuccess={fetchDemande}
+        onSuccess={() => void chargerDemande(depassementLigne?.id)}
       />
 
       <BudgetAnnulationDialog
@@ -1403,9 +1469,9 @@ export default function DemandeBudgetDetailPage() {
         onSuccess={fetchDemande}
       />
 
-      <BudgetLigneDecisionDialog demandeId={id} ligne={decisionLigne} onClose={() => setDecisionLigne(null)} onSuccess={fetchDemande} />
+      <BudgetLigneDecisionDialog demandeId={id} ligne={decisionLigne} onClose={() => setDecisionLigne(null)} onSuccess={() => void chargerDemande(decisionLigne?.id)} />
 
-      <BudgetLigneCorrectionDialog demandeId={id} ligne={correctionLigne} onClose={() => setCorrectionLigne(null)} onSuccess={fetchDemande} />
+      <BudgetLigneCorrectionDialog demandeId={id} ligne={correctionLigne} onClose={() => setCorrectionLigne(null)} onSuccess={() => void chargerDemande(correctionLigne?.id)} />
 
       <BudgetLigneDetailDialog numeroBudget={demande.numero} ligne={detailLigne} onClose={() => setDetailLigne(null)} />
 

@@ -25,6 +25,43 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-01 (suite) — Fiche du budget : lignes rangées par catégorie, total par catégorie, page qui reste en place
+
+**Demande / Contexte**
+Faciliter la validation par la direction : regrouper les lignes d'une même catégorie dans une liste à déplier (catégorie et total visibles), **valider chaque ligne**, afficher un total par catégorie à côté du total par département, et ne plus remonter en haut de la page après une validation.
+
+**Choix**
+- Regroupement **automatique** par catégorie, **à l'affichage seulement** : les lignes ne sont pas fusionnées. Chacune garde son montant accordé, son reste, ses dépenses, ses bons et sa discussion. Aucun changement dans la base, les routes ou CampTrack.
+- Validation ligne par ligne : pas de bouton pour accorder toute une catégorie. « Tout valider » (budget entier) ne change pas.
+
+**Cause de la remontée en haut de page**
+- Avant le commit `4d2c551`, la fiche était remplacée par un écran de chargement très court à chaque actualisation : le navigateur revenait en haut (reproduit : défilement 937 → 0). Ce commit a réglé ce point.
+- Il restait un décalage : des encadrés (« Budget signé à joindre », résumé…) apparaissent ou disparaissent au-dessus des lignes. Certains navigateurs ne le compensent pas (ligne décalée de 393 pixels dans le test).
+
+**Modifications apportées**
+- `lib/budgetTypes.ts` : `lignesParCategorie` (ordre fixe des catégories, « Non catégorisé » à la fin ; dans un groupe, par département puis désignation), `totauxLignesBudget` (lignes retirées exclues), `montantsParCategorie`, `cleCategorie`.
+- `components/budget/BudgetCategoriesRows.tsx` (nouveau) : une rangée par catégorie avec ses totaux, ses départements et les points à traiter (à valider, à corriger, modification demandée, budget signé à joindre, délai, dépassement, messages). Catégories repliées au départ (sauf s'il n'y en a qu'une), bouton **Tout déplier / Tout replier**. Une ligne repliée est masquée, pas retirée : un commentaire en cours d'écriture n'est pas perdu. Vue partielle : les totaux ne portent que sur les lignes que le compte voit.
+- `components/budget/BudgetTotauxTable.tsx` (nouveau) : **Total par département** et **Total par catégorie**, côte à côte, chacun avec son total.
+- `lib/useGarderPosition.ts` (nouveau) et fiche du budget : après une action sur une ligne (accord, ajustement, correction, commentaire, dépense, dépassement), la ligne reste au même endroit de l'écran, sa catégorie est ouverte (même si elle a changé) et elle est surlignée 4 secondes. Le chargement ne s'affiche que sur le bouton « Accorder » cliqué. Une notification ouvre la catégorie de sa ligne avant d'y descendre. Le badge de catégorie, inutile dans un groupe, est retiré des lignes.
+- `lib/pdf/budgetPdf.ts` : lignes rangées par catégorie, avec une bande de sous-total rappelée en haut d'une nouvelle page. Elle remplace la colonne « Catégorie », ce qui laisse plus de place à la désignation.
+- `PreparationBudgetCard.tsx`, `LignesDepartementEditables.tsx` et `DemandeBudgetForm.tsx` : totaux par catégorie pendant la préparation (montants pas encore enregistrés compris) et dans le formulaire. Guide à jour.
+
+**Erreurs rencontrées & solutions**
+- Le navigateur attendu par Playwright n'était pas installé : tests faits avec une autre version de Chromium déjà présente, sans téléchargement.
+- Première construction arrêtée par manque de mémoire sur le PC (0,5 Go libre), après une compilation réussie : relancée sans l'étape lint (faite à part sur les fichiers modifiés), elle a réussi.
+- Test : une apostrophe dans un libellé empêchait le démarrage du script ; corrigée, puis tout a été relancé.
+
+**Vérifications**
+- **58/58** dans un vrai navigateur (Chromium), avec la vraie page du budget et des données fictives (serveur simulé, base non touchée) : rangement, totaux, clavier, position après accord, ajustement, commentaire et changement de catégorie, commentaire en cours gardé, liens de notification, téléphone. Position comparée aux versions `173ab26` et `4d2c551`, avec et sans la compensation automatique du navigateur : la ligne ne bouge plus.
+- **10/10** : calculs (rangement, totaux, aucune ligne perdue ni doublée) et création du PDF. PDF de 42 lignes sur 3 pages contrôlé à l'œil : sous-totaux égaux au total.
+- tsc 0, eslint 0 sur les fichiers modifiés, `git diff --check` propre. Construction complète réussie dans un dossier séparé, sans l'étape lint (configuration inchangée).
+
+**À tester / points d'attention**
+- Aucune nouvelle migration pour cette partie.
+- À contrôler avec de vrais comptes et un vrai budget ayant plusieurs lignes dans une même catégorie (la base de test n'en a pas). Non testés sur l'écran isolé : les nouveaux totaux de la préparation et du formulaire (leur calcul l'est), et les navigateurs Safari et Firefox.
+- Constat, pas modifié : sur téléphone, les boutons du haut de la fiche la font déborder sur le côté (642 pixels de large, comme avant).
+- Pas encore fait : un bon de commande financé par plusieurs lignes, et la vue d'ensemble entre budgets.
+
 ## 2026-12-01 — Budgets : discussion ouverte aux trois profils, notifications dans les deux sens, nouvelle ligne sur demande
 
 **Demande / Contexte**

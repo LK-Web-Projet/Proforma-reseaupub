@@ -12,7 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { totauxParModePaiement } from '@/lib/budgetTypes';
+import { montantsParCategorie, totauxParModePaiement } from '@/lib/budgetTypes';
 import { useMoyensPaiement } from '@/lib/useMoyensPaiement';
 import { LignesDepartementEditables, type EtatSection } from '@/components/budget/LignesDepartementEditables';
 import { DiscussionLigneDialog, type BudgetCommentaire, type DroitsLigneEcran } from '@/components/budget/BudgetLigneCommentaires';
@@ -122,9 +122,10 @@ export function PreparationBudgetCard({ demande, onChange }: { demande: BudgetPr
   }, [invites, demande.lignes, p]);
   // Totaux en direct : montants saisis (même pas encore enregistrés) remontés par chaque département.
   const onEtat = useCallback((depId: string, etat: EtatSection) => setEtats((p) => ({ ...p, [depId]: etat })), []);
-  const montantsAffiches = sections.flatMap((s) => etats[s.departement.id]?.montants ?? s.lignes.filter((l) => l.statutValidation !== 'RETIREE').map((l) => ({ montant: Number(l.montant), modePaiement: l.modePaiement })));
+  const montantsAffiches = sections.flatMap((s) => etats[s.departement.id]?.montants ?? s.lignes.filter((l) => l.statutValidation !== 'RETIREE').map((l) => ({ montant: Number(l.montant), modePaiement: l.modePaiement, categorie: l.categorie })));
   const total = montantsAffiches.reduce((s, x) => s + x.montant, 0);
   const totauxParMode = totauxParModePaiement(montantsAffiches, 'ESPECES', moyens).filter((x) => x.demande > 0);
+  const totauxCategories = montantsParCategorie(montantsAffiches);
   const nonEnregistre = sections.some((s) => etats[s.departement.id]?.modifie);
   useEffect(() => {
     if (!nonEnregistre) return;
@@ -266,6 +267,14 @@ export function PreparationBudgetCard({ demande, onChange }: { demande: BudgetPr
               <span className="text-muted-foreground mr-2">{p.toutVoir ? 'Total du budget' : 'Total de vos départements'} :</span>
               <strong className="tabular-nums">{fcfa(total)}</strong>
             </div>
+            {totauxCategories.length > 0 && (
+              <div className="flex flex-wrap justify-end gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                <span>Par catégorie —</span>
+                {totauxCategories.map((x) => (
+                  <span key={x.cle}>{x.label} : <span className="font-medium text-foreground">{fcfa(x.montant)}</span></span>
+                ))}
+              </div>
+            )}
             {totauxParMode.length > 1 && (
               <div className="flex flex-wrap justify-end gap-x-4 gap-y-1 text-xs text-muted-foreground">
                 {totauxParMode.map((x) => (
