@@ -11,6 +11,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { toast } from 'sonner';
 import { moyensProposes } from '@/lib/moyensPaiement';
 import { useMoyensPaiement } from '@/lib/useMoyensPaiement';
+import { categorieLabel } from '@/lib/budgetTypes';
+import { CategorieDepenseSelect } from '@/components/depenses/CategorieDepenseSelect';
 
 const fcfa = (n: number) => new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'XOF', maximumFractionDigits: 0 }).format(n);
 
@@ -19,7 +21,7 @@ interface InfosPaiement {
   commande: { id: string; numero: string; montantNet: number; fournisseur?: string } | null;
   dejaPaye: number;
   reste: number;
-  ligne: { id: string; designation: string; budgetId: string; budgetNumero: string; reste: number; proformas?: string[] } | null;
+  ligne: { id: string; designation: string; budgetId: string; budgetNumero: string; reste: number; proformas?: string[]; categorie?: string | null } | null;
   /**
    * Facture : ce que fera le paiement, d'après son rattachement (jamais choisi ici) — BUDGET (ligne du bon
    * ou de la facture), PROFORMA (campagne sans budget), CAISSE (rien de rattaché). Absent pour une avance.
@@ -45,11 +47,14 @@ export function PayerFactureDialog({
   open,
   onClose,
   onPaye,
+  depuisCaisse,
 }: {
   cible: CiblePaiement | null;
   open: boolean;
   onClose: () => void;
   onPaye: () => void;
+  /** Paiement lancé depuis le journal de caisse (origine notée). */
+  depuisCaisse?: boolean;
 }) {
   const url = cible
     ? cible.type === 'facture'
@@ -66,6 +71,8 @@ export function PayerFactureDialog({
   const [datePaiement, setDatePaiement] = useState(new Date().toISOString().split('T')[0]);
   const [reference, setReference] = useState('');
   const [preuves, setPreuves] = useState<File[]>([]);
+  // Catégorie de la dépense : à choisir quand aucune ligne de budget (catégorisée) ne la donne.
+  const [categorie, setCategorie] = useState('');
   const [envoi, setEnvoi] = useState(false);
   const { moyens, charge: moyensCharges, caisses: caissesDuMoyen } = useMoyensPaiement();
 
@@ -86,6 +93,7 @@ export function PayerFactureDialog({
     setPreuves([]);
     setReference('');
     setMontant('');
+    setCategorie('');
     setChargement(true);
     Promise.all([
       fetch(url).then(async (r) => {
@@ -104,12 +112,17 @@ export function PayerFactureDialog({
   }, [open, url]);
 
   const bloque = !infos || infos.blocages.length > 0 || !infos.peutPayer;
+  // Facture sans budget : catégorie obligatoire. Ligne de budget sans catégorie : facultative.
+  const categorieDeLaLigne = !avance && infos?.mode === 'BUDGET' ? infos.ligne?.categorie ?? null : null;
+  const categorieObligatoire = !avance && !!infos?.mode && infos.mode !== 'BUDGET';
+  const categorieProposee = !avance && !!infos?.mode && !categorieDeLaLigne;
 
   const payer = async () => {
     if (!infos || !url) return;
     if (avance && !(Number(montant) > 0)) return toast.error("Indiquez le montant de l'avance.");
     if (!cashRegisterId) return toast.error('Choisissez la caisse.');
     if (preuves.length === 0) return toast.error('Joignez la preuve de paiement.');
+    if (categorieObligatoire && !categorie) return toast.error('Choisissez la catégorie de la dépense.');
     setEnvoi(true);
     try {
       const data = new FormData();
@@ -118,6 +131,8 @@ export function PayerFactureDialog({
       data.append('modePaiement', modePaiement);
       if (reference) data.append('reference', reference);
       if (avance) data.append('montant', montant);
+      if (categorieProposee && categorie) data.append('categorie', categorie);
+      if (depuisCaisse) data.append('depuisCaisse', 'true');
       preuves.forEach((f) => data.append('preuves', f));
       const res = await fetch(url, { method: 'POST', body: data });
       const r = await res.json();
@@ -241,6 +256,17 @@ export function PayerFactureDialog({
                   <Label htmlFor="pf-ref">Référence (transaction, chèque…)</Label>
                   <Input id="pf-ref" value={reference} onChange={(e) => setReference(e.target.value)} />
                 </div>
+                {categorieDeLaLigne && (
+                  <p className="text-xs text-muted-foreground sm:col-span-2">
+                    Catégorie : <strong>{categorieLabel(categorieDeLaLigne)}</strong> (celle de la ligne de budget).
+                  </p>
+                )}
+                {categorieProposee && (
+                  <div className="space-y-2 sm:col-span-2">
+                    <Label htmlFor="pf-cat">Catégorie de la dépense {categorieObligatoire ? '*' : '(facultatif)'}</Label>
+                    <CategorieDepenseSelect id="pf-cat" value={categorie} onChange={setCategorie} />
+                  </div>
+                )}
                 <div className="space-y-2 sm:col-span-2">
                   <Label htmlFor="pf-preuve">Preuve de paiement * (reçu MoMo, ordre de virement, décharge)</Label>
                   <Input id="pf-preuve" type="file" multiple accept="image/*,application/pdf" onChange={(e) => setPreuves(Array.from(e.target.files ?? []))} />

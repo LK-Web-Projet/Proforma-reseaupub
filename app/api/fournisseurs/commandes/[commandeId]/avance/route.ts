@@ -122,7 +122,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
     const resultat = await prisma.$transaction((tx) =>
       enregistrerDepense(tx, {
-        source: SourceDepense.MANUEL,
+        source: formData.get("depuisCaisse") === "true" ? SourceDepense.CAISSE : SourceDepense.MANUEL,
         auteur: { userId: caps.userId, email: caps.email, name: caps.name },
         montant: data.montant,
         dateDepense: datePaiement,

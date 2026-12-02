@@ -25,6 +25,57 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-02 (suite 2) — Journal de caisse, étape 2 : payer les prestataires depuis la caisse, catégorie au paiement des factures
+
+**Demande / Contexte**
+Suite du point d'entrée unique (étape 1, entrée précédente). Pouvoir payer les factures en attente et verser les avances sur bon de commande directement depuis le journal de caisse, avec la même logique qu'ailleurs (le budget découle du rattachement, la caisse, le budget, la proforma et le statut de la facture et du bon sont mis à jour ensemble), et donner une catégorie aux factures payées sans budget.
+
+**Modifications apportées**
+- `GET /api/cash-journal/a-payer` (nouveau, comptable) :
+  - factures en attente, en retard d'abord, avec le reste (avances déduites), l'échéance et le rattachement (budget et ligne, campagne sans budget, ou caisse seule) ;
+  - bons de commande validés, financés par une ligne de budget, avec un reste à payer (avance possible ; scan signé signalé).
+- `POST /api/factures-fournisseurs/[id]/payer` :
+  - **catégorie obligatoire quand la facture n'est sur aucune ligne de budget** (caisse seule, campagne sans budget) ; sur une ligne, celle de la ligne prime, et celle saisie ne sert qu'à une ligne sans catégorie ;
+  - `depuisCaisse` → origine « journal de caisse » ;
+  - le `GET` renvoie la catégorie de la ligne.
+- `POST /api/fournisseurs/commandes/[commandeId]/avance` : `depuisCaisse` (la catégorie vient toujours de la ligne du bon).
+- `components/fournisseurs/PayerFactureDialog.tsx` :
+  - choix de la catégorie (obligatoire sans budget, facultatif si la ligne n'en a pas) ;
+  - rappel de la catégorie de la ligne ;
+  - option `depuisCaisse`.
+  - Utilisé partout (liste des factures, fiche du prestataire, fiche du bon, caisse) : la catégorie est donc demandée partout.
+- `components/caisse/APayer.tsx` (nouveau) :
+  - `useAPayer` ;
+  - `ListeAPayer` (factures avec ligne rouge et bouton clignotant en cas de retard, avances) ;
+  - `APayerCard`, la carte « À payer aux prestataires » du journal (nombre, total, nombre en retard, dépliée d'office s'il y a des retards ; rechargée après chaque opération).
+- `NouvelleOperationCaisse` : le choix « Payer une facture ou verser une avance » ouvre la liste dans la fenêtre, puis la fenêtre de paiement (remplace le lien vers la liste des factures).
+- Journal de caisse : carte « À payer aux prestataires » pour le comptable.
+- Guide des équipes : « Appliquer le paiement » (où, catégorie), « Qui saisit quoi », section 7.
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**Vérifications**
+- Base de test (les 4 mises à jour jouées, puis transaction annulée) : **8 / 8**. Le test couvre :
+  - une facture payée par la caisse seule : catégorie choisie, facture payée et liée à son écriture, aucune dépense de budget ;
+  - une facture sur une ligne sans catégorie : la catégorie choisie s'applique ;
+  - une facture sur une ligne catégorisée : la catégorie de la ligne prime ;
+  - plus rien à payer sur ces factures ;
+  - le solde de la caisse.
+- Vérification des types et du style : aucune erreur.
+- **Pas encore essayé dans le navigateur.**
+
+**À tester / points d'attention**
+- Toujours appliquer d'abord les mises à jour de la base (`pnpm prisma migrate deploy`, 4 en attente sur la base de test).
+- À l'écran :
+  - la carte « À payer aux prestataires » (retards en rouge) ;
+  - payer une facture de chaque sorte (sur budget, campagne sans budget, caisse seule) et vérifier la caisse, le budget, la proforma et le statut ;
+  - verser une avance ;
+  - la catégorie demandée dans la liste des factures.
+- Étape suivante : le rapport « Dépenses par catégorie ».
+
+---
+
 ## 2026-12-02 (suite) — Journal de caisse, point d'entrée unique (étape 1) : « Nouvelle opération » guidée, encaissement avec facture obligatoire, catégorie sur toutes les dépenses
 
 **Demande / Contexte**

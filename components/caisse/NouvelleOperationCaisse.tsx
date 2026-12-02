@@ -1,8 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
-import { ArrowLeft, ArrowLeftRight, Briefcase, FileText, Landmark, PiggyBank, Plus, Receipt, TrendingDown, TrendingUp, Wallet } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, Loader2, Briefcase, FileText, Landmark, PiggyBank, Plus, Receipt, TrendingDown, TrendingUp, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -12,6 +11,8 @@ import { ChoixLigneBudgetDialog, type BudgetDepenseOption } from '@/components/d
 import { EncaissementClientDialog } from '@/components/caisse/EncaissementClientDialog';
 import { DepenseCampagneDialog } from '@/components/caisse/DepenseCampagneDialog';
 import { OperationLibreDialog, type ModeOperationLibre } from '@/components/caisse/OperationLibreDialog';
+import { ListeAPayer, useAPayer } from '@/components/caisse/APayer';
+import { PayerFactureDialog, type CiblePaiement } from '@/components/fournisseurs/PayerFactureDialog';
 import { cn } from '@/lib/utils';
 
 /** Droits de la personne connectée (le serveur reste juge ; ceci ne fait que proposer les bons choix). */
@@ -31,7 +32,7 @@ export function peutAjouterOperation(d: DroitsCaisse) {
   return d.canSaisirCaisse || d.canPay || d.canPetiteDepense || d.peutEncaisser;
 }
 
-type Etape = 'CHOIX' | 'CAMPAGNE' | 'PROFORMA' | 'BUDGET';
+type Etape = 'CHOIX' | 'CAMPAGNE' | 'PROFORMA' | 'BUDGET' | 'A_PAYER';
 
 interface CaisseOption {
   id: number;
@@ -46,6 +47,7 @@ interface CaisseOption {
  * - Recette : encaissement d'un client (proforma + facture normalisée), apport, autre recette ;
  * - Dépense : campagne (proforma avec budget → ligne ; sans budget → dépense directe), budget hors
  *   campagne (ligne), ou dépense hors budget (catégorie obligatoire) ;
+ * - Payer une facture de prestataire ou verser une avance sur un bon de commande ;
  * - Transfert entre caisses.
  */
 export function NouvelleOperationCaisse({
@@ -67,6 +69,8 @@ export function NouvelleOperationCaisse({
 
   // Saisies ouvertes à la fin du parcours.
   const [encaissement, setEncaissement] = useState(false);
+  const [paiementPrestataire, setPaiementPrestataire] = useState<CiblePaiement | null>(null);
+  const aPayer = useAPayer(ouvert && etape === 'A_PAYER');
   const [operationLibre, setOperationLibre] = useState<ModeOperationLibre | null>(null);
   const [depenseCampagne, setDepenseCampagne] = useState<{ invoice: { id: string; numero: string; objet: string }; commandes: CommandeDeLigne[] } | null>(null);
   const [choixLigne, setChoixLigne] = useState<{ budgets: BudgetDepenseOption[]; facturesPrestataires: FacturePrestataire[]; proforma: InvoiceOption | null } | null>(null);
@@ -161,6 +165,7 @@ export function NouvelleOperationCaisse({
     CAMPAGNE: 'Dépense : pour une campagne ?',
     PROFORMA: 'Dépense : quelle campagne ?',
     BUDGET: 'Dépense : sur un budget ?',
+    A_PAYER: 'Payer un prestataire',
   };
 
   return (
@@ -217,11 +222,13 @@ export function NouvelleOperationCaisse({
                   refus="Droit « Enregistrer les dépenses de budget » ou « Saisir au journal de caisse » requis."
                   onClick={() => setEtape('CAMPAGNE')}
                 />
-                <ChoixLien
+                <Choix
                   icone={FileText}
-                  titre="Payer une facture de prestataire"
-                  texte="Depuis la liste des factures (« Appliquer le paiement ») : caisse, budget et statut de la facture mis à jour."
-                  href="/fournisseur/factures"
+                  titre="Payer une facture ou verser une avance"
+                  texte="Facture de prestataire ou avance sur bon de commande : caisse, budget, proforma et statut de la facture mis à jour."
+                  actif={droits.canPay}
+                  refus="Droit « Enregistrer les dépenses de budget » requis."
+                  onClick={() => setEtape('A_PAYER')}
                 />
               </Groupe>
               <Groupe titre="Entre caisses" couleur="text-blue-700">
@@ -269,6 +276,19 @@ export function NouvelleOperationCaisse({
             </div>
           )}
 
+          {etape === 'A_PAYER' && (
+            <div className="space-y-4">
+              <p className="text-sm">
+                Choisissez la facture à payer (en retard en premier) ou le bon de commande sur lequel verser une avance. Le budget n&apos;est jamais
+                choisi ici : il découle du rattachement de la facture ou du bon.
+              </p>
+              {aPayer.chargement && !aPayer.donnees && <Loader2 className="mx-auto h-6 w-6 animate-spin text-muted-foreground" />}
+              {aPayer.erreur && <p className="text-sm text-red-700">{aPayer.erreur}</p>}
+              {aPayer.donnees && <ListeAPayer donnees={aPayer.donnees} onPayer={(c) => fermerEtLancer(() => setPaiementPrestataire(c))} />}
+              <Retour onClick={() => setEtape('CHOIX')} />
+            </div>
+          )}
+
           {etape === 'BUDGET' && (
             <div className="space-y-4">
               <p className="text-sm">Cette dépense est-elle prévue sur un budget validé (mensuel, ponctuel…) ?</p>
@@ -295,6 +315,14 @@ export function NouvelleOperationCaisse({
           )}
         </DialogContent>
       </Dialog>
+
+      <PayerFactureDialog
+        cible={paiementPrestataire}
+        open={!!paiementPrestataire}
+        onClose={() => setPaiementPrestataire(null)}
+        onPaye={onSuccess}
+        depuisCaisse
+      />
 
       <EncaissementClientDialog open={encaissement} onClose={() => setEncaissement(false)} onSuccess={onSuccess} depuisCaisse />
 
@@ -398,17 +426,6 @@ function Choix({
       </span>
       <span className="text-xs text-muted-foreground">{actif ? texte : refus ?? texte}</span>
     </button>
-  );
-}
-
-function ChoixLien({ icone: Icone, titre, texte, href }: { icone: React.ElementType; titre: string; texte: string; href: string }) {
-  return (
-    <Link href={href} className="flex h-full flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors hover:border-primary hover:bg-primary/5">
-      <span className="flex items-center gap-2 text-sm font-semibold">
-        <Icone className="h-4 w-4" /> {titre}
-      </span>
-      <span className="text-xs text-muted-foreground">{texte}</span>
-    </Link>
   );
 }
 

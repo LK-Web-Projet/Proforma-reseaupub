@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { NouvelleOperationCaisse, peutAjouterOperation, type DroitsCaisse } from '@/components/caisse/NouvelleOperationCaisse';
 import { CategorieEcriture } from '@/components/caisse/CategorieEcriture';
+import { APayerCard } from '@/components/caisse/APayer';
 import { Button } from '@/components/ui/button';
 import { ArrowUpDown, Wallet, Plus, RefreshCcw, Eye, EyeOff } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -77,6 +78,8 @@ export default function CashJournalPage() {
     plafondPetiteDepense: 0,
   });
   const peutSaisir = droitsBudget.canSaisirCaisse;
+  // Rechargement de la carte « À payer aux prestataires » après une opération de la fenêtre guidée.
+  const [versionAPayer, setVersionAPayer] = useState(0);
   const droitsCaisse: DroitsCaisse = { ...droitsBudget, peutEncaisser: peut('proforma.encaisser') };
 
   useEffect(() => {
@@ -322,7 +325,10 @@ export default function CashJournalPage() {
               droits={droitsCaisse}
               cashRegisters={visibleRegisters}
               selectedCashRegisterId={selectedCashRegisterId}
-              onSuccess={() => fetchData(year)}
+              onSuccess={() => {
+                fetchData(year);
+                setVersionAPayer((v) => v + 1);
+              }}
             />
           ) : (
             <p className="text-xs text-muted-foreground self-center max-w-[260px]">
@@ -376,6 +382,8 @@ export default function CashJournalPage() {
         </Card>
         )}
       </div>
+
+      {droitsBudget.canPay && <APayerCard onPaye={() => fetchData(year)} version={versionAPayer} />}
 
       <Card>
         <div className="px-4 py-2 flex items-center gap-4 text-sm">
