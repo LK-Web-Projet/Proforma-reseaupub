@@ -4,6 +4,7 @@ import { requireBudgetUser } from "@/lib/budgetAuth";
 import { accesAuBudget, estResponsable, ligneVisible, refusSaisieDepartement, saisieOuverte, voitToutLeBudget } from "@/lib/budgetPortee";
 import { facturesPrestatairesPayables } from "@/lib/commandeFournisseurSuivi";
 import { lignesASigner, typesBudgetSigneRequis } from "@/lib/budgetSuivi";
+import { lecturesDuCompte } from "@/lib/budgetLecture";
 import { demandeLigneTousDepartements, droitsLigne, refusAccorderNouvelleLigne, refusDeciderDemandeLigne, refusDemanderLigne } from "@/lib/budgetDiscussion";
 
 export async function GET(
@@ -129,6 +130,13 @@ export async function GET(
     // Scan du budget signé exigé pour ce type (réglage Paramètres → Rôles).
     const budgetSigneRequis = (await typesBudgetSigneRequis(prisma)).includes(demande.type);
 
+    // Jusqu'où ce compte a lu la discussion de chaque ligne qu'il voit (messages non lus à l'écran).
+    const lectures = await lecturesDuCompte(
+      prisma,
+      caps.email,
+      demande.lignes.filter((l) => toutVoir || ligneVisible(caps, demande, l)).map((l) => l.id)
+    );
+
     if (!toutVoir) {
       // Vue partielle : ses lignes, leur total et ce qui les concerne (dépenses, dépassements,
       // commentaires, pièces de ces dépenses) ; l'historique général sans le détail des autres lignes.
@@ -154,10 +162,11 @@ export async function GET(
         budgetSigneRequis,
         vuePartielle: true,
         preparation,
+        lectures,
       });
     }
 
-    return NextResponse.json({ ...demande, demandesLignes, nouvelleLigne, depensesARattacher, facturesPrestataires, budgetSigneRequis, vuePartielle: false, preparation });
+    return NextResponse.json({ ...demande, demandesLignes, nouvelleLigne, depensesARattacher, facturesPrestataires, budgetSigneRequis, vuePartielle: false, preparation, lectures });
   } catch (error) {
     console.error(`Erreur lors de la récupération de la demande ${id}:`, error);
     return NextResponse.json({ error: "Erreur interne du serveur" }, { status: 500 });
