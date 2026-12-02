@@ -115,6 +115,85 @@ export function categorieLabel(value: string | null | undefined): string {
   return value ? CATEGORIE_DEPENSE_LABELS[value as CategorieDepenseValue] ?? value : 'Non catégorisé';
 }
 
+/** Clé du groupe des anciennes lignes sans catégorie. */
+export const SANS_CATEGORIE = 'SANS_CATEGORIE';
+
+export const cleCategorie = (categorie: string | null | undefined): string => categorie || SANS_CATEGORIE;
+
+export interface CategorieGroupee<L> {
+  cle: string;
+  label: string;
+  lignes: L[];
+}
+
+/**
+ * Lignes d'un budget rangées par catégorie (affichage et PDF ; rien n'est enregistré). L'ordre est
+ * celui de la liste des catégories, puis les lignes sans catégorie : une décision ou une correction
+ * ne déplace jamais un groupe. Dans un groupe : par département, puis par désignation.
+ */
+export function lignesParCategorie<L extends { categorie?: string | null; designation?: string; departement?: { nom: string } | null }>(
+  lignes: readonly L[]
+): CategorieGroupee<L>[] {
+  const groupes = new Map<string, L[]>();
+  for (const l of lignes) {
+    const cle = cleCategorie(l.categorie);
+    groupes.set(cle, [...(groupes.get(cle) ?? []), l]);
+  }
+  const rang = (cle: string) => {
+    const i = (CATEGORIE_DEPENSE_VALUES as readonly string[]).indexOf(cle);
+    return i >= 0 ? i : cle === SANS_CATEGORIE ? CATEGORIE_DEPENSE_VALUES.length + 1 : CATEGORIE_DEPENSE_VALUES.length;
+  };
+  return [...groupes.entries()]
+    .sort(([a], [b]) => rang(a) - rang(b) || a.localeCompare(b))
+    .map(([cle, contenu]) => ({
+      cle,
+      label: categorieLabel(cle === SANS_CATEGORIE ? null : cle),
+      lignes: [...contenu].sort(
+        (a, b) =>
+          Number(!a.departement) - Number(!b.departement) ||
+          (a.departement?.nom ?? '').localeCompare(b.departement?.nom ?? '', 'fr') ||
+          (a.designation ?? '').localeCompare(b.designation ?? '', 'fr')
+      ),
+    }));
+}
+
+/**
+ * Totaux de lignes déjà suivies (fiche du budget), lignes retirées exclues. `reste` additionne le
+ * reste de chaque ligne : il n'est pas partagé, une ligne ne peut pas utiliser celui d'une autre.
+ */
+export function totauxLignesBudget(
+  lignes: readonly {
+    statutValidation: string;
+    demandeLigne: number;
+    prevu: number;
+    depassementApprouve: number;
+    plafond: number;
+    consomme: number;
+    reste: number;
+  }[]
+) {
+  const t = { nbLignes: 0, nbAccordees: 0, demande: 0, accorde: 0, depassement: 0, plafond: 0, consomme: 0, reste: 0 };
+  for (const l of lignes) {
+    if (l.statutValidation === 'RETIREE') continue;
+    t.nbLignes += 1;
+    if (l.statutValidation === 'ACCORDEE') t.nbAccordees += 1;
+    t.demande += l.demandeLigne;
+    t.accorde += l.prevu;
+    t.depassement += l.depassementApprouve;
+    t.plafond += l.plafond;
+    t.consomme += l.consomme;
+    t.reste += l.reste;
+  }
+  return t;
+}
+
+/** Montants saisis par catégorie (préparation et formulaire), sans les catégories à zéro. */
+export function montantsParCategorie(lignes: readonly { montant: number; categorie?: string | null }[]): { cle: string; label: string; montant: number }[] {
+  return lignesParCategorie(lignes)
+    .map((g) => ({ cle: g.cle, label: g.label, montant: g.lignes.reduce((s, l) => s + l.montant, 0) }))
+    .filter((x) => x.montant > 0);
+}
+
 // Les 6 moyens de paiement d'origine. Depuis le 2026-11-24 la liste est gérée en base (Finance →
 // Moyens de paiement, lib/moyensPaiement.ts) : ces libellés ne servent plus que de repli quand la
 // liste n'est pas chargée. L'ordre suit la procédure de paiement : espèces (petite caisse), MoMo

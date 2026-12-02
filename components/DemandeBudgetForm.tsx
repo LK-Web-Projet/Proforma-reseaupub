@@ -23,6 +23,7 @@ import {
   TypeBudgetValue,
   CATEGORIE_DEPENSE_VALUES,
   CATEGORIE_DEPENSE_LABELS,
+  montantsParCategorie,
   totauxParModePaiement,
 } from '@/lib/budgetTypes';
 import { moyensProposes } from '@/lib/moyensPaiement';
@@ -341,6 +342,7 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
     MODE_LIGNE_DEFAUT,
     moyens
   ).filter((t) => t.demande > 0);
+  const totauxCategories = montantsParCategorie(lignes.map((l) => ({ montant: Number(l.montant) || 0, categorie: l.categorie })));
   // Total par département (lignes avec un montant), du plus gros au plus petit.
   const totauxParDepartement = React.useMemo(() => {
     const totaux = new Map<string, number>();
@@ -789,6 +791,15 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
                 <span key={t.id || 'aucun'}>
                   {t.id ? nomDepartement(t.id) : 'Département à choisir'} :{' '}
                   <span className="font-medium text-foreground">{formatMontant(t.montant)}</span>
+                </span>
+              ))}
+            </div>
+          )}
+          {totauxCategories.length > 0 && (
+            <div className="flex flex-wrap justify-end gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              {totauxCategories.map((t) => (
+                <span key={t.cle}>
+                  {t.label} : <span className="font-medium text-foreground">{formatMontant(t.montant)}</span>
                 </span>
               ))}
             </div>

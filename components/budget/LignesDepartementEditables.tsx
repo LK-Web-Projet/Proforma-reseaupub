@@ -67,7 +67,7 @@ const nouvelle = (): Brouillon => ({ cle: `nouvelle-${++compteur}`, designation:
 
 /** Ce que la section remonte à la carte : montants affichés (pour les totaux) et modifications en cours. */
 export interface EtatSection {
-  montants: { montant: number; modePaiement: string | null }[];
+  montants: { montant: number; modePaiement: string | null; categorie: string | null }[];
   modifie: boolean;
 }
 
@@ -140,14 +140,18 @@ export function LignesDepartementEditables({
 
   // Montants affichés : saisis pour ses lignes, enregistrés pour les autres ; sans les lignes retirées / supprimées.
   const montants = useMemo(() => {
-    const m: { montant: number; modePaiement: string | null }[] = [];
+    const m: EtatSection['montants'] = [];
     for (const l of lignes) {
       if (l.statutValidation === 'RETIREE') continue;
       const b = brouillons[l.id];
       if (b?.supprimee) continue;
-      m.push(b ? { montant: Number(b.montant) || 0, modePaiement: b.modePaiement } : { montant: Number(l.montant), modePaiement: l.modePaiement });
+      m.push(
+        b
+          ? { montant: Number(b.montant) || 0, modePaiement: b.modePaiement, categorie: b.categorie || null }
+          : { montant: Number(l.montant), modePaiement: l.modePaiement, categorie: l.categorie }
+      );
     }
-    for (const b of nouvelles) m.push({ montant: Number(b.montant) || 0, modePaiement: b.modePaiement });
+    for (const b of nouvelles) m.push({ montant: Number(b.montant) || 0, modePaiement: b.modePaiement, categorie: b.categorie || null });
     return m;
   }, [lignes, brouillons, nouvelles]);
   const total = montants.reduce((s, x) => s + x.montant, 0);

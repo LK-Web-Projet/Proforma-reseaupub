@@ -22,6 +22,7 @@ export interface BudgetPdfData {
   pourLeCompteDe: string | null;
   contexteMotivation: string;
   proformas: { numero: string; client: string; objet: string }[];
+  /** Déjà rangées par catégorie : une bande par catégorie, avec son sous-total, précède ses lignes. */
   lignes: {
     designation: string;
     /** Département de la ligne (imprimé sous la désignation). */
@@ -61,6 +62,7 @@ export async function generateBudgetPdf(data: BudgetPdfData, entreprise: BudgetP
 
   const primary = rgb(0.937, 0.043, 0.325); // #ef0b53, charte Réseaupub
   const light = rgb(1, 0.95, 0.96);
+  const bande = rgb(0.97, 0.84, 0.88);
   const gray = rgb(0.45, 0.45, 0.45);
   const black = rgb(0, 0, 0);
   const white = rgb(1, 1, 1);
@@ -139,9 +141,8 @@ export async function generateBudgetPdf(data: BudgetPdfData, entreprise: BudgetP
 
   // ── Tableau des lignes ────────────────────────────────────────────────────
   const cols = [
-    { titre: "Désignation", x: M, w: 205 },
-    { titre: "Catégorie", x: M + 205, w: 80 },
-    { titre: "Moyen", x: M + 285, w: 75 },
+    { titre: "Désignation", x: M, w: 275 },
+    { titre: "Moyen", x: M + 275, w: 85 },
     { titre: "Demandé", x: M + 360, w: 78, right: true },
     { titre: "Accordé", x: M + 438, w: 77, right: true },
   ];
@@ -160,8 +161,20 @@ export async function generateBudgetPdf(data: BudgetPdfData, entreprise: BudgetP
     y -= 24;
   };
 
+  const bandeCategorie = (categorie: string, suite: boolean) => {
+    const lignes = data.lignes.filter((l) => l.categorie === categorie && !l.retiree);
+    page.drawRectangle({ x: M, y: y - 6, width: W - 2 * M, height: 18, color: bande });
+    text(`${categorie}${suite ? " (suite)" : ` — ${lignes.length} ligne${lignes.length > 1 ? "s" : ""}`}`, M + 4, y, 9, fontBold);
+    if (!suite) {
+      textRight(montant(lignes.reduce((s, l) => s + l.demande, 0)), cols[2].x + cols[2].w - 4, y, 9, fontBold);
+      textRight(lignes.some((l) => l.accorde !== null) ? montant(lignes.reduce((s, l) => s + (l.accorde ?? 0), 0)) : "—", cols[3].x + cols[3].w - 4, y, 9, fontBold);
+    }
+    y -= 18;
+  };
+
   enTeteTableau();
   data.lignes.forEach((l, idx) => {
+    const nouvelleCategorie = idx === 0 || data.lignes[idx - 1].categorie !== l.categorie;
     const lignesDesignation = wrap(l.designation, fontRegular, 9, cols[0].w - 8);
     // Sous la désignation, en petit : le délai puis le détail (limité à 6 lignes pour la mise en page).
     const complements: string[] = [];
@@ -174,18 +187,20 @@ export async function generateBudgetPdf(data: BudgetPdfData, entreprise: BudgetP
       if (lignesDetail.length > 6) complements[complements.length - 1] += " …";
     }
     const hauteur = Math.max(18, lignesDesignation.length * 11 + complements.length * 9 + 7);
-    if (y - hauteur < 230) {
+    // La bande d'une catégorie reste avec sa première ligne ; elle est rappelée en haut d'une nouvelle page.
+    if (y - hauteur - (nouvelleCategorie ? 18 : 0) < 230) {
       nouvellePage();
       enTeteTableau();
+      if (!nouvelleCategorie) bandeCategorie(l.categorie, true);
     }
+    if (nouvelleCategorie) bandeCategorie(l.categorie, false);
     page.drawRectangle({ x: M, y: y - hauteur + 12, width: W - 2 * M, height: hauteur, color: idx % 2 === 0 ? white : light });
     const couleur = l.retiree ? gray : black;
     lignesDesignation.forEach((t, i) => text(t, cols[0].x + 4, y - i * 11, 9, fontRegular, couleur));
     complements.forEach((t, i) => text(t, cols[0].x + 4, y - lignesDesignation.length * 11 - i * 9 + 2, 7, fontRegular, gray));
-    text(l.categorie, cols[1].x + 4, y, 8, fontRegular, couleur);
-    text(l.modePaiement, cols[2].x + 4, y, 8, fontRegular, couleur);
-    textRight(montant(l.demande), cols[3].x + cols[3].w - 4, y, 9, fontRegular, couleur);
-    textRight(l.accorde === null ? "—" : montant(l.accorde), cols[4].x + cols[4].w - 4, y, 9, fontRegular, couleur);
+    text(l.modePaiement, cols[1].x + 4, y, 8, fontRegular, couleur);
+    textRight(montant(l.demande), cols[2].x + cols[2].w - 4, y, 9, fontRegular, couleur);
+    textRight(l.accorde === null ? "—" : montant(l.accorde), cols[3].x + cols[3].w - 4, y, 9, fontRegular, couleur);
     y -= hauteur;
   });
 
@@ -195,8 +210,8 @@ export async function generateBudgetPdf(data: BudgetPdfData, entreprise: BudgetP
   y -= 4;
   page.drawRectangle({ x: M, y: y - 6, width: W - 2 * M, height: 20, color: light });
   text("TOTAL", M + 4, y, 10, fontBold);
-  textRight(montant(totalDemande), cols[3].x + cols[3].w - 4, y, 10, fontBold);
-  textRight(totalAccorde > 0 ? montant(totalAccorde) : "—", cols[4].x + cols[4].w - 4, y, 10, fontBold);
+  textRight(montant(totalDemande), cols[2].x + cols[2].w - 4, y, 10, fontBold);
+  textRight(totalAccorde > 0 ? montant(totalAccorde) : "—", cols[3].x + cols[3].w - 4, y, 10, fontBold);
   y -= 30;
 
   // Total prévu par moyen de paiement (section 4, point 5).
@@ -206,8 +221,8 @@ export async function generateBudgetPdf(data: BudgetPdfData, entreprise: BudgetP
     y -= 16;
     for (const t of data.totauxParMode) {
       text(t.label, M + 4, y, 9);
-      textRight(montant(t.demande), cols[3].x + cols[3].w - 4, y, 9);
-      textRight(t.accorde > 0 ? montant(t.accorde) : "—", cols[4].x + cols[4].w - 4, y, 9);
+      textRight(montant(t.demande), cols[2].x + cols[2].w - 4, y, 9);
+      textRight(t.accorde > 0 ? montant(t.accorde) : "—", cols[3].x + cols[3].w - 4, y, 9);
       y -= 14;
     }
     y -= 10;
@@ -222,8 +237,8 @@ export async function generateBudgetPdf(data: BudgetPdfData, entreprise: BudgetP
     for (const t of parDepartement) {
       if (y < 200) nouvellePage();
       text(t.nom, M + 4, y, 9);
-      textRight(montant(t.demande), cols[3].x + cols[3].w - 4, y, 9);
-      textRight(t.accorde > 0 ? montant(t.accorde) : "—", cols[4].x + cols[4].w - 4, y, 9);
+      textRight(montant(t.demande), cols[2].x + cols[2].w - 4, y, 9);
+      textRight(t.accorde > 0 ? montant(t.accorde) : "—", cols[3].x + cols[3].w - 4, y, 9);
       y -= 14;
     }
     y -= 10;
