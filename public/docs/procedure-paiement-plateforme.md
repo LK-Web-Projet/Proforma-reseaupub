@@ -397,6 +397,12 @@ Ligne pas encore envoyée | Marqué **« à rattacher »** : le comptable choisi
 - **Carte « À payer aux prestataires »** (en haut du journal, pour le comptable) : nombre et total des factures en attente, nombre en retard (rouge, carte dépliée d'office), avances possibles, avec les mêmes boutons de paiement.
   - **Transfert** entre caisses.
 - **Catégorie des dépenses** : les mêmes catégories que les lignes de budget. Une dépense sur une ligne de budget prend la catégorie de sa ligne ; les autres la reçoivent à la saisie. Les écritures plus anciennes s'affichent « Non catégorisée » : un clic sur la pastille permet de les classer (seul le classement change, ni le montant ni le solde).
+- **Rapport « Dépenses par catégorie »** (bouton en haut du journal, ou *Dashboard → Rapports*) : **toutes** les sorties de caisse — lignes de budget, factures de prestataires, dépenses de campagne, paiements Camptrack et dépenses libres — rangées par catégorie, pour une période (6 derniers mois par défaut) et une caisse ou toutes.
+  - En haut : total dépensé, première catégorie, montant **hors ligne de budget**, et montant **non catégorisé** (un clic affiche ces sorties pour les classer).
+  - Répartition par catégorie, répartition **par origine** (ce qui a provoqué la sortie), évolution mois par mois (graphique et tableau).
+  - **Détail** filtrable par catégorie et par origine, avec le lien vers le budget, la facture ou la proforma ; la pastille de catégorie s'y corrige comme dans le journal (sauf pour une dépense de budget dont la ligne a une catégorie).
+  - Ne comptent pas : transferts entre caisses, apports, dépenses de budget annulées. Une sortie compte à sa date d'écriture.
+  - Export Excel (droit « Exporter les rapports ») : par catégorie et par mois, par origine, détail. Rapport ouvert au circuit budget et aux personnes qui saisissent au journal de caisse.
 - La saisie libre au journal de caisse (apport, autre recette, dépense hors budget, transfert, création de caisse) demande le droit **Saisir au journal de caisse**. Les autres rôles consultent le journal sans pouvoir y écrire.
 > **Aucune sortie ne dépasse le solde** de la caisse : saisie manuelle, transfert, budget, proforma et Camptrack sont tous contrôlés.
 
@@ -428,7 +434,7 @@ Ajout | *Ajouter le justificatif* : **Oui**, fichier protégé | vert
   - les paiements Camptrack à rattacher.
 - **Notifications** : la cloche en haut de la barre latérale. Dans **Paramètres → Notifications**, l'admin choisit pour chaque événement : email, application ou les deux.
 - **Recherche** : un numéro, un client, un prestataire, un nom de fichier ou un montant permet de retrouver budgets, pièces, bons de commande, factures, écritures de caisse et proformas. Chacun ne voit que ce que ses droits permettent.
-- **Rapports** : *Dashboard → Rapports → Suivi budgétaire*, par service, catégorie et moyen de paiement, avec export Excel ; *Dashboard → Rapports → Dépenses par département* (voir « Départements »).
+- **Rapports** : *Dashboard → Rapports → Suivi budgétaire*, par service, catégorie et moyen de paiement, avec export Excel ; *Dashboard → Rapports → Dépenses par département* (voir « Départements ») ; *Dashboard → Rapports → Dépenses par catégorie*, toutes les sorties de caisse (voir section 7).
 
 ---
 

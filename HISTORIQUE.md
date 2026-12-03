@@ -25,6 +25,27 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-03 — Journal de caisse, étape 3 : rapport « Dépenses par catégorie »
+
+**Demande / Contexte**
+Dernière étape du point d'entrée unique au journal de caisse : maintenant que toutes les sorties ont une catégorie (celle de la ligne de budget, ou choisie à la saisie), pouvoir analyser **toutes** les dépenses de caisse par catégorie, pas seulement celles des budgets.
+
+**Modifications apportées**
+- `lib/depensesCategorie.ts` (nouveau, sans accès à la base) : types, origines (ligne de budget, facture de prestataire, dépense de campagne, paiement CampTrack, dépense libre), `syntheseCategories` (totaux par catégorie, par mois et par origine ; « Non catégorisée » toujours en dernier), `seriesCategories` (7 plus grosses catégories en couleur, « Autres catégories », « Non catégorisée » en gris).
+- `lib/depensesCategorieServeur.ts` (nouveau) : `chargerRapportDepensesCategorie` lit les sorties du journal de caisse de la période (une caisse ou toutes). Catégorie = celle de la ligne de budget, sinon celle de l'écriture. Exclus : transferts entre caisses, apports, dépenses de budget annulées. Chaque sortie porte son origine et un lien (budget, fournisseur, proforma).
+- `GET /api/rapports/depenses-categorie` (nouveau) : période comme les autres rapports (6 mois par défaut, 24 au plus), `cashRegisterId` facultatif ; ouvert au circuit budget et au droit « Saisir au journal de caisse » ; indique si l'utilisateur peut classer les sorties.
+- Page `dashboard/rapports/depenses-categorie` (nouvelle) : 4 indicateurs (total, première catégorie, hors ligne de budget, non catégorisé avec lien « voir »), répartition par catégorie (clic = filtre du détail), par origine, graphique et tableau mois par mois, détail filtrable (100 lignes, puis « afficher plus ») où la catégorie se corrige avec la même pastille que le journal, export Excel (3 feuilles).
+- Carte ajoutée dans *Dashboard → Rapports* ; bouton « Dépenses par catégorie » en haut du journal de caisse (comptable, accueil, saisie caisse).
+- Guide de l'équipe : section 7 et section 9 (rapports).
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Nécessite les migrations en attente (`pnpm prisma migrate deploy`), dont celle de l'étape 1 (colonne catégorie des écritures).
+- Test en base dans une transaction annulée : facture sans budget, ligne de budget catégorisée (prime sur la catégorie saisie), dépense annulée exclue, transfert exclu, dépense libre non catégorisée puis classée, filtre par caisse.
+- À essayer dans le navigateur : graphique, filtres du détail, correction d'une catégorie depuis le rapport, export.
+
 ## 2026-12-02 (suite 2) — Journal de caisse, étape 2 : payer les prestataires depuis la caisse, catégorie au paiement des factures
 
 **Demande / Contexte**

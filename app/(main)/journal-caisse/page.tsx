@@ -7,7 +7,8 @@ import { NouvelleOperationCaisse, peutAjouterOperation, type DroitsCaisse } from
 import { CategorieEcriture } from '@/components/caisse/CategorieEcriture';
 import { APayerCard } from '@/components/caisse/APayer';
 import { Button } from '@/components/ui/button';
-import { ArrowUpDown, Wallet, Plus, RefreshCcw, Eye, EyeOff } from 'lucide-react';
+import Link from 'next/link';
+import { ArrowUpDown, Wallet, Plus, RefreshCcw, Eye, EyeOff, Tags } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { CashRegisterCard } from '@/components/CashRegisterCard';
 import { AddCashRegisterModal } from '@/components/AddCashRegisterModal';
@@ -319,6 +320,13 @@ export default function CashJournalPage() {
             />
             {isRecalculating ? "Recalcul en cours..." : "Recalculer les soldes"}
           </Button>
+          )}
+          {(droitsCaisse.canSaisirCaisse || droitsCaisse.canPay || droitsCaisse.canPetiteDepense) && (
+            <Button variant="outline" asChild title="Toutes les sorties de caisse rangées par catégorie">
+              <Link href="/dashboard/rapports/depenses-categorie">
+                <Tags className="mr-2 h-4 w-4" /> Dépenses par catégorie
+              </Link>
+            </Button>
           )}
           {peutAjouterOperation(droitsCaisse) ? (
             <NouvelleOperationCaisse
