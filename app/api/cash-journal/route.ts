@@ -12,12 +12,6 @@ export async function GET(request: Request) {
     const cashRegisterId = searchParams.get('cashRegisterId');
     const year = searchParams.get('year');
 
-    const cashRegisters = await prisma.cashRegister.findMany({
-      orderBy: {
-        name: 'asc',
-      },
-    });
-
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const where: any = {};
 
@@ -33,7 +27,10 @@ export async function GET(request: Request) {
       };
     }
 
-    const cashJournalEntries = await prisma.cashJournal.findMany({
+    // Caisses et écritures lues en même temps (la base est distante : chaque attente compte).
+    const [cashRegisters, cashJournalEntries] = await Promise.all([
+      prisma.cashRegister.findMany({ orderBy: { name: 'asc' } }),
+      prisma.cashJournal.findMany({
       where,
       orderBy: {
         id: 'asc',
@@ -45,9 +42,9 @@ export async function GET(request: Request) {
         lotPaiement: { select: { reference: true, referenceOperateur: true, campagneNom: true, nbBeneficiaires: true, detail: true } },
         // Catégorie : une dépense de budget dont la ligne est catégorisée garde celle de sa ligne.
         budgetDepense: { select: { ligne: { select: { categorie: true } } } },
-
       },
-    });
+      }),
+    ]);
 
     return NextResponse.json({ cashRegisters, cashJournalEntries });
   } catch (error) {

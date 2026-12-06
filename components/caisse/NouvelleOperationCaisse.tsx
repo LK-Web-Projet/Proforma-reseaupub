@@ -101,7 +101,7 @@ export function NouvelleOperationCaisse({
   // Liste des proformas (choix de la campagne d'une dépense), chargée à la première demande.
   useEffect(() => {
     if (etape !== 'PROFORMA' || proformas.length > 0) return;
-    fetch('/api/factures')
+    fetch('/api/factures?choix=1')
       .then((res) => (res.ok ? res.json() : []))
       .then((liste: (InvoiceOption & { statut?: string })[]) =>
         setProformas(

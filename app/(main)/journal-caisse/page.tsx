@@ -52,6 +52,9 @@ interface CashJournalEntry {
   } | null;
 }
 
+/** Écritures dessinées d'un coup dans le tableau ; « Afficher plus » ajoute une tranche. */
+const LIGNES_PAR_TRANCHE = 100;
+
 interface CashRegister {
   id: number;
   name: string;
@@ -154,6 +157,11 @@ export default function CashJournalPage() {
     }
     return allEntries.filter(entry => entry.cashRegisterId === selectedCashRegisterId);
   }, [allEntries, selectedCashRegisterId]);
+
+  // Affichage par tranches : dessiner toute l'année d'un coup (plus de 1 000 lignes, chacune avec
+  // ses bulles d'aide et sa fenêtre d'envoi de pièce) ralentissait chaque clic de la page.
+  const [nbAffiche, setNbAffiche] = useState(LIGNES_PAR_TRANCHE);
+  useEffect(() => setNbAffiche(LIGNES_PAR_TRANCHE), [year, selectedCashRegisterId, sortOrder]);
 
   const sortedEntries = useMemo(() => {
     return [...filteredEntries].sort((a, b) => {
@@ -465,7 +473,7 @@ export default function CashJournalPage() {
                   </TableCell>
                 </TableRow>
               ) : (
-                sortedEntries.map((entry) => (
+                sortedEntries.slice(0, nbAffiche).map((entry) => (
                   <TableRow key={entry.id}>
                     <TableCell>{entry.id}</TableCell>
                     <TableCell className="whitespace-nowrap">
@@ -564,6 +572,23 @@ export default function CashJournalPage() {
                     </TableCell>
                   </TableRow>
                 ))
+              )}
+              {!loading && sortedEntries.length > nbAffiche && (
+                <TableRow>
+                  <TableCell colSpan={8} className="text-center">
+                    <div className="flex flex-wrap items-center justify-center gap-2 py-2 text-sm text-muted-foreground">
+                      <span>
+                        {nbAffiche} écritures affichées sur {sortedEntries.length}
+                      </span>
+                      <Button variant="outline" size="sm" onClick={() => setNbAffiche((n) => n + LIGNES_PAR_TRANCHE)}>
+                        Afficher {Math.min(LIGNES_PAR_TRANCHE, sortedEntries.length - nbAffiche)} de plus
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={() => setNbAffiche(sortedEntries.length)}>
+                        Tout afficher
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
               )}
             </TableBody>
           </Table>

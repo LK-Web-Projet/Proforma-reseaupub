@@ -50,9 +50,12 @@ export async function GET(request: Request) {
     }
     // Si year est vide ET pas de dateMin/dateMax, on affiche TOUTES les factures
 
-    if (!listeComplete) {
+    // `?choix=1` : liste légère pour choisir une proforma (caisse, budget, bon de commande), même
+    // pour qui a la page Proforma — sans produits, pièces ni gestionnaires, bien plus rapide. Elle
+    // garde la portée de la liste complète pour qui l'a.
+    if (!listeComplete || searchParams.get("choix") === "1") {
       const choix = await prisma.invoice.findMany({
-        where,
+        where: portee ? { AND: [where, portee] } : where,
         orderBy: { dateCreation: "desc" },
         select: { id: true, numero: true, objet: true, statut: true, client: { select: { nom: true } } },
       });

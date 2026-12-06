@@ -82,7 +82,7 @@ export default function NewCommandeForm({ fournisseurId, onSuccess, onCancel }: 
 
     // Charger les proformas associables (validées, payées ou soldées)
     useEffect(() => {
-        fetch('/api/factures')
+        fetch('/api/factures?choix=1')
             .then((res) => (res.ok ? res.json() : []))
             .then((data: (InvoiceOption & { statut: string })[]) =>
                 setInvoices(data.filter((inv) => STATUTS_PROFORMA_ASSOCIABLES.includes(inv.statut)))

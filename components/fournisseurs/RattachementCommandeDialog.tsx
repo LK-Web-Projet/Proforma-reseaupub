@@ -35,7 +35,7 @@ export function RattachementCommandeDialog({
   useEffect(() => {
     if (!open) return;
     setRattachement(rattachementInitial({ proformaId: commande.proformas?.[0]?.invoice.id, ligneBudgetId: commande.ligneBudget?.id }));
-    fetch('/api/factures')
+    fetch('/api/factures?choix=1')
       .then((res) => (res.ok ? res.json() : []))
       .then((data: (InvoiceOption & { statut: string })[]) => setInvoices(data.filter((inv) => STATUTS_PROFORMA_ASSOCIABLES.includes(inv.statut))))
       .catch(() => setInvoices([]));

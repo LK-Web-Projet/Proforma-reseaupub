@@ -232,7 +232,7 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
   const optionsMoyen = React.useMemo(() => moyensProposes(moyens, ...codesInitiaux), [moyens, codesInitiaux]);
 
   useEffect(() => {
-    fetch('/api/factures')
+    fetch('/api/factures?choix=1')
       .then((res) => (res.ok ? res.json() : []))
       .then(setInvoices)
       .catch(() => setInvoices([]));

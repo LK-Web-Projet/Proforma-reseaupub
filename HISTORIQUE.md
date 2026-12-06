@@ -25,6 +25,31 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-06 (suite 2) — Lenteurs du journal de caisse et des fenêtres de saisie
+
+**Demande / Contexte**
+Attente sensible à l'ouverture de « Nouvelle opération » ou « Dépense hors budget » (essai sur un déploiement Vercel de prévisualisation). Est-ce Vercel, ou peut-on optimiser ?
+
+**Constat**
+- Le journal dessinait toutes les écritures de l'année d'un coup : 1 495 pour 2026 sur la base de test (≈ 550 Ko), chacune avec deux bulles d'aide et sa propre fenêtre d'envoi de pièce. Chaque clic qui change l'état de la page (ouvrir une fenêtre) redessinait tout.
+- La base est à Paris (Supabase eu-west-3) ; sans réglage, les fonctions Vercel tournent aux États-Unis (Washington) : chaque requête à la base traverse l'Atlantique, plusieurs fois par appel.
+- L'étape « quelle campagne ? » chargeait toutes les proformas avec produits, pièces et gestionnaires, pour n'afficher que numéro, objet et client.
+- Le journal lisait caisses puis écritures l'une après l'autre.
+
+**Modifications apportées**
+- `app/(main)/journal-caisse/page.tsx` : tableau affiché par tranches de 100 écritures (« Afficher 100 de plus », « Tout afficher ») ; retour à 100 au changement d'année, de caisse ou de tri. Soldes et totaux restent calculés sur toute l'année.
+- `GET /api/factures?choix=1` : liste légère (numéro, objet, statut, client) même pour qui a la page Proforma, avec la même portée que sa liste complète. Utilisée par la caisse (« Nouvelle opération »), la demande de budget et les bons de commande (création, modification, rattachement, fenêtre fournisseur).
+- `GET /api/cash-journal` : caisses et écritures lues en parallèle.
+- `vercel.json` (nouveau) : fonctions exécutées à Paris (`cdg1`), au plus près de la base.
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- `vercel.json` ne prend effet qu'au prochain déploiement ; vérifier dans Vercel (Settings → Functions) que la région affichée est bien Paris, pour la prévisualisation comme pour la production.
+- Le premier appel après une période d'inactivité reste plus lent (démarrage à froid de Vercel), surtout en prévisualisation.
+- Dans le navigateur : ouverture des fenêtres, « Afficher plus », choix d'une proforma dans la caisse, le budget et les bons de commande.
+
 ## 2026-12-06 (suite) — Journal de caisse : la carte « Dépense hors budget » devient un bouton en haut
 
 **Demande / Contexte**
