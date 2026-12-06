@@ -1,5 +1,5 @@
 import { NatureDepense, Prisma, StatutCommandeFournisseur, StatutDemandeBudget, StatutFactureFournisseur } from "@prisma/client";
-import { BUDGET_EPSILON, getLigneDisponible } from "@/lib/budgetSuivi";
+import { BUDGET_EPSILON, getLigneDisponible, signatureAttendue } from "@/lib/budgetSuivi";
 import { TYPES_BUDGET_BON_HORS_CAMPAGNE, typeBudgetLabel } from "@/lib/budgetTypes";
 import { etatLiasse, partsLignesCommande, payeSurCommande, repartirAuProrata } from "@/lib/commandeFournisseurLiasse";
 import { exigeBonDeCommande } from "@/lib/typeFournisseur";
@@ -206,16 +206,51 @@ export async function libererFactureApresAnnulation(tx: Db, factureFournisseurId
  * Ligne de budget qui financera un bon de commande : elle doit exister, ne pas être retirée, et
  * son budget ne pas être rejeté ni clôturé. Renvoie le motif du refus, ou null.
  */
-export async function refusLigneBudgetCommande(db: Db, ligneBudgetId: string | null | undefined): Promise<string | null> {
-  if (!ligneBudgetId) return null;
+/**
+ * Facture d'un prestataire interne / externe rattachée DIRECTEMENT à une ligne de budget (sans bon) :
+ * la ligne doit être ACCORDÉE, dans un budget validé — entièrement ou partiellement — et ouvert
+ * (tous types : mensuel, ponctuel, campagne, pour tiers), et la facture ne dépasse pas ce qui reste à
+ * engager sur la ligne (plafond − dépensé − bons en cours − autres factures en attente). Renvoie le
+ * motif du refus, ou null. `factureIdExclu` : facture en cours de modification.
+ */
+export async function refusLigneBudgetFacture(
+  db: Db,
+  opts: { ligneBudgetId: string | null | undefined; montant: number; factureIdExclu?: string | null }
+): Promise<string | null> {
+  if (!opts.ligneBudgetId) return null;
   const ligne = await db.demandeBudgetLigne.findUnique({
-    where: { id: ligneBudgetId },
-    select: { statutValidation: true, demandeBudget: { select: { statut: true, clotureeAt: true } } },
+    where: { id: opts.ligneBudgetId },
+    select: { designation: true, statutValidation: true, demandeBudget: { select: { numero: true, statut: true, clotureeAt: true } } },
   });
   if (!ligne) return "Ligne de budget introuvable.";
-  if (ligne.statutValidation === "RETIREE") return "Cette ligne a été retirée de son budget.";
-  if (ligne.demandeBudget.statut === "REJETEE" || ligne.demandeBudget.clotureeAt) {
-    return "Le budget de cette ligne est rejeté ou clôturé.";
+  if (ligne.statutValidation !== "ACCORDEE") {
+    return `La ligne « ${ligne.designation} » n'est pas accordée : seules les lignes validées par la direction peuvent recevoir une facture.`;
+  }
+  if (!budgetOuvert(ligne.demandeBudget)) {
+    return `Le budget ${ligne.demandeBudget.numero} n'est pas validé et ouvert (validé, validé partiellement ou en cours) : choisissez une ligne d'un budget validé.`;
+  }
+  const e = await engagementLigne(db, opts.ligneBudgetId, null, opts.factureIdExclu);
+  if (opts.montant > e.reste + BUDGET_EPSILON) {
+    return (
+      `Cette facture (${fmt(opts.montant)}) dépasse ce qui reste à engager sur la ligne « ${ligne.designation} » du budget ${ligne.demandeBudget.numero} : ${fmt(e.reste)} ` +
+      `(déjà dépensé ${fmt(e.consomme)}, bons et factures en attente ${fmt(e.engage)}). Demandez un dépassement sur la ligne ou choisissez une autre ligne.`
+    );
+  }
+  return null;
+}
+
+/**
+ * Facture d'un bon de commande : le bon doit être validé (validé, livré ou payé par avances) — un
+ * brouillon n'a pas encore son budget, un bon annulé n'attend plus de facture. Renvoie le motif du
+ * refus, ou null. Le budget de la facture est celui du bon (sa ligne, ou sa proforma sans budget).
+ */
+export async function refusCommandeFacture(db: Db, opts: { commandeId: string; fournisseurId?: string | null }): Promise<string | null> {
+  const commande = await db.commandeFournisseur.findUnique({ where: { id: opts.commandeId }, select: { numero: true, statut: true, fournisseurId: true } });
+  if (!commande) return "Bon de commande introuvable.";
+  if (opts.fournisseurId && commande.fournisseurId !== opts.fournisseurId) return "Ce bon de commande n'appartient pas à ce prestataire.";
+  if (commande.statut === StatutCommandeFournisseur.ANNULEE) return `Le bon de commande ${commande.numero} est annulé.`;
+  if (commande.statut === StatutCommandeFournisseur.BROUILLON) {
+    return `Le bon de commande ${commande.numero} est encore en brouillon : rattachez-le à une ligne accordée (ou faites-le valider par la direction) avant d'enregistrer sa facture.`;
   }
   return null;
 }
@@ -257,10 +292,11 @@ const STATUTS_COMMANDE_ENGAGEE: StatutCommandeFournisseur[] = [
 
 /**
  * Engagement d'une ligne de budget : plafond, consommé (dépenses), et ce qui reste à payer sur ses
- * bons de commande en cours (brouillon, validés, livrés), hors `commandeIdExclu`. Le payé des bons
- * est déjà dans le consommé. `reste` = ce qui peut encore être engagé par un nouveau bon.
+ * bons de commande en cours (brouillon, validés, livrés), hors `commandeIdExclu`, et sur ses factures
+ * de prestataires en attente rattachées directement (hors `factureIdExclu`). Le payé des bons et
+ * factures est déjà dans le consommé. `reste` = ce qui peut encore être engagé (bon ou facture).
  */
-export async function engagementLigne(db: Db, ligneBudgetId: string, commandeIdExclu?: string | null) {
+export async function engagementLigne(db: Db, ligneBudgetId: string, commandeIdExclu?: string | null, factureIdExclu?: string | null) {
   const ligne = await db.demandeBudgetLigne.findUniqueOrThrow({
     where: { id: ligneBudgetId },
     select: { id: true, montant: true, montantAccorde: true, statutValidation: true },
@@ -270,11 +306,19 @@ export async function engagementLigne(db: Db, ligneBudgetId: string, commandeIdE
     where: { ligneBudgetId, statut: { in: STATUTS_COMMANDE_ENGAGEE }, ...(commandeIdExclu ? { id: { not: commandeIdExclu } } : {}) },
     select: { montantNet: true, imputations: { where: { annuleeAt: null }, select: { montant: true } } },
   });
-  const engage = commandes.reduce(
+  const engageBons = commandes.reduce(
     (s, c) => s + Math.max(Number(c.montantNet) - c.imputations.reduce((a, i) => a + Number(i.montant), 0), 0),
     0
   );
-  return { plafond: dispo.plafond, consomme: dispo.consomme, engage, reste: dispo.reste - engage };
+  // Factures de prestataires en attente rattachées directement à la ligne (sans bon) : leur reste à
+  // payer est déjà promis (leur part payée est dans le consommé).
+  const factures = await db.factureFournisseur.findMany({
+    where: { ligneBudgetId, commandeId: null, status: StatutFactureFournisseur.EN_ATTENTE, ...(factureIdExclu ? { id: { not: factureIdExclu } } : {}) },
+    select: { montant: true, depenses: { where: { annuleeAt: null }, select: { montant: true } } },
+  });
+  const engageFactures = factures.reduce((s, f) => s + Math.max(Number(f.montant) - f.depenses.reduce((a, d) => a + Number(d.montant), 0), 0), 0);
+  const engage = engageBons + engageFactures;
+  return { plafond: dispo.plafond, consomme: dispo.consomme, engage, engageBons, engageFactures, reste: dispo.reste - engage };
 }
 
 /**
@@ -300,7 +344,7 @@ export async function validationAutomatiqueCommande(
       valider: false,
       refus:
         `Ce bon de commande (${fmt(opts.montantNet)}) dépasse ce qui reste à engager sur la ligne « ${ligne.designation} » : ${fmt(e.reste)} ` +
-        `(déjà dépensé ${fmt(e.consomme)}, autres bons en cours ${fmt(e.engage)}). Réduisez le bon ou demandez un dépassement.`,
+        `(déjà dépensé ${fmt(e.consomme)}, autres bons et factures en attente ${fmt(e.engage)}). Réduisez le bon ou demandez un dépassement.`,
     };
   }
   return { valider: true, refus: null };
@@ -340,7 +384,7 @@ async function budgetsDeLaProforma(db: Db, proformaId: string) {
  * - hors campagne (pas de proforma) → les lignes accordées de tous les budgets mensuels et ponctuels
  *   ouverts (TYPES_BUDGET_BON_HORS_CAMPAGNE), liés à une proforma ou non — sauf les anciens budgets
  *   liés à plusieurs proformas (voir refusRattachementCommande).
- * `reste` = ce qui peut encore être engagé (plafond − dépensé − autres bons en cours, hors `commandeIdExclu`).
+ * `reste` = ce qui peut encore être engagé (plafond − dépensé − autres bons et factures en attente, hors `commandeIdExclu`).
  */
 export async function lignesBudgetPourCommande(
   db: Db,
@@ -383,6 +427,64 @@ export async function lignesBudgetPourCommande(
 }
 
 const budgetOuvert = (b: { statut: string; clotureeAt: Date | null }) => STATUTS_BUDGET_OUVERT.includes(b.statut) && !b.clotureeAt;
+
+export interface BudgetPourFacture {
+  id: string;
+  numero: string;
+  type: string;
+  statut: string;
+  periodeMois: string | null;
+  contexte: string;
+  proforma: string | null;
+  /** Budget validé partiellement dont le scan signé manque : la facture s'enregistre, mais rien ne se paie avant. */
+  signatureAttendue: boolean;
+  lignes: { id: string; designation: string; categorie: string | null; departement: string | null; plafond: number; consomme: number; engage: number; reste: number }[];
+}
+
+/**
+ * Budgets auxquels rattacher directement une facture de prestataire interne / externe : tous types,
+ * validés entièrement ou partiellement, ouverts ; seulement leurs lignes ACCORDÉES, chacune avec ce
+ * qui reste à engager (hors `factureIdExclu`). Budgets les plus récents d'abord.
+ */
+export async function budgetsPourFacture(db: Db, factureIdExclu?: string | null): Promise<BudgetPourFacture[]> {
+  const budgets = await db.demandeBudget.findMany({
+    where: { statut: { in: STATUTS_BUDGET_OUVERT as StatutDemandeBudget[] }, clotureeAt: null, lignes: { some: { statutValidation: "ACCORDEE" } } },
+    orderBy: { createdAt: "desc" },
+    select: {
+      id: true,
+      numero: true,
+      type: true,
+      statut: true,
+      validatedAt: true,
+      periodeMois: true,
+      contexteMotivation: true,
+      proformas: { select: { invoice: { select: { numero: true } } } },
+      lignes: {
+        where: { statutValidation: "ACCORDEE" },
+        orderBy: { designation: "asc" },
+        select: { id: true, designation: true, categorie: true, departement: { select: { nom: true } } },
+      },
+    },
+  });
+  return Promise.all(
+    budgets.map(async (b) => ({
+      id: b.id,
+      numero: b.numero,
+      type: b.type,
+      statut: b.statut,
+      periodeMois: b.periodeMois?.toISOString() ?? null,
+      contexte: b.contexteMotivation,
+      proforma: b.proformas[0]?.invoice.numero ?? null,
+      signatureAttendue: await signatureAttendue(db, b),
+      lignes: await Promise.all(
+        b.lignes.map(async (l) => {
+          const e = await engagementLigne(db, l.id, null, factureIdExclu);
+          return { id: l.id, designation: l.designation, categorie: l.categorie, departement: l.departement?.nom ?? null, plafond: e.plafond, consomme: e.consomme, engage: e.engage, reste: Math.max(e.reste, 0) };
+        })
+      ),
+    }))
+  );
+}
 
 /**
  * Rattachement OBLIGATOIRE d'un bon de commande (règle du 2026-11-25) — plus aucun bon lié à rien :

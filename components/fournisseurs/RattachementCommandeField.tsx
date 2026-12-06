@@ -265,7 +265,7 @@ export function RattachementCommandeField({
               </p>
             ) : (
               <p className="text-xs text-muted-foreground">
-                Plafond {fcfa(choisie.plafond)} · dépensé {fcfa(choisie.consomme)} · autres bons en cours {fcfa(choisie.engage)}. Le bon sera{' '}
+                Plafond {fcfa(choisie.plafond)} · dépensé {fcfa(choisie.consomme)} · autres bons et factures en attente {fcfa(choisie.engage)}. Le bon sera{' '}
                 <strong>validé dès son enregistrement</strong> ; joignez ensuite le scan du bon signé (aucun paiement sans lui).
               </p>
             ))}

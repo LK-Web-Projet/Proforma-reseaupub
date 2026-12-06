@@ -20,6 +20,7 @@ import { CalendarIcon, Lock } from 'lucide-react';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { exigeBonDeCommande } from '@/lib/typeFournisseur';
+import { LigneBudgetFactureField } from '@/components/fournisseurs/LigneBudgetFactureField';
 
 export interface FactureFournisseurData {
   id: string;
@@ -42,16 +43,20 @@ const emptyForm = {
   ligneBudgetId: '',
 };
 
-interface LigneBudgetOption {
-  id: string;
-  label: string;
-}
-
 interface CommandeOption {
   id: string;
   numero: string;
   statut: string;
   montantNet: number | string;
+  // Ce qui finance le bon : sa ligne de budget, sinon la proforma d'une campagne sans budget.
+  ligneBudget?: { designation: string; demandeBudget: { numero: string } } | null;
+  proformas?: { invoice: { numero: string } }[];
+}
+
+function financementCommande(c: CommandeOption): string {
+  if (c.ligneBudget) return `budget ${c.ligneBudget.demandeBudget.numero} · ${c.ligneBudget.designation}`;
+  if (c.proformas?.[0]) return `campagne ${c.proformas[0].invoice.numero} (sans budget)`;
+  return 'sans budget';
 }
 
 interface FactureFournisseurModalProps {
@@ -77,26 +82,8 @@ export function FactureFournisseurModal({
   const [isFournisseurModalOpen, setIsFournisseurModalOpen] = useState(false);
   // Bons de commande du prestataire choisi : toute nouvelle facture répond à l'un d'eux.
   const [commandes, setCommandes] = useState<CommandeOption[]>([]);
-  // Prestataire interne / externe : lignes des budgets ouverts (ex. budget mensuel de la comptabilité).
-  const [lignesBudget, setLignesBudget] = useState<LigneBudgetOption[]>([]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    fetch('/api/demandes-budget')
-      .then((res) => (res.ok ? res.json() : []))
-      .then((demandes: { numero: string; statut: string; type: string; departement: string | null; lignes: { id: string; designation: string; statutValidation: string; departement?: { nom: string } | null }[] }[]) =>
-        setLignesBudget(
-          demandes
-            .filter((d) => ['VALIDATION_PARTIELLE', 'VALIDEE', 'EN_COURS'].includes(d.statut))
-            .flatMap((d) =>
-              d.lignes
-                .filter((l) => l.statutValidation === 'ACCORDEE')
-                .map((l) => ({ id: l.id, label: `${d.numero}${(l.departement?.nom ?? d.departement) ? ` (${l.departement?.nom ?? d.departement})` : ''} — ${l.designation}` }))
-            )
-        )
-      )
-      .catch(() => setLignesBudget([]));
-  }, [isOpen]);
+  // Prestataire interne / externe sans bon : un budget est choisi, sa ligne devient obligatoire.
+  const [budgetSansLigne, setBudgetSansLigne] = useState(false);
 
   useEffect(() => {
     if (!isOpen || !formData.fournisseurId) {
@@ -130,6 +117,7 @@ export function FactureFournisseurModal({
       setFormData(emptyForm);
     }
     setFile(null);
+    setBudgetSansLigne(false);
   }, [isOpen, initialData]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -167,6 +155,9 @@ export function FactureFournisseurModal({
       return;
     } else if (!isEditing && !formData.commandeId && exigeBonDeCommande(fournisseurs.find((f) => f.id === formData.fournisseurId)?.typeFournisseur)) {
       toast.error('Ce prestataire est un fournisseur : choisissez le bon de commande auquel répond cette facture.');
+      return;
+    } else if (!isEditing && !formData.commandeId && budgetSansLigne && !formData.ligneBudgetId) {
+      toast.error('Choisissez la ligne du budget qui paie cette facture, ou « Aucun » budget.');
       return;
     }
 
@@ -272,27 +263,26 @@ export function FactureFournisseurModal({
                       {!exigeBonDeCommande(selectedFournisseur?.typeFournisseur) && <SelectItem value="__AUCUN__">Aucun bon de commande</SelectItem>}
                       {commandes.map((c) => (
                         <SelectItem key={c.id} value={c.id}>
-                          {c.numero} — {new Intl.NumberFormat('fr-FR').format(Number(c.montantNet))} F
+                          {c.numero} — {new Intl.NumberFormat('fr-FR').format(Number(c.montantNet))} F · {financementCommande(c)}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
-                  {exigeBonDeCommande(selectedFournisseur?.typeFournisseur) ? (
-                    <p className="text-xs text-muted-foreground">Fournisseur : la facture passera « payée » au paiement du solde de ce bon.</p>
+                  {formData.commandeId ? (
+                    <p className="text-xs text-muted-foreground">
+                      La facture est payée sur ce qui finance le bon ({financementCommande(commandes.find((c) => c.id === formData.commandeId) ?? { id: '', numero: '', statut: '', montantNet: 0 })}) ; son montant doit être celui du bon. Elle passera « payée » au paiement du solde.
+                    </p>
+                  ) : exigeBonDeCommande(selectedFournisseur?.typeFournisseur) ? (
+                    <p className="text-xs text-muted-foreground">Fournisseur : choisissez le bon de commande validé auquel répond cette facture.</p>
                   ) : (
-                    !formData.commandeId && (
-                      <div className="space-y-2 pt-1">
-                        <label>Ligne de budget (facultatif)</label>
-                        <Select value={formData.ligneBudgetId || '__AUCUNE__'} onValueChange={(v) => setFormData((prev) => ({ ...prev, ligneBudgetId: v === '__AUCUNE__' ? '' : v }))}>
-                          <SelectTrigger><SelectValue /></SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="__AUCUNE__">Aucune (paiement par la caisse seule)</SelectItem>
-                            {lignesBudget.map((l) => <SelectItem key={l.id} value={l.id}>{l.label}</SelectItem>)}
-                          </SelectContent>
-                        </Select>
-                        <p className="text-xs text-muted-foreground">
-                          Prestataire interne / externe : choisissez la ligne du budget qui paie cette facture (ex. budget mensuel de la comptabilité pour la paie). Au paiement, l&apos;argent sort de la caisse et est retiré de cette ligne. Sans ligne, le paiement sort seulement de la caisse, sans toucher un budget.
-                        </p>
+                    formData.fournisseurId && (
+                      <div className="pt-1">
+                        <LigneBudgetFactureField
+                          montant={Number(formData.montant) || 0}
+                          value={formData.ligneBudgetId}
+                          onChange={(id) => setFormData((prev) => ({ ...prev, ligneBudgetId: id }))}
+                          onBudgetChoisi={setBudgetSansLigne}
+                        />
                       </div>
                     )
                   )}

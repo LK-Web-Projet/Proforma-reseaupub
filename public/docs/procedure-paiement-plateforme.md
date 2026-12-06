@@ -245,8 +245,20 @@ Fin | **Facture** du prestataire (requise) | violet
 
 ### La facture du fournisseur
 
-- La facture d'un **Fournisseur** est toujours rattachée à **son bon de commande**, et son **montant doit être celui du bon** (montant net). Un bon n'a qu'une facture : pour la remplacer, annuler d'abord l'ancienne.
-- La facture d'un **prestataire interne ou externe** n'a pas de bon : à l'enregistrement, on choisit **la ligne de budget** qui la paie (par exemple le budget mensuel de la comptabilité pour la paie des employés). La ligne est **facultative** pour l'instant : sans ligne, la facture se paiera par la caisse seule. Le budget ne se choisit **plus jamais au moment de payer**.
+Deux cas, réglés **dès l'enregistrement** de la facture (le budget ne se choisit plus jamais au moment de payer) :
+
+1. **Facture d'un bon de commande** (toujours le cas pour un **Fournisseur**, possible pour un prestataire) :
+   - le bon doit être **validé** (validé, livré, ou déjà payé par avances) : un bon en **brouillon** ou annulé ne peut pas recevoir de facture ;
+   - la liste des bons rappelle ce qui finance chacun : **la ligne de budget** du bon (campagne avec budget, mensuel, ponctuel…), ou **la proforma** d'une campagne sans budget ;
+   - son **montant doit être celui du bon** (montant net). Un bon n'a qu'une facture : pour la remplacer, annuler d'abord l'ancienne.
+2. **Facture rattachée directement à un budget** (prestataire **interne ou externe**, sans bon — par exemple la paie sur le budget mensuel) :
+   - on choisit d'abord **le budget**, puis **sa ligne**. Sont proposés **tous les types de budget** (mensuel, ponctuel, campagne, pour tiers), **validés entièrement ou partiellement**, non clôturés ;
+   - **seules les lignes accordées** sont proposées : dans un budget validé en partie, les lignes encore en attente ou à corriger n'apparaissent pas ;
+   - chaque ligne affiche **ce qui reste à engager** : accordé − déjà dépensé − bons de commande et autres factures **en attente** sur cette ligne. Une facture plus grosse que ce reste est **refusée** (demander un dépassement sur la ligne, ou choisir une autre ligne) ; la même règle s'applique si l'on augmente le montant d'une facture déjà enregistrée ;
+   - budget validé en partie dont **le budget signé n'est pas encore joint** : la facture s'enregistre (un avertissement le rappelle), mais elle ne pourra être payée qu'après le scan signé ;
+   - « **Aucun** budget » reste possible : la facture se paiera par la caisse seule, avec une catégorie choisie au paiement.
+
+> Les factures en attente sur une ligne comptent désormais aussi dans ce qui reste à engager pour un **nouveau bon de commande** sur cette ligne.
 
 ### Appliquer le paiement (comptable)
 

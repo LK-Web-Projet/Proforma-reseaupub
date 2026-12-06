@@ -55,6 +55,8 @@ export async function GET(request: Request) {
                 proformas: { include: { invoice: { include: { client: true } } } },
                 // Pastille « scan signé manquant » dans la liste.
                 documents: { where: { kind: "BC_SIGNE" }, select: { id: true } },
+                // Budget qui finance le bon (rappelé à l'enregistrement de sa facture).
+                ligneBudget: { select: { designation: true, demandeBudget: { select: { numero: true } } } },
             },
             orderBy: {
                 dateCommande: "desc",

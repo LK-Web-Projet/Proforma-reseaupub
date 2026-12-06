@@ -25,6 +25,37 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-06 (suite 5) — Factures de prestataires : règles fixées dès l'enregistrement (bon validé, ligne accordée, reste disponible)
+
+**Demande / Contexte**
+Revoir les règles de la facture fournisseur avant même son enregistrement : facture d'un bon de commande (campagne ou autre budget lié au bon) d'un côté, facture directement liée à un budget (surtout mensuel ou ponctuel, mais tous les budgets) de l'autre. Pouvoir associer les budgets validés partiellement, en ne proposant que leurs lignes validées.
+
+**Constat**
+- L'écran ne proposait que les lignes accordées des budgets validés, mais en liste plate, sans type de budget ni reste, chargée depuis la liste complète des budgets.
+- Le serveur acceptait une ligne non accordée, un budget soumis (pas encore validé), et une facture pour un bon en brouillon ; aucun contrôle du montant face à ce qui reste sur la ligne.
+
+**Modifications apportées**
+- `lib/commandeFournisseurSuivi.ts` :
+  - `refusLigneBudgetFacture` (remplace `refusLigneBudgetCommande`) : ligne ACCORDÉE, budget validé / validé partiellement / en cours et non clôturé, montant ≤ reste à engager ;
+  - `refusCommandeFacture` : bon validé, livré ou payé (brouillon et annulé refusés), appartenant au prestataire ;
+  - `engagementLigne` compte aussi les factures de prestataires en attente rattachées directement à la ligne (reste à payer de chacune), avec `factureIdExclu` ; détail `engageBons` / `engageFactures` ;
+  - `budgetsPourFacture` : budgets ouverts de tous types avec leurs seules lignes accordées, reste de chacune, proforma, et signal « budget signé attendu ».
+- `POST /api/factures-fournisseurs` : nouvelles règles (bon validé ; ligne accordée d'un budget ouvert ; montant ≤ reste). `PATCH /api/factures-fournisseurs/[id]` : une hausse du montant d'une facture rattachée à une ligne est contrôlée de même.
+- `GET /api/factures-fournisseurs/lignes-budget` (nouveau, droit d'enregistrer les factures).
+- `GET /api/fournisseurs/commandes` : renvoie aussi la ligne de budget qui finance chaque bon.
+- `components/fournisseurs/LigneBudgetFactureField.tsx` (nouveau) : choix du budget (numéro, type, mois, statut « validé partiellement »), rappel du sujet et de la campagne, avertissement si le budget signé manque, puis choix de la ligne (département, catégorie, reste) ; ligne trop juste désactivée.
+- `components/FactureFournisseurModal.tsx` : utilise ce choix (ligne obligatoire si un budget est choisi) ; chaque bon de commande proposé affiche ce qui le finance.
+- Fenêtres des bons de commande : « autres bons et factures en attente ».
+- Guide de l'équipe : « La facture du fournisseur ».
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Test en base (transaction annulée) : 13/13 (budget partiel, ligne en attente, budget soumis ou clôturé, dépassement, facture en attente comptée, modification, bon brouillon / validé).
+- Les factures déjà enregistrées ne sont pas reprises ; elles comptent maintenant dans ce qui reste à engager de leur ligne (bons de commande compris).
+- Dans le navigateur : Prestataires → Factures → Ajouter, avec un prestataire interne (budget mensuel DB-2026-0012 de test) et avec un fournisseur (bon BCF-2026-0009).
+
 ## 2026-12-06 (suite 4) — Données de test pour le parcours dépenses / recettes (base de test)
 
 **Demande / Contexte**
