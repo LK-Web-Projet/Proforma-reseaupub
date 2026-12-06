@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -59,11 +59,25 @@ export function OperationLibreDialog({
   const [destinationId, setDestinationId] = useState('');
   const [categorie, setCategorie] = useState('');
   const [fichiers, setFichiers] = useState<File[]>([]);
+  // Change pour vider le champ « pièce justificative » entre deux saisies enchaînées.
+  const [champFichiers, setChampFichiers] = useState(0);
   const [erreur, setErreur] = useState<string | null>(null);
   const [envoi, setEnvoi] = useState(false);
 
+  // Formulaire vidé à l'ouverture seulement : le rechargement des caisses après un enregistrement
+  // (« Enregistrer et saisir une autre ») garde la caisse, la date et la catégorie.
+  const ouvertPour = useRef<ModeOperationLibre | null>(null);
   useEffect(() => {
-    if (!mode) return;
+    if (!mode) {
+      ouvertPour.current = null;
+      return;
+    }
+    if (ouvertPour.current === mode) {
+      // Caisses arrivées après l'ouverture : caisse par défaut si aucune n'est choisie.
+      if (cashRegisters.length > 0) setCashRegisterId((c) => c || String(selectedCashRegisterId ?? cashRegisters[0].id));
+      return;
+    }
+    ouvertPour.current = mode;
     setDateOperation(maintenantLocal());
     setLibelle('');
     setMontant('');
@@ -78,7 +92,8 @@ export function OperationLibreDialog({
   const caisse = cashRegisters.find((c) => String(c.id) === cashRegisterId) ?? null;
   const sortie = mode === 'DEPENSE' || mode === 'TRANSFERT';
 
-  const valider = async () => {
+  /** `uneAutre` : la fenêtre reste ouverte pour saisir la dépense suivante (même caisse, date et catégorie). */
+  const valider = async (uneAutre = false) => {
     if (!mode) return;
     setErreur(null);
     const montantNum = Number(montant);
@@ -119,7 +134,15 @@ export function OperationLibreDialog({
         else toast.error("L'opération est enregistrée, mais l'envoi des pièces a échoué : joignez-les depuis le journal.");
       }
       onSuccess();
-      onClose();
+      if (uneAutre) {
+        setLibelle('');
+        setMontant('');
+        setFichiers([]);
+        setChampFichiers((n) => n + 1);
+        document.getElementById('ol-libelle')?.focus();
+      } else {
+        onClose();
+      }
     } catch (err) {
       setErreur(err instanceof Error ? err.message : 'Erreur réseau.');
     } finally {
@@ -145,7 +168,7 @@ export function OperationLibreDialog({
               </div>
               <div className="space-y-2">
                 <Label htmlFor="ol-libelle">Libellé *</Label>
-                <Input id="ol-libelle" value={libelle} onChange={(e) => setLibelle(e.target.value)} />
+                <Input id="ol-libelle" value={libelle} onChange={(e) => setLibelle(e.target.value)} autoFocus />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-2">
@@ -201,7 +224,7 @@ export function OperationLibreDialog({
               </div>
               <div className="space-y-2">
                 <Label htmlFor="ol-pj">Pièce justificative (facultatif)</Label>
-                <Input id="ol-pj" type="file" multiple onChange={(e) => setFichiers(Array.from(e.target.files ?? []))} />
+                <Input key={champFichiers} id="ol-pj" type="file" multiple onChange={(e) => setFichiers(Array.from(e.target.files ?? []))} />
               </div>
               {erreur && (
                 <div className="flex items-center gap-2 rounded-md border border-red-100 bg-red-50 p-3 text-xs font-medium text-red-600">
@@ -213,7 +236,12 @@ export function OperationLibreDialog({
               <Button variant="outline" onClick={onClose}>
                 Annuler
               </Button>
-              <Button onClick={valider} loading={envoi} disabled={envoi}>
+              {mode === 'DEPENSE' && (
+                <Button variant="secondary" onClick={() => valider(true)} disabled={envoi}>
+                  Enregistrer et saisir une autre
+                </Button>
+              )}
+              <Button onClick={() => valider()} loading={envoi} disabled={envoi}>
                 {envoi ? 'Enregistrement…' : 'Enregistrer'}
               </Button>
             </DialogFooter>

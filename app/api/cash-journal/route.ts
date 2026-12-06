@@ -45,6 +45,10 @@ export async function GET(request: Request) {
         lotPaiement: { select: { reference: true, referenceOperateur: true, campagneNom: true, nbBeneficiaires: true, detail: true } },
         // Catégorie : une dépense de budget dont la ligne est catégorisée garde celle de sa ligne.
         budgetDepense: { select: { ligne: { select: { categorie: true } } } },
+        // Pour reconnaître les dépenses hors budget (carte du journal de caisse).
+        facturePayee: { select: { id: true } },
+        paiement: { select: { id: true } },
+        paiementCampTrack: { select: { reference: true } },
       },
     });
 

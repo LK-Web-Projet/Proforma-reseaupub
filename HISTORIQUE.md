@@ -25,6 +25,28 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-06 — Journal de caisse : carte « Dépense hors budget » (accès en un clic)
+
+**Demande / Contexte**
+Faciliter l'enregistrement des dépenses hors budget : jusqu'ici il fallait passer par « Nouvelle opération → Dépense → pas pour une campagne → pas sur un budget ». Une carte doit y donner accès directement.
+
+**Modifications apportées**
+- `components/caisse/DepenseHorsBudgetCard.tsx` (nouveau) : carte cliquable (souris ou clavier) « Dépense hors budget », avec le nombre et le total des dépenses hors budget du mois en cours.
+- `app/(main)/journal-caisse/page.tsx` : la carte s'affiche sous les soldes pour le droit « Saisir au journal de caisse » et ouvre directement la fenêtre de dépense libre (caisse sélectionnée proposée par défaut). Calcul du mois : sorties sans budget, facture de prestataire, proforma ni CampTrack, hors transferts, sur les caisses visibles, seulement quand l'année affichée est l'année en cours.
+- `GET /api/cash-journal` : renvoie aussi si la sortie paie une facture de prestataire, une proforma ou un paiement CampTrack (identifiants seulement).
+- `components/caisse/OperationLibreDialog.tsx` :
+  - bouton « Enregistrer et saisir une autre » (dépense hors budget) : la fenêtre reste ouverte, libellé, montant et pièces sont vidés, caisse, date et catégorie gardées ;
+  - le formulaire n'est vidé qu'à l'ouverture (avant, le rechargement des caisses après un enregistrement l'aurait remis à zéro) ;
+  - curseur placé dans le libellé à l'ouverture.
+- Guide de l'équipe, section 7.
+
+**Erreurs rencontrées & solutions**
+- Le formulaire se vidait à chaque rechargement des soldes de caisse → il ne se vide plus qu'à l'ouverture de la fenêtre.
+
+**À tester / points d'attention**
+- Nécessite toujours les migrations en attente (`pnpm prisma migrate deploy`).
+- Dans le navigateur : clic sur la carte, enchaînement de deux dépenses, mise à jour du total du mois et du solde.
+
 ## 2026-12-03 — Journal de caisse, étape 3 : rapport « Dépenses par catégorie »
 
 **Demande / Contexte**
