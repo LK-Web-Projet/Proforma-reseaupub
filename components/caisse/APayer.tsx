@@ -3,10 +3,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { format } from 'date-fns';
-import { ChevronDown, ChevronUp, FileText, HandCoins, Loader2 } from 'lucide-react';
+import { FileText, HandCoins } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
-import { PayerFactureDialog, type CiblePaiement } from '@/components/fournisseurs/PayerFactureDialog';
+import type { CiblePaiement } from '@/components/fournisseurs/PayerFactureDialog';
 import { BoutonRetardPaiement, EcheanceFacture, classeLigneRetard } from '@/components/fournisseurs/RetardPaiement';
 import type { EtatEcheance } from '@/lib/retardPaiement';
 import { cn } from '@/lib/utils';
@@ -178,60 +177,5 @@ export function ListeAPayer({
         </div>
       )}
     </div>
-  );
-}
-
-/**
- * Journal de caisse : carte « À payer aux prestataires » — factures en attente (les retards en rouge,
- * dépliée d'office s'il y en a) et avances possibles. Le paiement ouvre « Appliquer le paiement » /
- * « Verser une avance » : caisse, budget, proforma, facture et bon sont mis à jour ensemble.
- */
-export function APayerCard({ onPaye, version = 0 }: { onPaye: () => void; /** Change après une opération faite ailleurs : la liste est rechargée. */ version?: number }) {
-  const { donnees, chargement, erreur, recharger } = useAPayer(true);
-  useEffect(() => {
-    if (version > 0) void recharger();
-  }, [version, recharger]);
-  const [deplie, setDeplie] = useState<boolean | null>(null);
-  const [cible, setCible] = useState<CiblePaiement | null>(null);
-
-  const nbRetard = donnees?.factures.filter((f) => f.echeance?.enRetard).length ?? 0;
-  const total = donnees?.factures.reduce((s, f) => s + f.reste, 0) ?? 0;
-  const ouvert = deplie ?? nbRetard > 0;
-
-  return (
-    <Card className="mb-4">
-      <button type="button" onClick={() => setDeplie(!ouvert)} className="flex w-full flex-wrap items-center justify-between gap-2 px-4 py-3 text-left">
-        <span className="flex flex-wrap items-center gap-2 font-semibold">
-          À payer aux prestataires
-          {chargement && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
-          {donnees && (
-            <>
-              <span className="text-sm font-normal text-muted-foreground">
-                {donnees.factures.length} facture(s) · {fcfa(total)}
-                {donnees.avances.length > 0 ? ` · ${donnees.avances.length} avance(s) possible(s)` : ''}
-              </span>
-              {nbRetard > 0 && <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-semibold text-white">{nbRetard} en retard</span>}
-            </>
-          )}
-        </span>
-        {ouvert ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-      </button>
-      {ouvert && (
-        <div className="border-t px-4 py-3">
-          {erreur && <p className="text-sm text-red-700">{erreur}</p>}
-          {donnees && <ListeAPayer donnees={donnees} onPayer={setCible} />}
-        </div>
-      )}
-      <PayerFactureDialog
-        cible={cible}
-        open={!!cible}
-        onClose={() => setCible(null)}
-        onPaye={() => {
-          void recharger();
-          onPaye();
-        }}
-        depuisCaisse
-      />
-    </Card>
   );
 }

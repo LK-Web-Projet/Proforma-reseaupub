@@ -63,7 +63,7 @@ Prestataires terrain | **Camptrack**, avec la ligne de budget du lot | violet
 | Prestataires terrain (lots) | **Camptrack** (avec la ligne de budget) | Comptable Camptrack |
 | Campagne **sans budget** (ancien fonctionnement) | Proforma → *Dépense* | Droit caisse |
 | Apports, transferts, création de caisse | Journal de caisse | Droit caisse |
-| **Tout ce qui précède**, sauf Camptrack (y compris payer une facture et verser une avance) | **Journal de caisse → Nouvelle opération**, ou la carte « À payer aux prestataires » | Selon le cas, mêmes droits |
+| **Tout ce qui précède**, sauf Camptrack (y compris payer une facture et verser une avance) | **Journal de caisse → Nouvelle opération** | Selon le cas, mêmes droits |
 
 Sur la fiche d'un budget lié à une proforma, le bouton s'appelle **« Saisir sur la proforma »** : il ouvre la proforma avec la ligne déjà choisie.
 
@@ -265,7 +265,7 @@ Plateforme | Contrôle : **scan du bon**, liasse, budget ouvert, solde de caisse
 Plateforme | Caisse, budget, proforma mis à jour ; **facture et bon payés** | vert
 ```
 
-Dans **Prestataires → Liste Factures**, chaque facture « en attente » a un bouton **Appliquer le paiement** (aussi sur la fiche du prestataire, sur la fiche du bon, et dans le **journal de caisse** : carte « À payer aux prestataires » et *Nouvelle opération → Payer une facture ou verser une avance*). La fenêtre indique la facture, le bon, **le montant à payer**, fixé au reste (facture − avances déjà versées), et **ce que fera le paiement**. On choisit seulement :
+Dans **Prestataires → Liste Factures**, chaque facture « en attente » a un bouton **Appliquer le paiement** (aussi sur la fiche du prestataire, sur la fiche du bon, et dans le **journal de caisse** : *Nouvelle opération → Payer une facture ou verser une avance*). La fenêtre indique la facture, le bon, **le montant à payer**, fixé au reste (facture − avances déjà versées), et **ce que fera le paiement**. On choisit seulement :
 
 - le moyen de paiement, puis la caisse (seules les caisses liées à ce moyen sont proposées, voir « Moyens de paiement »), la date et la référence ;
 - **la preuve de paiement, obligatoire** (reçu Mobile Money, ordre de virement, décharge espèces) ;
@@ -395,7 +395,8 @@ Ligne pas encore envoyée | Marqué **« à rattacher »** : le comptable choisi
     - *hors budget* : dépense libre, **catégorie obligatoire**.
   - **Payer une facture ou verser une avance** (comptable) : la liste des factures en attente, les retards en premier, et des bons de commande sur lesquels une avance est possible ; un clic ouvre « Appliquer le paiement » ou « Verser une avance ».
 - **Bouton « Dépense hors budget »** (en haut du journal, à côté de « Nouvelle opération », droit « Saisir au journal de caisse ») : **un seul clic** ouvre directement le formulaire de la dépense libre (libellé, montant, caisse, catégorie obligatoire, justificatif), sans passer par les questions de « Nouvelle opération ». Le bouton **« Enregistrer et saisir une autre »** garde la fenêtre ouverte (même caisse, date et catégorie) pour enchaîner plusieurs dépenses.
-- **Carte « À payer aux prestataires »** (en haut du journal, pour le comptable) : nombre et total des factures en attente, nombre en retard (rouge, carte dépliée d'office), avances possibles, avec les mêmes boutons de paiement.
+- **Recherche** (au-dessus du tableau du journal) : un ou plusieurs mots cherchés dans le libellé (désignation), la caisse, la catégorie, le montant, le numéro de l'écriture ou le nom d'une pièce jointe, sans tenir compte des accents ni des majuscules, sur toute l'année affichée et la caisse choisie. Le nombre de résultats s'affiche ; la croix efface la recherche.
+- Le tableau affiche les écritures par tranches de 100 (« Afficher 100 de plus », « Tout afficher ») ; soldes et totaux portent toujours sur toute l'année.
   - **Transfert** entre caisses.
 - **Catégorie des dépenses** : les mêmes catégories que les lignes de budget. Une dépense sur une ligne de budget prend la catégorie de sa ligne ; les autres la reçoivent à la saisie. Les écritures plus anciennes s'affichent « Non catégorisée » : un clic sur la pastille permet de les classer (seul le classement change, ni le montant ni le solde).
 - **Rapport « Dépenses par catégorie »** (bouton en haut du journal, ou *Dashboard → Rapports*) : **toutes** les sorties de caisse — lignes de budget, factures de prestataires, dépenses de campagne, paiements Camptrack et dépenses libres — rangées par catégorie, pour une période (6 derniers mois par défaut) et une caisse ou toutes.

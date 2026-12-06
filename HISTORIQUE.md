@@ -25,6 +25,24 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-06 (suite 3) — Journal de caisse : retrait de la carte « À payer aux prestataires », recherche dans le tableau
+
+**Demande / Contexte**
+Alléger l'affichage du journal de caisse en retirant la section des factures à payer, et pouvoir rechercher une écriture, par exemple sur sa désignation.
+
+**Modifications apportées**
+- `app/(main)/journal-caisse/page.tsx` :
+  - retrait de la carte « À payer aux prestataires » ; les factures et avances restent accessibles par *Nouvelle opération → Payer une facture ou verser une avance* (et depuis les pages Prestataires) ;
+  - champ de recherche au-dessus du tableau : tous les mots tapés doivent se trouver dans le libellé (les transferts sont aussi cherchés sur le nom des caisses), la caisse, la nature ou catégorie, le montant, le numéro ou le nom d'une pièce jointe ; sans accents ni majuscules ; sur toute l'année chargée et la caisse choisie (pas seulement les 100 lignes affichées) ; nombre de résultats, croix pour effacer, message si rien ne correspond ; l'affichage repart à 100 lignes à chaque recherche.
+- `components/caisse/APayer.tsx` : composant de la carte supprimé (plus utilisé) ; la liste et son chargement restent pour « Nouvelle opération ».
+- Guide de l'équipe : « Qui saisit quoi », « Appliquer le paiement », section 7.
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Dans le navigateur : recherche par mot du libellé, par montant, par catégorie, combinée avec le choix d'une caisse.
+
 ## 2026-12-06 (suite 2) — Lenteurs du journal de caisse et des fenêtres de saisie
 
 **Demande / Contexte**
