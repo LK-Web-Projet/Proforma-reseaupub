@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { categorieLabel, typeBudgetLabel } from '@/lib/budgetTypes';
 import type { BudgetPourFacture } from '@/lib/commandeFournisseurSuivi';
 
-const AUCUN = '__aucun__';
+
 const fcfa = (n: number) => `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(n)} F`;
 
 const STATUTS: Record<string, string> = {
@@ -26,19 +26,16 @@ function libelleBudget(b: BudgetPourFacture) {
  * Facture d'un prestataire interne / externe sans bon de commande : budget qui la paie, puis sa ligne.
  * Tous les budgets validés (entièrement ou partiellement) et ouverts ; seulement leurs lignes
  * accordées, avec ce qui reste à engager. Une ligne trop juste pour la facture est désactivée.
- * « Aucun » : la facture sera payée par la caisse seule, sans toucher un budget.
+ * Budget et ligne sont obligatoires ici (« aucun rattachement » est un choix à part de la fenêtre).
  */
 export function LigneBudgetFactureField({
   montant,
   value,
   onChange,
-  onBudgetChoisi,
 }: {
   montant: number;
   value: string;
   onChange: (ligneBudgetId: string) => void;
-  /** Un budget est choisi (sa ligne est alors obligatoire). */
-  onBudgetChoisi?: (choisi: boolean) => void;
 }) {
   const [budgets, setBudgets] = useState<BudgetPourFacture[] | null>(null);
   const [erreur, setErreur] = useState(false);
@@ -59,11 +56,7 @@ export function LigneBudgetFactureField({
   useEffect(() => {
     if (!budgets || !value) return;
     const b = budgets.find((x) => x.lignes.some((l) => l.id === value));
-    if (b) {
-      setBudgetId(b.id);
-      onBudgetChoisi?.(true);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (b) setBudgetId(b.id);
   }, [budgets, value]);
 
   const budget = useMemo(() => budgets?.find((b) => b.id === budgetId) ?? null, [budgets, budgetId]);
@@ -75,20 +68,19 @@ export function LigneBudgetFactureField({
   return (
     <div className="space-y-3">
       <div className="space-y-1.5">
-        <label className="text-sm">Budget qui paie cette facture (facultatif)</label>
+        <label className="text-sm">Budget qui paie cette facture *</label>
         <Select
-          value={budgetId || AUCUN}
+          value={budgetId || undefined}
           onValueChange={(v) => {
-            setBudgetId(v === AUCUN ? '' : v);
-            onBudgetChoisi?.(v !== AUCUN);
+            setBudgetId(v);
             onChange('');
           }}
+          disabled={budgets.length === 0}
         >
           <SelectTrigger>
-            <SelectValue />
+            <SelectValue placeholder="Choisir le budget (validé, même en partie)" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value={AUCUN}>Aucun (paiement par la caisse seule)</SelectItem>
             {budgets.map((b) => (
               <SelectItem key={b.id} value={b.id}>
                 {libelleBudget(b)}

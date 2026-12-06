@@ -16,7 +16,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { FournisseurCombobox, Fournisseur } from '@/components/FournisseurCombobox';
 import { FournisseurModal } from '@/components/FournisseurModal';
 import { AttachmentPreviewButton } from '@/components/AttachmentPreviewButton';
-import { CalendarIcon, Lock } from 'lucide-react';
+import { CalendarIcon, FileText, Landmark, Lock, Receipt, type LucideIcon } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { exigeBonDeCommande } from '@/lib/typeFournisseur';
@@ -53,6 +54,15 @@ interface CommandeOption {
   proformas?: { invoice: { numero: string } }[];
 }
 
+/** À quoi la nouvelle facture est rattachée : c'est ce qui la paiera. */
+type Rattachement = 'BON' | 'BUDGET' | 'AUCUN';
+
+const RATTACHEMENTS: { valeur: Rattachement; icone: LucideIcon; titre: string; texte: string }[] = [
+  { valeur: 'BON', icone: FileText, titre: 'À un bon de commande', texte: 'Elle répond à un bon validé : payée sur ce qui finance le bon (budget ou campagne).' },
+  { valeur: 'BUDGET', icone: Landmark, titre: 'À un budget', texte: 'Sans bon : payée sur une ligne accordée d’un budget (mensuel, ponctuel, campagne…).' },
+  { valeur: 'AUCUN', icone: Receipt, titre: 'À rien', texte: 'Ancienne facture ou facture isolée : enregistrée seule, payée par la caisse (catégorie au paiement).' },
+];
+
 function financementCommande(c: CommandeOption): string {
   if (c.ligneBudget) return `budget ${c.ligneBudget.demandeBudget.numero} · ${c.ligneBudget.designation}`;
   if (c.proformas?.[0]) return `campagne ${c.proformas[0].invoice.numero} (sans budget)`;
@@ -82,8 +92,8 @@ export function FactureFournisseurModal({
   const [isFournisseurModalOpen, setIsFournisseurModalOpen] = useState(false);
   // Bons de commande du prestataire choisi : toute nouvelle facture répond à l'un d'eux.
   const [commandes, setCommandes] = useState<CommandeOption[]>([]);
-  // Prestataire interne / externe sans bon : un budget est choisi, sa ligne devient obligatoire.
-  const [budgetSansLigne, setBudgetSansLigne] = useState(false);
+  // Nouvelle facture : rattachement choisi explicitement (un « Fournisseur » passe toujours par un bon).
+  const [rattachement, setRattachement] = useState<Rattachement | ''>('');
 
   useEffect(() => {
     if (!isOpen || !formData.fournisseurId) {
@@ -117,8 +127,14 @@ export function FactureFournisseurModal({
       setFormData(emptyForm);
     }
     setFile(null);
-    setBudgetSansLigne(false);
+    setRattachement('');
   }, [isOpen, initialData]);
+
+  // Changer de prestataire efface le rattachement (ses bons ne sont plus les mêmes).
+  const choisirPrestataire = (id: string, typeFournisseur?: string | null) => {
+    setFormData((prev) => ({ ...prev, fournisseurId: id, commandeId: '', ligneBudgetId: '' }));
+    setRattachement(id && exigeBonDeCommande(typeFournisseur) ? 'BON' : '');
+  };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
@@ -133,7 +149,7 @@ export function FactureFournisseurModal({
 
   const handleFournisseurCreated = (newFournisseur: Fournisseur) => {
     onFournisseurCreated(newFournisseur);
-    setFormData((prev) => ({ ...prev, fournisseurId: newFournisseur.id }));
+    choisirPrestataire(newFournisseur.id, newFournisseur.typeFournisseur);
   };
 
   const handleOpenChange = (open: boolean) => {
@@ -153,11 +169,14 @@ export function FactureFournisseurModal({
     } else if (!formData.fournisseurId) {
       toast.error('Veuillez sélectionner un prestataire.');
       return;
-    } else if (!isEditing && !formData.commandeId && exigeBonDeCommande(fournisseurs.find((f) => f.id === formData.fournisseurId)?.typeFournisseur)) {
-      toast.error('Ce prestataire est un fournisseur : choisissez le bon de commande auquel répond cette facture.');
+    } else if (!isEditing && !rattachement) {
+      toast.error('Choisissez à quoi rattacher la facture : un bon de commande, un budget, ou rien.');
       return;
-    } else if (!isEditing && !formData.commandeId && budgetSansLigne && !formData.ligneBudgetId) {
-      toast.error('Choisissez la ligne du budget qui paie cette facture, ou « Aucun » budget.');
+    } else if (!isEditing && rattachement === 'BON' && !formData.commandeId) {
+      toast.error('Choisissez le bon de commande auquel répond cette facture.');
+      return;
+    } else if (!isEditing && rattachement === 'BUDGET' && !formData.ligneBudgetId) {
+      toast.error('Choisissez le budget puis la ligne qui paie cette facture.');
       return;
     }
 
@@ -170,8 +189,8 @@ export function FactureFournisseurModal({
       data.append('date', formData.date.toISOString());
       data.append('fournisseurId', formData.fournisseurId);
       data.append('status', formData.status);
-      if (formData.commandeId) data.append('commandeId', formData.commandeId);
-      else if (formData.ligneBudgetId) data.append('ligneBudgetId', formData.ligneBudgetId);
+      if (rattachement === 'BON' && formData.commandeId) data.append('commandeId', formData.commandeId);
+      else if (rattachement === 'BUDGET' && formData.ligneBudgetId) data.append('ligneBudgetId', formData.ligneBudgetId);
     }
     if (file) {
       data.append('pieceJointe', file);
@@ -243,48 +262,87 @@ export function FactureFournisseurModal({
                   <FournisseurCombobox
                     fournisseurs={fournisseurs}
                     value={formData.fournisseurId}
-                    onChange={(id) => setFormData((prev) => ({ ...prev, fournisseurId: id }))}
+                    onChange={(id) => choisirPrestataire(id, fournisseurs.find((f) => f.id === id)?.typeFournisseur)}
                     onAddNew={() => setIsFournisseurModalOpen(true)}
                   />
                 )}
               </div>
               {!isEditing && (
-                <div className="space-y-2 md:col-span-2">
-                  <label>Bon de commande{exigeBonDeCommande(selectedFournisseur?.typeFournisseur) ? ' *' : ' (facultatif)'}</label>
-                  <Select
-                    value={formData.commandeId || '__AUCUN__'}
-                    onValueChange={(v) => setFormData((prev) => ({ ...prev, commandeId: v === '__AUCUN__' ? '' : v, ligneBudgetId: v === '__AUCUN__' ? prev.ligneBudgetId : '' }))}
-                    disabled={!formData.fournisseurId}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder={!formData.fournisseurId ? "Choisissez d'abord le prestataire" : commandes.length ? 'Choisir le bon de commande' : 'Aucun bon de commande validé pour ce prestataire'} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {!exigeBonDeCommande(selectedFournisseur?.typeFournisseur) && <SelectItem value="__AUCUN__">Aucun bon de commande</SelectItem>}
-                      {commandes.map((c) => (
-                        <SelectItem key={c.id} value={c.id}>
-                          {c.numero} — {new Intl.NumberFormat('fr-FR').format(Number(c.montantNet))} F · {financementCommande(c)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  {formData.commandeId ? (
-                    <p className="text-xs text-muted-foreground">
-                      La facture est payée sur ce qui finance le bon ({financementCommande(commandes.find((c) => c.id === formData.commandeId) ?? { id: '', numero: '', statut: '', montantNet: 0 })}) ; son montant doit être celui du bon. Elle passera « payée » au paiement du solde.
-                    </p>
-                  ) : exigeBonDeCommande(selectedFournisseur?.typeFournisseur) ? (
-                    <p className="text-xs text-muted-foreground">Fournisseur : choisissez le bon de commande validé auquel répond cette facture.</p>
+                <div className="space-y-3 md:col-span-2">
+                  <label>Cette facture est rattachée… *</label>
+                  {!formData.fournisseurId ? (
+                    <p className="text-xs text-muted-foreground">Choisissez d&apos;abord le prestataire.</p>
                   ) : (
-                    formData.fournisseurId && (
-                      <div className="pt-1">
-                        <LigneBudgetFactureField
-                          montant={Number(formData.montant) || 0}
-                          value={formData.ligneBudgetId}
-                          onChange={(id) => setFormData((prev) => ({ ...prev, ligneBudgetId: id }))}
-                          onBudgetChoisi={setBudgetSansLigne}
-                        />
-                      </div>
-                    )
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      {RATTACHEMENTS.map((r) => {
+                        const Icone = r.icone;
+                        const reserveAuBon = r.valeur !== 'BON' && exigeBonDeCommande(selectedFournisseur?.typeFournisseur);
+                        return (
+                          <button
+                            key={r.valeur}
+                            type="button"
+                            disabled={reserveAuBon}
+                            onClick={() => {
+                              setRattachement(r.valeur);
+                              setFormData((prev) => ({ ...prev, commandeId: '', ligneBudgetId: '' }));
+                            }}
+                            title={reserveAuBon ? 'Un « Fournisseur » passe toujours par un bon de commande.' : undefined}
+                            className={cn(
+                              'flex flex-col gap-1 rounded-md border p-3 text-left text-sm transition-colors',
+                              rattachement === r.valeur ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'hover:bg-muted/50',
+                              reserveAuBon && 'cursor-not-allowed opacity-50 hover:bg-transparent'
+                            )}
+                          >
+                            <span className="flex items-center gap-2 font-medium">
+                              <Icone className="h-4 w-4" /> {r.titre}
+                            </span>
+                            <span className="text-xs text-muted-foreground">{r.texte}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {formData.fournisseurId && exigeBonDeCommande(selectedFournisseur?.typeFournisseur) && (
+                    <p className="text-xs text-muted-foreground">Ce prestataire est un « Fournisseur » : sa facture répond toujours à un bon de commande.</p>
+                  )}
+
+                  {rattachement === 'BON' && (
+                    <div className="space-y-1.5">
+                      <Select value={formData.commandeId || undefined} onValueChange={(v) => setFormData((prev) => ({ ...prev, commandeId: v }))}>
+                        <SelectTrigger>
+                          <SelectValue placeholder={commandes.length ? 'Choisir le bon de commande validé' : 'Aucun bon de commande validé pour ce prestataire'} />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {commandes.map((c) => (
+                            <SelectItem key={c.id} value={c.id}>
+                              {c.numero} — {new Intl.NumberFormat('fr-FR').format(Number(c.montantNet))} F · {financementCommande(c)}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      {formData.commandeId ? (
+                        <p className="text-xs text-muted-foreground">
+                          Payée sur ce qui finance le bon ({financementCommande(commandes.find((c) => c.id === formData.commandeId) ?? { id: '', numero: '', statut: '', montantNet: 0 })}) ; son montant doit être celui du bon. Elle passera « payée » au paiement du solde.
+                        </p>
+                      ) : commandes.length === 0 ? (
+                        <p className="text-xs text-amber-700">Ce prestataire n&apos;a aucun bon de commande validé : un bon en brouillon doit d&apos;abord être rattaché à une ligne accordée ou validé par la direction.</p>
+                      ) : null}
+                    </div>
+                  )}
+
+                  {rattachement === 'BUDGET' && (
+                    <LigneBudgetFactureField
+                      montant={Number(formData.montant) || 0}
+                      value={formData.ligneBudgetId}
+                      onChange={(id) => setFormData((prev) => ({ ...prev, ligneBudgetId: id }))}
+                    />
+                  )}
+
+                  {rattachement === 'AUCUN' && (
+                    <p className="rounded-md border bg-muted/40 p-2 text-xs text-muted-foreground">
+                      La facture est enregistrée seule, en attente. Pour la régler : <strong>Appliquer le paiement</strong> (sortie de la caisse, catégorie
+                      choisie à ce moment-là), ou, si elle a déjà été réglée autrefois, menu de statut → <strong>Payée (réglée hors plateforme)</strong>.
+                    </p>
                   )}
                 </div>
               )}

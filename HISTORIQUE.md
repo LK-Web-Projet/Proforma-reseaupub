@@ -25,6 +25,29 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-07 — Ajout d'une facture de prestataire : choix explicite du rattachement
+
+**Demande / Contexte**
+À l'ajout d'une facture (Prestataires), la fenêtre ne demandait pas à quoi la rattacher : le bon de commande n'apparaissait qu'après le prestataire, et le budget seulement sans bon. Il faut un choix clair : à un bon, à un budget, ou à rien (ancienne facture, juste à appliquer).
+
+**Modifications apportées**
+- `components/FactureFournisseurModal.tsx` :
+  - après le prestataire, trois choix obligatoires « Cette facture est rattachée… » : **à un bon de commande**, **à un budget**, **à rien** ;
+  - « Fournisseur » : seul le bon est possible (choisi d'office, les deux autres grisés avec l'explication) ;
+  - bon : liste des bons validés du prestataire avec ce qui finance chacun, message si aucun bon validé ;
+  - budget : budget puis ligne accordée, tous deux obligatoires ;
+  - rien : rappel des deux façons de la régler (Appliquer le paiement, ou « Payée (réglée hors plateforme) ») ;
+  - changer de prestataire efface le rattachement ; l'envoi est bloqué tant que le choix n'est pas complet.
+- `components/fournisseurs/LigneBudgetFactureField.tsx` : plus d'option « Aucun » (c'est le choix « à rien ») ; budget obligatoire.
+- Guide de l'équipe : « La facture du fournisseur ».
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Prestataires → Factures → Ajouter une facture : les trois choix avec un prestataire interne ; un « Fournisseur » (seul le bon) ; un prestataire sans bon validé.
+- La modification d'une facture existante ne change pas son rattachement (inchangé).
+
 ## 2026-12-06 (suite 5) — Factures de prestataires : règles fixées dès l'enregistrement (bon validé, ligne accordée, reste disponible)
 
 **Demande / Contexte**

@@ -245,7 +245,13 @@ Fin | **Facture** du prestataire (requise) | violet
 
 ### La facture du fournisseur
 
-Deux cas, réglés **dès l'enregistrement** de la facture (le budget ne se choisit plus jamais au moment de payer) :
+À l'ajout d'une facture (*Prestataires → Factures → Ajouter une facture*), une fois le prestataire choisi, la fenêtre demande **à quoi la facture est rattachée** — trois choix, c'est ce qui la paiera :
+
+- **À un bon de commande** (seul choix possible pour un « Fournisseur ») ;
+- **À un budget** : budget puis ligne accordée (prestataire interne ou externe, sans bon) ;
+- **À rien** : ancienne facture ou facture isolée, enregistrée seule. Elle se règle ensuite par **Appliquer le paiement** (sortie de la caisse, catégorie choisie à ce moment-là), ou, si elle a déjà été payée autrefois, par le menu de statut → **Payée (réglée hors plateforme)**.
+
+Les règles de chaque cas, appliquées **dès l'enregistrement** (le budget ne se choisit plus jamais au moment de payer) :
 
 1. **Facture d'un bon de commande** (toujours le cas pour un **Fournisseur**, possible pour un prestataire) :
    - le bon doit être **validé** (validé, livré, ou déjà payé par avances) : un bon en **brouillon** ou annulé ne peut pas recevoir de facture ;
