@@ -4,13 +4,13 @@ import { useState, useEffect, useMemo, useTransition } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { NouvelleOperationCaisse, peutAjouterOperation, type DroitsCaisse } from '@/components/caisse/NouvelleOperationCaisse';
-import { CategorieEcriture, estTransfert } from '@/components/caisse/CategorieEcriture';
+import { CategorieEcriture } from '@/components/caisse/CategorieEcriture';
 import { APayerCard } from '@/components/caisse/APayer';
-import { DepenseHorsBudgetCard } from '@/components/caisse/DepenseHorsBudgetCard';
+
 import { OperationLibreDialog } from '@/components/caisse/OperationLibreDialog';
 import { Button } from '@/components/ui/button';
 import Link from 'next/link';
-import { ArrowUpDown, Wallet, Plus, RefreshCcw, Eye, EyeOff, Tags } from 'lucide-react';
+import { ArrowUpDown, Wallet, Plus, RefreshCcw, Eye, EyeOff, Tags, MinusCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { CashRegisterCard } from '@/components/CashRegisterCard';
 import { AddCashRegisterModal } from '@/components/AddCashRegisterModal';
@@ -36,10 +36,7 @@ interface CashJournalEntry {
   // Catégorie de la sortie ; celle d'une dépense de budget vient de sa ligne.
   categorie?: string | null;
   budgetDepense?: { ligne: { categorie: string | null } } | null;
-  // Rattachements d'une sortie (facture de prestataire, proforma, CampTrack) : absents = hors budget.
-  facturePayee?: { id: string } | null;
-  paiement?: { id: string } | null;
-  paiementCampTrack?: { reference: string } | null;
+
   attachments: {
     id: string;
     url: string;
@@ -87,7 +84,7 @@ export default function CashJournalPage() {
   const peutSaisir = droitsBudget.canSaisirCaisse;
   // Rechargement de la carte « À payer aux prestataires » après une opération de la fenêtre guidée.
   const [versionAPayer, setVersionAPayer] = useState(0);
-  // Carte « Dépense hors budget » : ouvre directement la saisie, sans la fenêtre guidée.
+  // Bouton « Dépense hors budget » : ouvre directement la saisie, sans la fenêtre guidée.
   const [depenseHorsBudget, setDepenseHorsBudget] = useState(false);
   const droitsCaisse: DroitsCaisse = { ...droitsBudget, peutEncaisser: peut('proforma.encaisser') };
 
@@ -236,24 +233,6 @@ export default function CashJournalPage() {
     return cashRegisters.filter(r => r.view);
   }, [cashRegisters]);
 
-  // Dépenses hors budget du mois en cours (sur les caisses visibles) : ni budget, ni facture de
-  // prestataire, ni proforma, ni CampTrack, ni transfert. Seulement si l'année affichée est l'année en cours.
-  const horsBudgetCeMois = useMemo(() => {
-    const now = new Date();
-    if (year !== String(now.getFullYear())) return null;
-    const visibles = new Set(visibleRegisters.map((r) => r.id));
-    let nb = 0;
-    let total = 0;
-    for (const e of allEntries) {
-      const d = new Date(e.date_operation);
-      if (e.type !== 'DEPENSE' || d.getFullYear() !== now.getFullYear() || d.getMonth() !== now.getMonth()) continue;
-      if (!visibles.has(e.cashRegisterId) || estTransfert(e.libelle)) continue;
-      if (e.budgetDepense || e.facturePayee || e.paiement || e.lotPaiement || e.paiementCampTrack) continue;
-      nb += 1;
-      total += e.montant;
-    }
-    return { nb, total };
-  }, [allEntries, visibleRegisters, year]);
 
   // Replace transfer libelle IDs with register names for display
   const getReadableLibelle = (libelle: string) => {
@@ -355,6 +334,11 @@ export default function CashJournalPage() {
               </Link>
             </Button>
           )}
+          {peutSaisir && (
+            <Button variant="outline" onClick={() => setDepenseHorsBudget(true)} title="Sortie de caisse sans campagne ni budget, saisie directe">
+              <MinusCircle className="mr-2 h-4 w-4" /> Dépense hors budget
+            </Button>
+          )}
           {peutAjouterOperation(droitsCaisse) ? (
             <NouvelleOperationCaisse
               droits={droitsCaisse}
@@ -418,7 +402,6 @@ export default function CashJournalPage() {
         )}
       </div>
 
-      {peutSaisir && <DepenseHorsBudgetCard onClick={() => setDepenseHorsBudget(true)} ceMois={horsBudgetCeMois} />}
       <OperationLibreDialog
         mode={depenseHorsBudget ? 'DEPENSE' : null}
         cashRegisters={visibleRegisters}

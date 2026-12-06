@@ -25,6 +25,24 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-06 (suite) — Journal de caisse : la carte « Dépense hors budget » devient un bouton en haut
+
+**Demande / Contexte**
+La carte placée sous les soldes n'était pas au bon endroit : l'accès direct doit être un simple bouton en haut, à côté de « Nouvelle opération », comme les autres actions.
+
+**Modifications apportées**
+- `app/(main)/journal-caisse/page.tsx` : bouton « Dépense hors budget » (contour, même style que « Dépenses par catégorie ») juste avant « Nouvelle opération », pour le droit « Saisir au journal de caisse » ; il ouvre la même fenêtre de dépense libre. Retrait de la carte et du calcul du total du mois.
+- `components/caisse/DepenseHorsBudgetCard.tsx` supprimé.
+- `GET /api/cash-journal` : retrait des rattachements ajoutés pour le total du mois (plus utilisés).
+- Le bouton « Enregistrer et saisir une autre » de la fenêtre est conservé.
+- Guide de l'équipe, section 7.
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Dans le navigateur : place du bouton à côté des autres sur petit écran, ouverture de la fenêtre, enchaînement de deux dépenses.
+
 ## 2026-12-06 — Journal de caisse : carte « Dépense hors budget » (accès en un clic)
 
 **Demande / Contexte**
