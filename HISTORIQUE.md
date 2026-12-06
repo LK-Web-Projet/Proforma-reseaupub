@@ -25,6 +25,28 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-06 (suite 4) — Données de test pour le parcours dépenses / recettes (base de test)
+
+**Demande / Contexte**
+Préparer dans la base de TEST tout le nécessaire pour essayer le journal de caisse de bout en bout : proforma avec budget de campagne validé et signé, bon de commande validé avec ses pièces et sa facture, factures de prestataires, budget mensuel avec facture de prestataire interne, et des cas de recettes.
+
+**Modifications apportées** (base de test uniquement, aucun fichier du projet modifié)
+- Caisse « [TEST] Caisse de test » (apport de 5 000 000 FCFA ; espèces, mobile money, virement, chèque).
+- Client « [TEST] Client Démo » ; proformas validées RP-PRO-26/12-0189 (avec budget, 2 360 000 TTC, bon de commande client et facture normalisée TEST-FN-0001 d'acompte jointe) et RP-PRO-26/12-0190 (sans budget, 944 000 TTC).
+- Budget de campagne DB-2026-0011 (proforma 0189) validé, budget signé joint : Impression bâches 600 000, Hôtesses 300 000, Carburant 100 000, Transport 60 000.
+- Bon de commande BCF-2026-0009 validé ([TEST] Imprimerie Démo, ligne Impression, 600 000) avec BC signé, proforma fournisseur, bordereau de livraison, et sa facture TEST-IMP-0001.
+- [TEST] Agence Hôtesses Démo (prestataire externe) : facture TEST-HOT-0001 (300 000, ligne Hôtesses) et TEST-HOT-0002 (40 000, sans budget).
+- Budget mensuel DB-2026-0012 (janvier 2027) validé et signé : Maintenance informatique 250 000, Abonnement internet 75 000, Fournitures 50 000, Carburant 120 000 ; [TEST] Technicien interne Démo (prestataire interne) : facture TEST-INT-0001 (250 000, ligne Maintenance).
+- Pièces jointes : le PDF de test déjà présent dans le dépôt.
+- Script de création conservé hors du projet (dossier de travail de la session).
+
+**Erreurs rencontrées & solutions**
+- La 2e proforma avait reçu le numéro 0191 (trou dans la numérotation) → renumérotée 0190, historique corrigé.
+
+**À tester / points d'attention**
+- Le budget mensuel de test occupe janvier 2027 (un seul budget mensuel par mois).
+- La liste « Payer un prestataire » contient aussi les factures en attente déjà présentes dans la base : repérer celles qui commencent par TEST-.
+
 ## 2026-12-06 (suite 3) — Journal de caisse : retrait de la carte « À payer aux prestataires », recherche dans le tableau
 
 **Demande / Contexte**
