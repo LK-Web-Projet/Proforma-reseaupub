@@ -140,6 +140,11 @@ model Invoice {
   discountType               DiscountType                  @default(POURCENTAGE)
   discountValue              Decimal                       @default(0) @db.Decimal(10, 2)
   discountAmount             Decimal                       @default(0) @db.Decimal(10, 2)
+  // Nom de la campagne, demandé à la validation (fenêtre obligatoire, refus du serveur sans lui) avec
+  // ses services (au moins un, pris dans la liste ServiceCampagne). Null sur les proformas validées
+  // avant le 2026-12-07 : il s'ajoute depuis la fiche, ou à la création d'un budget de campagne.
+  nomCampagne                String?
+  servicesCampagne           InvoiceServiceCampagne[]
   createdById                String?
   bonCommande                BonCommande?
   factureNormaliser          FactureNormaliser?
@@ -217,6 +222,32 @@ model DocumentProforma {
 // Historique d'une proforma : toutes les actions la concernant (création, modifications, statuts,
 // encaissements, dépenses, pièces, e-mails…), avec leur auteur. Codes et libellés des actions :
 // lib/proformaHistorique.ts.
+// Services de campagne (Paramètres → Services de campagne) : liste fixe dans laquelle on choisit le
+// ou les services d'une campagne à la validation de sa proforma. Un service déjà utilisé ne se
+// supprime pas : on le désactive (il n'est plus proposé, mais reste affiché sur les anciennes).
+model ServiceCampagne {
+  id             String                   @id @default(uuid())
+  nom            String                   @unique
+  description    String?
+  ordre          Int                      @default(0)
+  actif          Boolean                  @default(true)
+  createdByEmail String?
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
+  proformas      InvoiceServiceCampagne[]
+}
+
+// Services d'une campagne (proforma) : un par défaut, plusieurs possibles.
+model InvoiceServiceCampagne {
+  invoiceId String
+  serviceId String
+  invoice   Invoice         @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  service   ServiceCampagne @relation(fields: [serviceId], references: [id])
+
+  @@id([invoiceId, serviceId])
+  @@index([serviceId])
+}
+
 model InvoiceHistorique {
   id          String   @id @default(uuid())
   invoiceId   String

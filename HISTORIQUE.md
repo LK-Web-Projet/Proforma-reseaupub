@@ -25,6 +25,40 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-07 (suite) — Nom de campagne sur la proforma (étape 1)
+
+**Demande / Contexte**
+Les objets des proformas sont souvent vagues (« Devis », « Campagne Publicitaire »). Il faut un nom de campagne, demandé dans une fenêtre obligatoire à la validation, affiché en petit sous le numéro de la proforma partout. Choix validés : un seul champ pour le nom ; des services pris dans une liste fixe gérée dans les Paramètres (un par défaut, plusieurs possibles) ; anciennes proformas sans nom, avec un bouton pour l'ajouter et une demande à la création d'un budget ; correction par qui peut valider ou modifier, notée dans l'historique ; travail en deux étapes (étape 2 : colonnes des budgets et des bons de commande, recherche générale, CampTrack).
+
+**Modifications apportées**
+- Base (`prisma/migrations/20261207100000_campagne_proforma`, ajouts seulement) :
+  - `Invoice.nomCampagne` ;
+  - tables `ServiceCampagne` (liste, ordre, actif) et `InvoiceServiceCampagne` (services d'une proforma) ;
+  - 11 services de départ (affichage, publicité mobile, animation commerciale, hôtesses, flyers, crieurs, impression, digital, vidéo, événementiel, objets publicitaires), modifiables ;
+  - droit `parametres.servicesCampagne` donné aux rôles qui gèrent les utilisateurs ou les réglages ;
+  - reprise : le nom de campagne saisi sur un budget de campagne est recopié sur sa proforma (sans service).
+- `lib/campagneProforma.ts` (affichage « Nom (Services) », suggestion « Campagne + sujet + client » tirée de l'objet, recherche sans accents) et `lib/servicesCampagneServeur.ts` (contrôles).
+- `PATCH /api/factures/[id]` : refuse le passage à « Validée » sans nom (3 caractères au moins) ni service ; refuse un service inconnu ou désactivé (sauf s'il est déjà sur la proforma) et un nom vidé ; correction réservée aux droits « Valider » ou « Modifier le contenu » ; historique « Nom de campagne » (avant → après). L'e-mail « Commande validée » affiche la campagne.
+- `GET /api/factures` (liste complète et liste de choix) et `GET /api/factures/[id]` renvoient le nom et les services.
+- Nouvelle API `/api/services-campagne` (liste ouverte à tous ; ajout, modification, ordre, activation, suppression d'un service jamais utilisé avec le droit) et page **Paramètres → Services de campagne** (carte dans les Paramètres).
+- `components/proforma/CampagneProformaDialog.tsx` : fenêtre obligatoire (validation) ou de correction : nom, suggestion, services (+ « Ajouter un service »), aperçu.
+- Liste des proformas : le menu « … » → « Valider la proforma » ouvre cette fenêtre ; « Ajouter / Corriger le nom de campagne » pour une proforma validée ; nom sous le numéro, recherche et export Excel (colonne Campagne ; largeurs des colonnes réalignées).
+- Fiche de la proforma : nom sous le numéro avec crayon de correction, ou bouton « Ajouter le nom de campagne » ; l'enregistrement du statut « Validée » ouvre la fenêtre.
+- Liste de choix d'une proforma (`InvoiceCombobox` : budget, bon de commande, caisse) : nom de campagne affiché et cherchable.
+- Formulaire de budget (campagne) : le nom de campagne de la proforma remplit le champ ; sans nom, « Lui donner un nom ».
+- Guide de l'équipe : « Nom de campagne d'une proforma ».
+
+**Erreurs rencontrées & solutions**
+- Des barres obliques inverses ont été perdues en écrivant une expression de recherche par une commande : réécrite par un script en fichier, vérifiée sur des exemples.
+
+**À tester / points d'attention**
+- **Appliquer la mise à jour de la base** : `pnpm prisma migrate deploy`.
+- Valider une proforma depuis la liste puis depuis sa fiche : fenêtre obligatoire, suggestion, plusieurs services ; nom affiché sous le numéro.
+- Corriger le nom (fiche et menu « … ») : ligne dans l'historique.
+- Paramètres → Services de campagne : ajouter, renommer, monter/descendre, désactiver (n'est plus proposé), supprimer (seulement s'il n'est pas utilisé).
+- Budget → nouvelle demande de campagne : le nom vient de la proforma ; proforma sans nom → « Lui donner un nom ».
+- Vérifié sur la base de test dans une transaction annulée : mise à jour de la base et 24 contrôles (refus, nettoyage, ordre, libellé, service utilisé non supprimable).
+
 ## 2026-12-07 — Ajout d'une facture de prestataire : choix explicite du rattachement
 
 **Demande / Contexte**

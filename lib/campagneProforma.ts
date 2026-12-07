@@ -1,0 +1,85 @@
+/**
+ * Nom de campagne d'une proforma (2026-12-07) : un nom libre et un ou plusieurs services pris dans
+ * la liste des Paramètres (ServiceCampagne). Affiché partout « Nom (Service 1, Service 2) », en
+ * petit sous le numéro de la proforma. Aucun accès à la base : utilisable à l'écran.
+ */
+
+export const NOM_CAMPAGNE_MIN = 3;
+export const NOM_CAMPAGNE_MAX = 150;
+export const SERVICES_CAMPAGNE_MAX = 10;
+
+/** Modèle conseillé dans la fenêtre de validation. */
+export const EXEMPLE_NOM_CAMPAGNE = 'Campagne Rentrée scolaire 2027 SOBEBRA';
+
+export interface ServiceCampagneOption {
+  id: string;
+  nom: string;
+  description?: string | null;
+  ordre: number;
+  actif: boolean;
+}
+
+/** Ce que renvoie le serveur avec une proforma (champ et relation Prisma). */
+export interface CampagneDeProforma {
+  nomCampagne?: string | null;
+  servicesCampagne?: { service: { id: string; nom: string; ordre?: number } }[] | null;
+}
+
+/** Espaces en trop retirés (début, fin, doubles). */
+export function normaliserNomCampagne(nom: string): string {
+  return nom.replace(/\s+/g, ' ').trim();
+}
+
+/** Services de la proforma, dans l'ordre de la liste des Paramètres. */
+export function servicesDeProforma(p: CampagneDeProforma | null | undefined): { id: string; nom: string }[] {
+  return [...(p?.servicesCampagne ?? [])]
+    .map((s) => s.service)
+    .sort((a, b) => (a.ordre ?? 0) - (b.ordre ?? 0) || a.nom.localeCompare(b.nom, 'fr'))
+    .map(({ id, nom }) => ({ id, nom }));
+}
+
+/** « Nom (Service 1, Service 2) » ; « Nom » sans service ; '' sans nom. */
+export function libelleCampagne(nom: string | null | undefined, services: (string | { nom: string })[] = []): string {
+  const n = normaliserNomCampagne(nom ?? '');
+  if (!n) return '';
+  const noms = services.map((s) => (typeof s === 'string' ? s : s.nom)).filter(Boolean);
+  return noms.length > 0 ? `${n} (${noms.join(', ')})` : n;
+}
+
+/** Libellé de campagne d'une proforma telle que renvoyée par le serveur. */
+export function libelleCampagneProforma(p: CampagneDeProforma | null | undefined): string {
+  return libelleCampagne(p?.nomCampagne, servicesDeProforma(p));
+}
+
+const sansAccent = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/**
+ * Nom proposé à partir de l'objet de la proforma, sur le modèle « Campagne + sujet + client » :
+ * sans « Devis » / « Proforma » / « Campagne publicitaire » en tête, avec le client s'il n'y est
+ * pas déjà. Ex. « Devis distribution flyer » (client MTN) → « Campagne distribution flyer MTN ».
+ */
+export function suggestionNomCampagne(objet: string | null | undefined, client?: string | null): string {
+  let sujet = normaliserNomCampagne(objet ?? '')
+    .replace(/^(devis|proforma|facture( proforma)?)(\s|$|[:–-])[\s:–-]*/i, '')
+    .replace(/^campagnes?(\s+publicitaires?)?(\s|$|[:–-])[\s:–-]*/i, '')
+    .replace(/^(publicit[ée]s?|prestations?|devis)$/i, '')
+    .trim();
+  // Objet long tout en majuscules : remis en minuscules ; sinon, minuscule en tête (« Vélos » →
+  // « vélos ») sauf pour un sigle (« SOBEBRA »).
+  if (sujet.split(' ').length >= 3 && sujet === sujet.toUpperCase() && /[A-Z]{2}/.test(sujet)) sujet = sujet.toLowerCase();
+  else if (/^.[a-zà-ÿ]/.test(sujet)) sujet = sujet.charAt(0).toLowerCase() + sujet.slice(1);
+  const nomClient = normaliserNomCampagne(client ?? '');
+  const avecClient = nomClient && !sansAccent(sujet).includes(sansAccent(nomClient)) ? `${sujet} ${nomClient}` : sujet;
+  return avecClient.trim() ? `Campagne ${avecClient.trim()}` : '';
+}
+
+/** Texte de recherche : sans accents, en minuscules. */
+export function texteRechercheCampagne(p: CampagneDeProforma | null | undefined): string {
+  return sansAccent(libelleCampagneProforma(p));
+}
+
+/** À inclure dans une requête Prisma sur Invoice pour afficher la campagne. */
+export const SELECT_CAMPAGNE_PROFORMA = {
+  nomCampagne: true,
+  servicesCampagne: { select: { service: { select: { id: true, nom: true, ordre: true } } } },
+} as const;

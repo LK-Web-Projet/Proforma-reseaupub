@@ -104,7 +104,7 @@ Une action non cochée disparaît de l'écran, et le serveur la refuse avec un m
 À retenir :
 
 - **Proformas visibles** : « Toutes », ou « Seulement les siennes ». Les siennes sont les proformas créées par la personne, ou dont elle est le commercial (même adresse e-mail que son compte). Un nouveau rôle ne voit que les siennes.
-- **Statut d'une proforma** : *Validée* demande le droit « Valider », et *Annulée* le droit « Annuler ». Les autres statuts demandent le droit « Changer le statut ». *Payée* et *Soldée* restent automatiques : ils suivent les encaissements.
+- **Statut d'une proforma** : *Validée* demande le droit « Valider » (et le **nom de campagne**, voir *Nom de campagne d'une proforma*), et *Annulée* le droit « Annuler ». Les autres statuts demandent le droit « Changer le statut ». *Payée* et *Soldée* restent automatiques : ils suivent les encaissements.
 - **Annuler plutôt que supprimer** : ce qui a un historique s'annule (proforma) ou se désactive (prestataire, commercial). On ne supprime que ce qui vient d'être créé : une proforma en brouillon sans encaissement, budget ni bon de commande, ou un client sans proforma. **Un prestataire ne se supprime jamais.**
 - **Commerciaux** : un commercial désactivé n'est plus proposé sur les nouvelles proformas. Ses proformas existantes ne changent pas.
 - **Exports** : chaque export (Excel, PDF) a son droit. Le PDF d'un budget à faire signer reste toujours imprimable.
@@ -530,6 +530,18 @@ Comptable | **Soumet à la direction** : la validation ligne par ligne commence 
 - Les paiements envoyés par **Camptrack** ne sont pas soumis à cette règle : Camptrack choisit lui-même sa caisse.
 - Droits (Paramètres → Rôles, page Finance) : créer, modifier (y compris les caisses liées), activer / désactiver un moyen de paiement.
 
+## Nom de campagne d'une proforma
+
+- **À la validation**, une fenêtre **obligatoire** demande :
+  - le **nom de la campagne**, sur le modèle *Campagne + sujet + client* (ex. « Campagne Rentrée scolaire 2027 SOBEBRA ») ; une suggestion tirée de l'objet est proposée ;
+  - son **service** (un par défaut ; *Ajouter un service* si la campagne en combine plusieurs), choisi dans la liste des **Paramètres → Services de campagne**.
+- Sans ces deux informations, la proforma **ne peut pas être validée**, ni depuis la liste (menu « … » → *Valider la proforma*), ni depuis sa fiche.
+- **Affichage** : « Nom de la campagne (Service) » en petit **sous le numéro** de la proforma (liste et fiche), coupé s'il est trop long (texte entier au survol). La recherche de la liste et l'export Excel l'incluent, ainsi que la liste de choix d'une proforma (budget, bon de commande, caisse).
+- **Corriger** : icône crayon à côté du nom sur la fiche, ou menu « … » → *Corriger le nom de campagne*, pour qui a le droit « Valider » ou « Modifier le contenu » — même quand la proforma ne se modifie plus (paiement en cours, pièces jointes). Chaque changement est noté dans l'**historique**.
+- **Proformas validées avant le 7 décembre 2026** : sans nom au départ (sauf celles qui avaient déjà un budget de campagne : le nom saisi sur le budget a été repris, sans service). Bouton *Ajouter le nom de campagne* sur leur fiche ; à la création d'un budget de campagne, le formulaire propose aussi de lui donner un nom.
+- **Budget de campagne** : en choisissant la proforma, son nom de campagne remplit le champ *Nom de la campagne* du budget.
+- **Liste des services** (Paramètres → Services de campagne, droit « Services de campagne ») : ajouter, renommer, changer l'ordre, désactiver. Un service déjà utilisé ne se supprime pas : on le désactive (il n'est plus proposé, mais reste affiché sur les anciennes proformas).
+
 ## Pièces de la proforma, relances clients et historique
 
 - **Une seule liste de pièces** sur la fiche de la proforma : bon de commande du client, **facture normalisée**, **attestation de bonne fin d'exécution**, autre document. On peut joindre plusieurs pièces de la même sorte (ex. une facture d'acompte puis une facture de solde). Ajouter ou retirer une pièce demande le droit *Joindre ou retirer des pièces* ; un retrait est noté dans l'historique (le fichier est conservé).
@@ -539,4 +551,4 @@ Comptable | **Soumet à la direction** : la validation ligne par ligne commence 
   - *Facture normalisée manquante* : proforma validée, en cours de paiement ou soldée — ou recette déjà encaissée — sans facture normalisée. Depuis le 2 décembre 2026, **chaque encaissement exige sa facture normalisée** : l'alerte ne concerne plus que les proformas plus anciennes.
   - *Paiement à réclamer* : l'échéance d'une facture envoyée est atteinte et la proforma n'est pas soldée (orange 2 jours avant). Les comptables et la direction sont prévenus **une fois**, le matin (jours ouvrés).
 - **Dossier complet** : facture normalisée + attestation de bonne fin + proforma soldée. La fiche affiche « Dossier complet » ou ce qui manque ; l'archivage reste manuel.
-- **Historique de la proforma** : toutes les actions la concernant (création, modifications, statuts, encaissements, dépenses — y compris celles du budget et de Camptrack —, annulations, pièces, justificatifs, e-mails, budget lié, relances), avec leur auteur. Pour les proformas existantes, l'historique a été reconstitué à partir des données (marqué « repris de l'existant »).
+- **Historique de la proforma** : toutes les actions la concernant (création, modifications, nom de campagne, statuts, encaissements, dépenses — y compris celles du budget et de Camptrack —, annulations, pièces, justificatifs, e-mails, budget lié, relances), avec leur auteur. Pour les proformas existantes, l'historique a été reconstitué à partir des données (marqué « repris de l'existant »).

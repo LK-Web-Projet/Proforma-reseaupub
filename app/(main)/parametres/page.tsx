@@ -11,7 +11,7 @@ import { Separator } from "@/components/ui/separator";
 import { toast } from "sonner";
 import {
     Building2, Mail, Phone, MapPin, Globe, FileText,
-    User, Save, Upload, Image as ImageIcon, Users, ShieldCheck, ChevronRight, BellRing,
+    User, Save, Upload, Image as ImageIcon, Users, ShieldCheck, ChevronRight, BellRing, Megaphone,
 } from "lucide-react";
 import type { AppPublicMetadata } from "@/lib/permissions";
 import { useDroits } from "@/components/DroitsProvider";
@@ -56,6 +56,7 @@ export default function ParametresPage() {
     const peutEntreprise = peut("parametres.entreprise");
     const peutReglages = peut("parametres.reglages");
     const peutNotifications = peut("parametres.notifications");
+    const peutServicesCampagne = peut("parametres.servicesCampagne");
     const [form, setForm] = useState<FormData>(defaultForm);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
@@ -173,7 +174,7 @@ export default function ParametresPage() {
                 </p>
             </div>
 
-            {(canManageUsers || peutReglages || peutNotifications) && (
+            {(canManageUsers || peutReglages || peutNotifications || peutServicesCampagne) && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
                     {canManageUsers && (
                     <Link href="/parametres/utilisateurs">
@@ -213,6 +214,20 @@ export default function ParametresPage() {
                                 <div className="flex-1">
                                     <p className="font-semibold text-sm">Notifications</p>
                                     <p className="text-xs text-muted-foreground">Email, application ou les deux, par événement</p>
+                                </div>
+                                <ChevronRight className="w-4 h-4 text-muted-foreground" />
+                            </CardContent>
+                        </Card>
+                    </Link>
+                    )}
+                    {peutServicesCampagne && (
+                    <Link href="/parametres/services-campagne">
+                        <Card className="hover:shadow-md hover:border-primary/40 transition-all cursor-pointer">
+                            <CardContent className="flex items-center gap-4 py-5">
+                                <div className="p-3 rounded-xl bg-fuchsia-100 text-fuchsia-700"><Megaphone className="w-5 h-5" /></div>
+                                <div className="flex-1">
+                                    <p className="font-semibold text-sm">Services de campagne</p>
+                                    <p className="text-xs text-muted-foreground">Liste choisie à la validation d&apos;une proforma</p>
                                 </div>
                                 <ChevronRight className="w-4 h-4 text-muted-foreground" />
                             </CardContent>

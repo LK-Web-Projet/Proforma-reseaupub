@@ -35,6 +35,10 @@ import { cn } from '@/lib/utils';
 import { useRouter } from 'next-nprogress-bar';
 import { OuvertureBudgetCollectif } from '@/components/budget/OuvertureBudgetCollectif';
 import { ChampAutoHauteur } from '@/components/budget/ChampAutoHauteur';
+import { useDroits } from '@/components/DroitsProvider';
+import { CampagneProformaDialog } from '@/components/proforma/CampagneProformaDialog';
+import { enregistrerCampagneProforma } from '@/components/proforma/NomCampagne';
+import { libelleCampagneProforma, type CampagneDeProforma } from '@/lib/campagneProforma';
 
 // 10 Mo — même limite que côté serveur (lib/uploadDemandeBudget.ts), pour éviter d'envoyer
 // une requête qui échouerait sur un fichier trop volumineux (photos mobile notamment).
@@ -172,6 +176,7 @@ const formatMontant = (value: number) =>
 
 export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demandeId, initialData }: DemandeBudgetFormProps) {
   const { user } = useUser();
+  const { peut } = useDroits();
   const nomUtilisateurCourant =
     [user?.firstName, user?.lastName].filter(Boolean).join(' ') ||
     user?.primaryEmailAddress?.emailAddress ||
@@ -203,6 +208,24 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
   // Client de la proforma choisie : complète le nom de la campagne, « Nom de la campagne (Client) ».
   const proformaChoisie = invoices.find((inv) => inv.id === proformaIds[0]);
   const clientProforma = proformaChoisie?.client?.nom?.trim() || '';
+  // Nom de campagne de la proforma (donné à sa validation) : repris tel quel pour le budget. Sans
+  // nom (proforma validée avant 2026-12-07), on peut le lui donner ici.
+  const [nomProformaRepris, setNomProformaRepris] = useState('');
+  const [nommerProforma, setNommerProforma] = useState(false);
+  const peutNommerProforma =
+    (peut('proforma.valider') || peut('proforma.modifier')) && ['Valider', 'Payer', 'Solde'].includes(proformaChoisie?.statut ?? '');
+  const reprendreNomProforma = (p: { nomCampagne?: string | null; objet?: string } | undefined) => {
+    if (typeBudget !== 'CAMPAGNE' || !p) return;
+    const nom = p.nomCampagne?.trim() || '';
+    // Le nom saisi n'est remplacé que s'il est vide ou s'il venait d'une autre proforma.
+    const remplacable = !nomCampagneClient.trim() || nomCampagneClient.trim() === nomProformaRepris;
+    if (nom && remplacable) {
+      setNomCampagneClient(nom);
+      setNomProformaRepris(nom);
+    } else if (!nom && p.objet && !nomCampagneClient.trim()) {
+      setNomCampagneClient(p.objet);
+    }
+  };
 
   // Départements proposés sur chaque ligne (actifs), plus ceux déjà présents sur un budget modifié.
   const [departements, setDepartements] = useState<DepartementOption[]>([]);
@@ -623,11 +646,49 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
               value={proformaIds[0] ?? ''}
               onChange={(id) => {
                 setProformaIds(id ? [id] : []);
-                // Campagne sans nom encore saisi : on propose l'objet de la proforma.
-                const choisie = invoices.find((inv) => inv.id === id);
-                if (typeBudget === 'CAMPAGNE' && choisie?.objet && !nomCampagneClient.trim()) setNomCampagneClient(choisie.objet);
+                // Campagne : le nom de campagne de la proforma, sinon son objet si rien n'est saisi.
+                reprendreNomProforma(invoices.find((inv) => inv.id === id));
               }}
               placeholder={typeBudget === 'CAMPAGNE' ? 'Choisir la proforma de la campagne' : 'Associer une proforma (optionnel)'}
+            />
+            {typeBudget === 'CAMPAGNE' && proformaChoisie && !proformaChoisie.nomCampagne && (
+              <p className="rounded-md border border-dashed border-fuchsia-300 bg-fuchsia-50/60 px-3 py-2 text-xs text-fuchsia-900">
+                Cette proforma n&apos;a pas encore de nom de campagne.{' '}
+                {peutNommerProforma ? (
+                  <button type="button" className="font-medium underline" onClick={() => setNommerProforma(true)}>
+                    Lui donner un nom
+                  </button>
+                ) : (
+                  'Demandez à la personne qui l’a validée de le lui donner depuis sa fiche.'
+                )}
+              </p>
+            )}
+            {typeBudget === 'CAMPAGNE' && proformaChoisie?.nomCampagne && (
+              <p className="truncate text-xs text-fuchsia-700" title={libelleCampagneProforma(proformaChoisie)}>
+                Campagne de la proforma : <span className="font-medium">{libelleCampagneProforma(proformaChoisie)}</span>
+              </p>
+            )}
+            <CampagneProformaDialog
+              open={nommerProforma}
+              onOpenChange={setNommerProforma}
+              proforma={proformaChoisie ?? null}
+              mode="CORRECTION"
+              onConfirmer={async (saisie) => {
+                if (!proformaChoisie) return;
+                const maj = await enregistrerCampagneProforma<CampagneDeProforma>(proformaChoisie.id, saisie);
+                setInvoices((prev) =>
+                  prev.map((inv) =>
+                    inv.id === proformaChoisie.id ? { ...inv, nomCampagne: maj.nomCampagne, servicesCampagne: maj.servicesCampagne } : inv
+                  )
+                );
+                // Nom tout juste donné : il devient celui du budget.
+                if (maj.nomCampagne) {
+                  setNomCampagneClient(maj.nomCampagne);
+                  setNomProformaRepris(maj.nomCampagne);
+                }
+                toast.success('Nom de campagne enregistré sur la proforma.');
+                setNommerProforma(false);
+              }}
             />
             <p className="text-xs text-muted-foreground">
               Une seule proforma par budget : ses dépenses lui seront imputées et apparaîtront dans sa fiche.

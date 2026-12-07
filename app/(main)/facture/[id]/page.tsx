@@ -57,6 +57,9 @@ import { DepenseCampagneDialog } from "@/components/caisse/DepenseCampagneDialog
 import { natureEncaissementLabel } from "@/lib/encaissement";
 import { ProformaFicheSkeleton } from "@/components/proforma/ProformaFicheSkeleton";
 import type { TypeDocumentProformaValue } from "@/lib/proformaPieces";
+import { CampagneProformaDialog, type SaisieCampagne } from "@/components/proforma/CampagneProformaDialog";
+import { enregistrerCampagneProforma } from "@/components/proforma/NomCampagne";
+import { libelleCampagneProforma, type CampagneDeProforma } from "@/lib/campagneProforma";
 
 type Campagne = {
   id: string;
@@ -132,7 +135,7 @@ function OrigineDepense({ p }: { p: Paiement }) {
   );
 }
 
-type Facture = {
+type Facture = CampagneDeProforma & {
   id: string;
   numero: string;
   dateCreation: string;
@@ -223,6 +226,8 @@ export default function FactureDetailPage() {
   // Pièces : fenêtre d'ajout ouverte d'office (ex. facture normalisée juste après un encaissement) ;
   // historique rechargé après chaque action.
   const [ajoutPiece, setAjoutPiece] = useState<TypeDocumentProformaValue | null>(null);
+  // Nom de campagne : fenêtre obligatoire au passage à « Validée », ou pour le donner / le corriger.
+  const [fenetreCampagne, setFenetreCampagne] = useState<"VALIDATION" | "CORRECTION" | null>(null);
   const [versionHistorique, setVersionHistorique] = useState(0);
 
   // Encaissement (nature + facture normalisée) et dépense d'une campagne sans budget : fenêtres
@@ -390,9 +395,9 @@ export default function FactureDetailPage() {
     }
   };
 
-  const handleUpdateFacture = async () => {
-    if (!formData) return;
-    setIsSaving(true);
+  // Enregistre la modification ; avec le nom de campagne quand elle passe à « Validée ». Lève une
+  // erreur portant le message du serveur.
+  const envoyerMiseAJour = async (campagne?: SaisieCampagne) => {
     const totalHT = formData.produits?.reduce((acc, p) => acc + computeLineTotal(p), 0) || 0;
     const tva = formData.isTaxExempt ? 0 : totalHT * 0.18;
     const totalTTC = totalHT + tva;
@@ -400,26 +405,46 @@ export default function FactureDetailPage() {
       ? { ...formData, totalHT, tva, totalTTC, produits: formData.produits?.map(p => ({...p, montantTotal: computeLineTotal(p)})) }
       : { statut: formData.statut };
 
-    try {
-      const res = await fetch(`/api/factures/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(updatedData),
-      });
+    const res = await fetch(`/api/factures/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...updatedData, ...(campagne ?? {}) }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      throw new Error(data?.error || "Erreur lors de la mise à jour.");
+    }
+    await fetchFacture();
+    setIsEditing(false);
+    toast.success(campagne ? "Proforma validée." : "Facture mise à jour avec succès !");
+  };
 
-      if (res.ok) {
-        await fetchFacture();
-        setIsEditing(false);
-        toast.success("Facture mise à jour avec succès !");
-      } else {
-        const data = await res.json().catch(() => null);
-        toast.error(data?.error || "Erreur lors de la mise à jour.");
-      }
+  const handleUpdateFacture = async () => {
+    if (!formData) return;
+    // Passage à « Validée » : le nom de campagne est demandé d'abord (fenêtre obligatoire).
+    if (formData.statut === "Valider" && facture?.statut !== "Valider") {
+      setFenetreCampagne("VALIDATION");
+      return;
+    }
+    setIsSaving(true);
+    try {
+      await envoyerMiseAJour();
     } catch (error) {
-      toast.error("Erreur réseau.");
+      toast.error(error instanceof Error ? error.message : "Erreur réseau.");
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const confirmerCampagne = async (saisie: SaisieCampagne) => {
+    if (fenetreCampagne === "VALIDATION") {
+      await envoyerMiseAJour(saisie);
+    } else {
+      await enregistrerCampagneProforma(String(id), saisie);
+      await fetchFacture();
+      toast.success("Nom de campagne enregistré.");
+    }
+    setFenetreCampagne(null);
   };
 
   const handleDeleteFacture = async () => {
@@ -515,6 +540,11 @@ export default function FactureDetailPage() {
   const displayDevise = editionContenu ? formData.devise : facture.devise;
   const formatMoney = (val: number) => Number(val).toLocaleString("fr-FR", { style: "currency", currency: displayDevise || "XOF", maximumFractionDigits: 0 });
   const status = statusConfig[facture.statut] || { label: facture.statut, color: "bg-gray-100", icon: FileText };
+  const libelleCampagne = libelleCampagneProforma(facture);
+  // Nom de campagne : se donne ou se corrige une fois la proforma validée (droit « Valider » ou
+  // « Modifier le contenu »), même quand elle n'est plus modifiable (paiement, pièces jointes).
+  const campagneModifiable =
+    (peut("proforma.valider") || peut("proforma.modifier")) && ["Valider", "Payer", "Solde"].includes(facture.statut);
 
   const currentTotalHT = editionContenu ? (formData.produits?.reduce((acc, p) => acc + computeLineTotal(p), 0) || 0) : Number(facture.totalHT);
   const currentIsDiscountEnabled = editionContenu ? !!formData.isDiscountEnabled : !!facture.isDiscountEnabled;
@@ -536,6 +566,13 @@ export default function FactureDetailPage() {
         isOpen={isProduitModalOpen}
         onClose={() => setIsProduitModalOpen(false)}
         onSuccess={handleProduitCreated}
+      />
+      <CampagneProformaDialog
+        open={fenetreCampagne !== null}
+        onOpenChange={(o) => !o && setFenetreCampagne(null)}
+        proforma={{ ...facture, objet: (editionContenu ? formData.objet : null) || facture.objet }}
+        mode={fenetreCampagne ?? "CORRECTION"}
+        onConfirmer={confirmerCampagne}
       />
       {/* Top Bar Actions */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-6 rounded-2xl border shadow-sm sticky top-0 z-10">
@@ -569,6 +606,23 @@ export default function FactureDetailPage() {
                         </Badge>
                     )}
                 </div>
+                {libelleCampagne ? (
+                    <div className="mb-1 flex min-w-0 items-center gap-1.5">
+                        <Megaphone className="h-3.5 w-3.5 shrink-0 text-fuchsia-600" />
+                        <span className="max-w-[min(32rem,70vw)] truncate text-sm font-semibold text-fuchsia-700" title={`Campagne : ${libelleCampagne}`}>
+                            {libelleCampagne}
+                        </span>
+                        {campagneModifiable && (
+                            <Button variant="ghost" size="icon" className="h-6 w-6 shrink-0" onClick={() => setFenetreCampagne("CORRECTION")} aria-label="Corriger le nom de campagne" title="Corriger le nom de campagne">
+                                <Edit3 className="h-3.5 w-3.5" />
+                            </Button>
+                        )}
+                    </div>
+                ) : campagneModifiable ? (
+                    <Button variant="outline" size="sm" className="mb-1 h-7 border-dashed border-fuchsia-300 text-xs text-fuchsia-700 hover:bg-fuchsia-50" onClick={() => setFenetreCampagne("CORRECTION")}>
+                        <Megaphone className="mr-1.5 h-3.5 w-3.5" /> Ajouter le nom de campagne
+                    </Button>
+                ) : null}
                 <p className="text-xs text-muted-foreground font-medium flex items-center gap-2">
                     <Calendar className="w-3 h-3" /> Créée le {new Date(facture.dateCreation).toLocaleDateString("fr-FR", { day: 'numeric', month: 'long', year: 'numeric' })}
                 </p>

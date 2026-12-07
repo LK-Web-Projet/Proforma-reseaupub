@@ -22,7 +22,9 @@ import { toast } from 'sonner';
 import * as XLSX from 'xlsx';
 import { useDroits } from '@/components/DroitsProvider';
 import { etatPiecesProforma, type EtatPiecesProforma } from '@/lib/proformaPieces';
-import { ActionsProformaMenu } from '@/components/proforma/ActionsProformaMenu';
+import { ActionsProformaMenu, type MajProformaListe } from '@/components/proforma/ActionsProformaMenu';
+import { NomCampagne } from '@/components/proforma/NomCampagne';
+import { libelleCampagneProforma, texteRechercheCampagne } from '@/lib/campagneProforma';
 import { useRouter } from 'next-nprogress-bar';
 import { AlertTriangle, BellRing } from 'lucide-react';
 
@@ -144,8 +146,9 @@ export default function Home() {
     return m;
   }, [allFactures]);
   // Validée depuis le menu « … » : la ligne est mise à jour sans recharger la liste.
-  const marquerValidee = (id: string) =>
-    setAllFactures((prev) => prev.map((f) => (f.id === id ? { ...f, statut: 'Valider', dateValidation: new Date().toISOString() } : f)));
+  // Validation (avec nom de campagne) ou correction du nom depuis le menu « … » : la ligne suit.
+  const majLigne = (id: string, maj: MajProformaListe) =>
+    setAllFactures((prev) => prev.map((f) => (f.id === id ? { ...f, ...maj } : f)));
   const nbManquantes = Array.from(alertes.values()).filter((a) => a.factureManquante).length;
   const nbAReclamer = Array.from(alertes.values()).filter((a) => a.aReclamer).length;
 
@@ -168,12 +171,15 @@ export default function Home() {
       const clientNom = (f.client?.nom || "").toLowerCase();
       const invoiceNumero = (f.numero || "").toLowerCase();
       const invoiceObjet = (f.objet || "").toLowerCase();
+      const campagne = texteRechercheCampagne(f);
+      const sansAccent = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
       // Vérifier si TOUS les mots clés sont présents dans au moins l'un des champs
       return searchTerms.every(term => 
         clientNom.includes(term) || 
         invoiceNumero.includes(term) || 
-        invoiceObjet.includes(term)
+        invoiceObjet.includes(term) ||
+        campagne.includes(sansAccent(term))
       );
     });
   }, [allFactures, statut, objet, alerte, alertes]);
@@ -244,6 +250,7 @@ export default function Home() {
         'Date': formatDateFR(f.dateCreation),
         'Client': f.client?.nom || '-',
         'Objet': f.objet,
+        'Campagne': libelleCampagneProforma(f) || '-',
         'Produits': produits || '-',
         'Gestionnaire(s)': gestionnaires || '-',
         'Devise': f.devise,
@@ -263,10 +270,12 @@ export default function Home() {
       { wch: 14 }, // Date
       { wch: 22 }, // Client
       { wch: 30 }, // Objet
+      { wch: 30 }, // Campagne
       { wch: 45 }, // Produits
       { wch: 22 }, // Gestionnaire(s)
       { wch: 8 },  // Devise
       { wch: 14 }, // Total HT
+      { wch: 12 }, // Remise
       { wch: 12 }, // TVA
       { wch: 14 }, // Total TTC
       { wch: 14 }, // Payé
@@ -412,7 +421,7 @@ export default function Home() {
               type="text"
               value={objet}
               onChange={(e) => setObjet(e.target.value)}
-              placeholder="Rechercher par objet, client, numéro..."
+              placeholder="Rechercher par objet, client, numéro, campagne..."
               className="w-full md:w-1/3"
             />
           </div>
@@ -551,6 +560,7 @@ export default function Home() {
                       <span>{facture.numero}</span>
                       <Copy className="h-3 w-3 shrink-0 opacity-0 group-hover:opacity-100" />
                     </button>
+                    <NomCampagne proforma={facture} className="max-w-[11rem]" />
                     <span className="block text-[11px] text-muted-foreground">{formatDateFR(facture.dateCreation)}</span>
                   </TableCell>
                   <TableCell onAuxClick={(e) => e.stopPropagation()}>
@@ -603,7 +613,7 @@ export default function Home() {
                     ) : null}
                   </TableCell>
                   <TableCell className="text-center px-1" onClick={(e) => e.stopPropagation()} onAuxClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-                    <ActionsProformaMenu facture={facture} onValidee={marquerValidee} />
+                    <ActionsProformaMenu facture={facture} onMaj={majLigne} />
                   </TableCell>
                 </TableRow>
                 );

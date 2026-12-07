@@ -8,6 +8,8 @@ import { StatusFacture } from "@prisma/client";
 import { sendProformaValidatedNotification } from "@/lib/email/proformaValidation";
 import { journaliserProforma, type AuteurHistorique } from "@/lib/proformaHistoriqueServeur";
 import { fcfa, libelleStatutProforma } from "@/lib/proformaHistorique";
+import { libelleCampagne, SELECT_CAMPAGNE_PROFORMA } from "@/lib/campagneProforma";
+import { verifierCampagneProforma } from "@/lib/servicesCampagneServeur";
 
 // ---------- Schéma de validation ----------
 const productSchema = z.object({
@@ -34,6 +36,9 @@ const updateInvoiceSchema = z.object({
   isDiscountEnabled: z.boolean().optional(),
   discountType: z.enum(["POURCENTAGE", "MONTANT"]).optional(),
   discountValue: z.coerce.number().min(0).optional(),
+  // Nom de campagne et services (obligatoires pour passer à « Validée », corrigeables ensuite).
+  nomCampagne: z.string().optional().nullable(),
+  servicesCampagneIds: z.array(z.string()).optional(),
 });
 
 // ---------- Helpers ----------
@@ -76,6 +81,7 @@ export async function GET(
         client: true,
         produits: { include: { produit: true } },
         gestionnaires: { include: { gestionnaire: true } },
+        servicesCampagne: SELECT_CAMPAGNE_PROFORMA.servicesCampagne,
         // Pièces de la proforma (bon de commande du client, factures normalisées, attestation…).
         documents: { orderBy: { createdAt: "desc" } },
         paiements: {
@@ -145,10 +151,22 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
   console.log("Validation réussie. Données validées:", validation.data);
   const {
     statut, produits, devise, paymentConditionPercentage, objet, gestionnaireId, info, isTaxExempt,
-    isDiscountEnabled, discountType, discountValue,
+    isDiscountEnabled, discountType, discountValue, nomCampagne, servicesCampagneIds,
   } = validation.data;
 
   let previousStatut: StatusFacture | undefined;
+
+  // Nom de campagne : obligatoire au passage à « Validée » (fenêtre de validation), vérifié avant
+  // tout enregistrement pour répondre par un refus clair.
+  const statutAvant = await prisma.invoice.findUnique({ where: { id }, select: { statut: true } });
+  if (!statutAvant) return NextResponse.json({ error: "Facture non trouvée" }, { status: 404 });
+  const campagne = await verifierCampagneProforma(
+    prisma,
+    id,
+    { nomCampagne, servicesCampagneIds },
+    statut === "Valider" && statutAvant.statut !== "Valider"
+  );
+  if ("refus" in campagne) return NextResponse.json({ error: campagne.refus }, { status: 400 });
 
   try {
     // Start a transaction
@@ -189,6 +207,12 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
       }
        if (isTaxExempt !== undefined) {
         updatedFactureData.isTaxExempt = isTaxExempt;
+      }
+
+      if (campagne.nomChange) updatedFactureData.nomCampagne = campagne.nom;
+      if (campagne.servicesChangent) {
+        await tx.invoiceServiceCampagne.deleteMany({ where: { invoiceId: id } });
+        await tx.invoiceServiceCampagne.createMany({ data: campagne.serviceIds.map((serviceId) => ({ invoiceId: id, serviceId })) });
       }
 
 
@@ -291,10 +315,23 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
           client: true,
           gestionnaires: { include: { gestionnaire: true } },
           documents: { orderBy: { createdAt: "desc" } },
+          servicesCampagne: SELECT_CAMPAGNE_PROFORMA.servicesCampagne,
         },
       });
 
-      // Historique : ce qui a changé (contenu), puis le statut s'il a changé.
+      // Historique : nom de campagne (donné ou corrigé), ce qui a changé (contenu), puis le statut.
+      if (campagne.nomChange || campagne.servicesChangent) {
+        const avant = libelleCampagne(campagne.avant.nom, campagne.avant.services);
+        const apres = libelleCampagne(campagne.apres.nom, campagne.apres.services);
+        await journaliserProforma(
+          tx,
+          id,
+          "CAMPAGNE",
+          avant ? `Campagne : « ${avant} » → « ${apres} »` : `Campagne : « ${apres} »`,
+          auteur,
+          { avant: campagne.avant, apres: campagne.apres }
+        );
+      }
       const libellesChamps: [boolean, string][] = [
         [!!produits, "lignes"],
         [!!objet && objet !== currentInvoice.objet, "objet"],
@@ -375,6 +412,8 @@ const CHAMPS_CONTENU = [
   "produits", "tva", "devise", "paymentConditionPercentage", "objet", "gestionnaireId", "info",
   "isTaxExempt", "isDiscountEnabled", "discountType", "discountValue",
 ] as const;
+// Nom de campagne : donné à la validation, corrigé ensuite par qui peut valider ou modifier.
+const CHAMPS_CAMPAGNE = ["nomCampagne", "servicesCampagneIds"] as const;
 
 async function modifierAvecDroits(id: string, body: unknown) {
   const droits = await getDroits();
@@ -390,6 +429,13 @@ async function modifierAvecDroits(id: string, body: unknown) {
   const donnees = (body ?? {}) as Record<string, unknown>;
   if (CHAMPS_CONTENU.some((c) => donnees[c] !== undefined) && !peut(droits, "proforma.modifier")) {
     return refusDroit("proforma.modifier");
+  }
+  if (
+    CHAMPS_CAMPAGNE.some((c) => donnees[c] !== undefined && donnees[c] !== null) &&
+    !peut(droits, "proforma.valider") &&
+    !peut(droits, "proforma.modifier")
+  ) {
+    return refusDroit("proforma.valider");
   }
   const cible = typeof donnees.statut === "string" ? (donnees.statut as StatusFacture) : null;
   const droitNecessaire = cible ? droitChangementStatutProforma(actuelle.statut, cible) : null;

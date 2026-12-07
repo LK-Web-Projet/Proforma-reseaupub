@@ -1,11 +1,13 @@
 import type { Prisma } from "@prisma/client";
 import { notifier } from "@/lib/notifications/notifier";
+import { libelleCampagneProforma } from "@/lib/campagneProforma";
 
 export type ValidatedInvoice = Prisma.InvoiceGetPayload<{
   include: {
     client: true;
     produits: { include: { produit: true } };
     gestionnaires: { include: { gestionnaire: true } };
+    servicesCampagne: { select: { service: { select: { id: true; nom: true; ordre: true } } } };
   };
 }>;
 
@@ -89,6 +91,10 @@ function buildEmailHtml(facture: ValidatedInvoice) {
             <td style="padding:5px 0;color:#0f172a;font-size:14px;">${escapeHtml(facture.objet)}</td>
           </tr>
           <tr>
+            <td style="padding:5px 0;color:#64748b;font-size:11px;font-weight:700;text-transform:uppercase;vertical-align:top;">Campagne</td>
+            <td style="padding:5px 0;color:#0f172a;font-size:14px;font-weight:700;">${escapeHtml(libelleCampagneProforma(facture) || "-")}</td>
+          </tr>
+          <tr>
             <td style="padding:5px 0;color:#64748b;font-size:11px;font-weight:700;text-transform:uppercase;vertical-align:top;">Client</td>
             <td style="padding:5px 0;color:#0f172a;font-size:14px;font-weight:700;">${escapeHtml(facture.client?.nom)}</td>
           </tr>
@@ -150,9 +156,9 @@ export async function sendProformaValidatedNotification(facture: ValidatedInvoic
   await notifier("PROFORMA_VALIDEE", {
     to: process.env.EMAIL_FROM ?? NOTIFICATION_RECIPIENTS[0],
     cc: NOTIFICATION_RECIPIENTS,
-    subject: `${facture.client?.nom ?? "Client"} - Commande validée - Proforma ${facture.numero} - ${facture.objet}`,
+    subject: `${facture.client?.nom ?? "Client"} - Commande validée - Proforma ${facture.numero} - ${libelleCampagneProforma(facture) || facture.objet}`,
     html: buildEmailHtml(facture),
-    message: `La proforma ${facture.numero} (${facture.client?.nom ?? "client"} — ${facture.objet}) a été validée par le client.`,
+    message: `La proforma ${facture.numero} (${facture.client?.nom ?? "client"} — ${libelleCampagneProforma(facture) || facture.objet}) a été validée par le client.`,
     lien: `/facture/${facture.id}`,
   });
 }
