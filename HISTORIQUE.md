@@ -25,6 +25,28 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-07 (suite) — Saisie des produits d'une proforma sur toute la largeur ; fenêtres de dépense / recette sans défilement gênant
+
+**Demande / Contexte**
+La saisie des produits d'une proforma était à l'étroit : avec une désignation longue, la quantité et la durée ne se voyaient plus bien (colonnes serrées, tableau qui débordait). L'utilisateur veut que cette partie prenne toute la largeur de l'écran. Même souci dans les fenêtres de saisie des dépenses et recettes (ex. dépense sur un budget) : toute la fenêtre défilait et le bouton « Enregistrer » sortait de l'écran.
+
+**Modifications apportées**
+- `components/proforma/LignesProduitsEditeur.tsx` (nouveau) : saisie des lignes de produits, une carte par ligne sur toute la largeur — en haut le produit du catalogue et la désignation (le champ s'agrandit avec le texte, tout reste visible ; la désignation reste sur une seule ligne de données, Entrée ne crée pas de retour à la ligne), en dessous quantité, prix unitaire, durée (interrupteur + nombre + unité) et montant avec le calcul affiché (« 2 × 50 000 × 3 mois »). Numéro de ligne, message d'erreur sous la ligne concernée, bouton « Ajouter une ligne » et total HT en bas. Un produit désactivé n'est proposé que s'il est déjà choisi sur la ligne.
+- `components/FactureForm.tsx` (nouvelle proforma) : utilise cet éditeur ; le formulaire prend toute la largeur ; après un premier essai d'enregistrement, les erreurs de ligne se corrigent au fil de la saisie.
+- `app/(main)/facture/new/page.tsx` : plus de largeur maximale ; titre en double retiré (le formulaire a déjà le sien).
+- `app/(main)/facture/[id]/page.tsx` (fiche proforma) : en modification, même éditeur et page sur toute la largeur ; les cartes de droite (client, campagnes, récapitulatif) passent dessous, côte à côte. En consultation, rien ne change (le tableau ne garde que l'affichage).
+- `components/ui/dialog.tsx` : `DialogBody`, zone qui défile seule entre le titre et les boutons, qui restent visibles.
+- Fenêtres élargies, champs sur 3 colonnes, notes et pièces jointes côte à côte, boutons toujours visibles : dépense sur une ligne de budget (`BudgetDepenseDialog`), choix de la ligne de budget (`ChoixLigneBudgetDialog`, désignation sur 2 lignes au lieu d'être coupée), dépense d'une campagne sans budget, encaissement d'un client, paiement d'une facture / avance (`PayerFactureDialog`), apport / autre recette / dépense hors budget / transfert, et la fenêtre « Nouvelle opération » du journal de caisse.
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Nouvelle proforma : désignation très longue → texte entier visible, quantité / prix / durée / montant toujours lisibles ; activer la durée → montant et calcul mis à jour ; enregistrer sans produit choisi → message sous la ligne.
+- Fiche proforma → Modifier : même saisie sur toute la largeur ; Enregistrer ; ajouter, supprimer une ligne ; créer un produit depuis la liste.
+- Journal de caisse → Nouvelle opération → Dépense → sur un budget → ligne → saisie : tout tient à l'écran sur un portable, le bouton « Enregistrer la dépense » reste visible. Idem encaissement client et dépense de campagne.
+- Rien n'a changé dans les règles ni dans ce qui est enregistré : uniquement l'affichage.
+
 ## 2026-12-07 (suite) — Services de campagne : la liste vient de CampTrack
 
 **Demande / Contexte**

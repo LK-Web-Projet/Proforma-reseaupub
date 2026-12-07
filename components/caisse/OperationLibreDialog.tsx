@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { CategorieDepenseSelect } from '@/components/depenses/CategorieDepenseSelect';
 
@@ -154,14 +154,14 @@ export function OperationLibreDialog({
 
   return (
     <Dialog open={!!mode} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-xl max-h-[90vh] flex flex-col">
         {mode && (
           <>
             <DialogHeader>
               <DialogTitle>{TITRES[mode].titre}</DialogTitle>
               <DialogDescription>{TITRES[mode].description}</DialogDescription>
             </DialogHeader>
-            <div className="space-y-4">
+            <DialogBody className="space-y-4">
               <div className="space-y-2">
                 <Label htmlFor="ol-date">Date de l&apos;opération *</Label>
                 <Input id="ol-date" type="datetime-local" value={dateOperation} onChange={(e) => setDateOperation(e.target.value)} />
@@ -231,8 +231,8 @@ export function OperationLibreDialog({
                   <AlertCircle className="h-4 w-4 shrink-0" /> {erreur}
                 </div>
               )}
-            </div>
-            <DialogFooter className="gap-2">
+            </DialogBody>
+            <DialogFooter className="-mx-6 gap-2 border-t px-6 pt-4">
               <Button variant="outline" onClick={onClose}>
                 Annuler
               </Button>

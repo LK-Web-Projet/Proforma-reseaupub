@@ -38,11 +38,12 @@ import {
   DialogClose,
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
-import { ProduitCombobox } from "@/components/ProduitCombobox";
+import { LignesProduitsEditeur, type ChampLigneProduit } from "@/components/proforma/LignesProduitsEditeur";
+import { cn } from "@/lib/utils";
 import { ProduitModal } from "@/components/ProduitModal";
 import { useDroits } from "@/components/DroitsProvider";
 import { droitChangementStatutProforma } from "@/lib/permissions";
-import { DEVISE_OPTIONS, STATUT_FACTURE_OPTIONS, UNITE_DUREE_OPTIONS, DISCOUNT_TYPE_OPTIONS, StatutFacture, UniteDuree, Devise } from "@/lib/constants";
+import { DEVISE_OPTIONS, STATUT_FACTURE_OPTIONS, DISCOUNT_TYPE_OPTIONS, StatutFacture, UniteDuree, Devise } from "@/lib/constants";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "sonner";
 import { BudgetDepenseDialog, type BudgetDepenseDialogLigne, type CommandeDeLigne, type FacturePrestataire } from "@/components/budget/BudgetDepenseDialog";
@@ -493,6 +494,18 @@ export default function FactureDetailPage() {
     setFormData((prev) => ({ ...prev, produits }));
   };
 
+  // Modification d'un champ d'une ligne de produit (éditeur de lignes).
+  const modifierLigne = (index: number, champ: ChampLigneProduit, valeur: string | boolean) => {
+    if (champ === "includeduree") {
+      const prods = [...(formData.produits || [])];
+      prods[index] = { ...prods[index], includeduree: valeur === true };
+      setFormData((prev) => ({ ...prev, produits: prods as Facture["produits"] }));
+      return;
+    }
+    const numerique = champ === "quantite" || champ === "prixUnitaire" || champ === "duree";
+    handleProductChange(index, { target: { name: champ, value: String(valeur), type: numerique ? "number" : "text" } });
+  };
+
   const handleProduitSelected = (index: number, produitId: string) => {
     const selected = allProduits.find((p) => p.id === produitId);
     const produits = [...(formData.produits || [])] as Facture["produits"];
@@ -561,7 +574,7 @@ export default function FactureDetailPage() {
   const currentTotalTTC = currentTotalHTApresRemise + currentTVA;
 
   return (
-    <div className="container mx-auto py-8 space-y-8 max-w-7xl">
+    <div className={cn("mx-auto py-8 space-y-8", editionContenu ? "w-full" : "container max-w-7xl")}>
       <ProduitModal
         isOpen={isProduitModalOpen}
         onClose={() => setIsProduitModalOpen(false)}
@@ -657,8 +670,9 @@ export default function FactureDetailPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        <div className="lg:col-span-2 space-y-8">
+      {/* En modification, tout sur la largeur de l'écran : les lignes de produits s'affichent en entier. */}
+      <div className={cn("grid grid-cols-1 gap-8", !editionContenu && "lg:grid-cols-3")}>
+        <div className={cn("space-y-8", !editionContenu && "lg:col-span-2")}>
             {/* Mission Details */}
             <Card className="border-none shadow-md">
                 <CardHeader className="bg-slate-50/50 border-b">
@@ -754,7 +768,22 @@ export default function FactureDetailPage() {
                         </Button>
                     )}
                 </CardHeader>
-                <CardContent className="p-0">
+                <CardContent className={editionContenu ? "p-4 md:p-6 bg-slate-50/40" : "p-0"}>
+                    {editionContenu ? (
+                        <LignesProduitsEditeur
+                            lignes={(formData.produits ?? []).map((p) => ({ ...p, cle: p.id }))}
+                            produits={allProduits}
+                            devise={displayDevise || "XOF"}
+                            onProduitChoisi={handleProduitSelected}
+                            onModifier={modifierLigne}
+                            onSupprimer={handleRemoveProduct}
+                            onAjouter={handleAddProduct}
+                            onNouveauProduit={(index) => {
+                                setActiveProductRowIndex(index);
+                                setIsProduitModalOpen(true);
+                            }}
+                        />
+                    ) : (
                     <Table>
                         <TableHeader className="bg-slate-50/30">
                             <TableRow>
@@ -763,69 +792,29 @@ export default function FactureDetailPage() {
                                 <TableHead className="text-right w-36">Prix Unit.</TableHead>
                                 <TableHead className="text-center w-32">Durée</TableHead>
                                 <TableHead className="text-right pr-6 w-40">Total</TableHead>
-                                {editionContenu && <TableHead className="w-10"></TableHead>}
                             </TableRow>
                         </TableHeader>
                         <TableBody>
-                            {(editionContenu ? formData.produits : facture.produits)?.map((p, idx) => (
+                            {facture.produits?.map((p) => (
                                 <TableRow key={p.id} className="group hover:bg-slate-50/50 transition-colors">
                                     <TableCell className="pl-6 align-top">
-                                        {editionContenu ? (
-                                            <div className="space-y-1">
-                                                <ProduitCombobox
-                                                    produits={allProduits.filter(ap => ap.actif || ap.id === p.produitId)}
-                                                    value={p.produitId}
-                                                    onChange={(produitId) => handleProduitSelected(idx, produitId)}
-                                                    onAddNew={() => {
-                                                        setActiveProductRowIndex(idx);
-                                                        setIsProduitModalOpen(true);
-                                                    }}
-                                                />
-                                                <Input name="designation" value={p.designation} onChange={(e) => handleProductChange(idx, e)} placeholder="Désignation (modifiable)" />
-                                            </div>
-                                        ) : <span className="font-semibold text-slate-700">{p.designation}</span>}
+                                        <span className="font-semibold text-slate-700">{p.designation}</span>
                                     </TableCell>
-                                    <TableCell className="text-center align-top">
-                                        {editionContenu ? <Input type="number" name="quantite" value={p.quantite} onChange={(e) => handleProductChange(idx, e)} className="text-center px-2" /> : p.quantite}
-                                    </TableCell>
+                                    <TableCell className="text-center align-top">{p.quantite}</TableCell>
                                     <TableCell className="text-right align-top">
-                                        {editionContenu ? <Input type="number" name="prixUnitaire" value={p.prixUnitaire} onChange={(e) => handleProductChange(idx, e)} className="text-right px-2" /> : <span className="font-medium whitespace-nowrap tabular-nums">{formatMoney(p.prixUnitaire)}</span>}
+                                        <span className="font-medium whitespace-nowrap tabular-nums">{formatMoney(p.prixUnitaire)}</span>
                                     </TableCell>
-                                    <TableCell className="text-center align-top">
-                                        {editionContenu ? (
-                                            <div className="space-y-2">
-                                                <div className="flex gap-1">
-                                                    <Input type="number" name="duree" value={p.duree || 1} onChange={(e) => handleProductChange(idx, e)} disabled={!p.includeduree} className="text-center h-8 px-1" />
-                                                    <Select value={p.uniteDuree} onValueChange={(v: string) => handleProductChange(idx, {target: {name: 'uniteDuree', value: v}})}>
-                                                        <SelectTrigger className="h-8 w-20 text-[10px]"><SelectValue /></SelectTrigger>
-                                                        <SelectContent>{UNITE_DUREE_OPTIONS.map(o => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
-                                                    </Select>
-                                                </div>
-                                                <div className="flex items-center justify-center gap-2">
-                                                    <Switch checked={p.includeduree || false} onCheckedChange={(v: boolean) => {
-                                                        const prods = [...(formData.produits || [])];
-                                                        prods[idx] = {...prods[idx], includeduree: v};
-                                                        setFormData(prev => ({...prev, produits: prods as Facture["produits"]}));
-                                                    }} className="scale-75" />
-                                                    <span className="text-[10px] font-bold uppercase text-muted-foreground">Appliquer</span>
-                                                </div>
-                                            </div>
-                                        ) : (p.includeduree ? `${p.duree} ${p.uniteDuree}` : "-")}
+                                    <TableCell className="text-center align-top whitespace-nowrap">
+                                        {p.includeduree ? `${p.duree} ${p.uniteDuree}` : "-"}
                                     </TableCell>
                                     <TableCell className="text-right pr-6 align-top font-bold text-slate-900 whitespace-nowrap tabular-nums">
-                                        {editionContenu ? formatMoney(computeLineTotal(p)) : formatMoney(p.montantTotal)}
+                                        {formatMoney(p.montantTotal)}
                                     </TableCell>
-                                    {editionContenu && (
-                                        <TableCell className="pr-4 align-top">
-                                            <Button variant="ghost" size="icon" onClick={() => handleRemoveProduct(idx)} className="text-red-400 hover:text-red-600 hover:bg-red-50">
-                                                <Trash2 className="w-4 h-4" />
-                                            </Button>
-                                        </TableCell>
-                                    )}
                                 </TableRow>
                             ))}
                         </TableBody>
                     </Table>
+                    )}
                 </CardContent>
             </Card>
 
@@ -944,7 +933,8 @@ export default function FactureDetailPage() {
             <HistoriqueProformaCard invoiceId={facture.id} version={versionHistorique} />
         </div>
 
-        <div className="space-y-8">
+        {/* En modification, ces cartes passent sous le contenu, côte à côte. */}
+        <div className={editionContenu ? "grid grid-cols-1 items-start gap-8 md:grid-cols-2 xl:grid-cols-3" : "space-y-8"}>
             {/* Client Info Card */}
             <Card className="border-none shadow-md overflow-hidden bg-slate-900 text-slate-100">
                 <CardHeader className="pb-4 border-b border-white/10">

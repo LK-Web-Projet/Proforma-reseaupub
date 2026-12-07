@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import type { CommandeDeLigne } from '@/components/budget/BudgetDepenseDialog';
 import { categorieLabel, typeBudgetLabel } from '@/lib/budgetTypes';
 
@@ -53,7 +53,7 @@ export function ChoixLigneBudgetDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-lg max-h-[85vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-2xl max-h-[85vh] flex flex-col">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2"><Wallet className="h-5 w-5" /> Sur quelle ligne de budget ?</DialogTitle>
           <DialogDescription>
@@ -61,7 +61,7 @@ export function ChoixLigneBudgetDialog({
               'Cette campagne a un budget : chaque dépense est enregistrée sur une de ses lignes accordées (caisse, budget, proforma et bon de commande sont mis à jour ensemble).'}
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-4">
+        <DialogBody className="space-y-4">
           {budgets.length === 0 && <p className="text-sm text-muted-foreground">Aucun budget validé à dépenser.</p>}
           {budgets.map((b) => (
             <div key={b.id} className="space-y-2">
@@ -79,19 +79,19 @@ export function ChoixLigneBudgetDialog({
               {b.lignes.map((l) => (
                 <div key={l.id} className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm">
                   <div className="min-w-0">
-                    <p className="font-medium truncate">{l.designation}</p>
+                    <p className="font-medium break-words line-clamp-2" title={l.designation}>{l.designation}</p>
                     <p className="text-xs text-muted-foreground">
                       Reste {fcfa(l.reste)}
                       {l.categorie !== undefined ? ` · ${categorieLabel(l.categorie)}` : ''}
                       {l.commandes.length > 0 ? ` · ${l.commandes.length} bon(s) de commande` : ''}
                     </p>
                   </div>
-                  <Button size="sm" disabled={l.reste <= 0} onClick={() => onChoisir(b, l)}>Dépense</Button>
+                  <Button size="sm" className="shrink-0" disabled={l.reste <= 0} onClick={() => onChoisir(b, l)}>Dépense</Button>
                 </div>
               ))}
             </div>
           ))}
-        </div>
+        </DialogBody>
       </DialogContent>
     </Dialog>
   );
