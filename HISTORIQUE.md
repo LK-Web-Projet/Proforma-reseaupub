@@ -25,6 +25,24 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-07 (suite) — Compte en lecture seule pour un agent IA (agent-ia@reseaupub.com)
+
+**Demande / Contexte**
+Donner à un agent IA un accès en lecture à toute l'application, avec un e-mail et un mot de passe, sans déconnexion. La base locale et la base de production sont différentes mais partagent le même Clerk : un seul compte Clerk, une fiche dans chaque base.
+
+**Modifications apportées**
+- `scripts/rattacher-compte-lecture-seule.ts` (nouveau) : crée ou remet à jour le rôle « Lecture seule (agent IA) » — les 9 sections, « Voir toutes les proformas », « Voir toutes les lignes » du budget, les exports (PDF / Excel) ; aucune autre case — puis rattache à ce rôle un compte Clerk existant (cherché par e-mail) dans la base visée, et met à jour ses sections dans Clerk. Ne crée jamais de compte Clerk, ne touche pas au mot de passe, relançable sans risque ; corrige aussi un compte rattaché par erreur au rôle Admin.
+- Usage : `npx tsx --env-file=.env scripts/rattacher-compte-lecture-seule.ts agent-ia@reseaupub.com`.
+
+**Erreurs rencontrées & solutions**
+- Aucune. Premier lancement sur la base de test : le compte n'existe pas encore dans Clerk, rien n'a été modifié.
+
+**À tester / points d'attention**
+- Ordre : 1) en production, créer le rôle (mêmes cases) et le compte (Paramètres → Utilisateurs) ; 2) lancer le script sur la base locale AVANT de redémarrer le serveur local — sinon le démarrage rattache le compte au rôle Admin (`lib/bootstrapAdminUsers.ts`) ; le script le corrige dans tous les cas.
+- Durée de connexion : réglage Clerk commun à tous les comptes (tableau de bord Clerk → Sessions : durée maximale la plus longue, déconnexion après inactivité désactivée). Clerk peut demander un code par e-mail sur un nouvel appareil : boîte agent-ia@reseaupub.com à lire, ou protection à désactiver.
+- Après rattachement : se connecter avec le compte, vérifier que tout se voit et que toute modification est refusée.
+- Risque existant, non corrigé : au démarrage du serveur local, tout compte de production absent de la base locale devient Admin en local, et ses sections dans Clerk (communes) passent à « toutes ».
+
 ## 2026-12-07 (suite) — Saisie des produits d'une proforma sur toute la largeur ; fenêtres de dépense / recette sans défilement gênant
 
 **Demande / Contexte**
