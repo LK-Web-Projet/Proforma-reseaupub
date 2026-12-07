@@ -9,6 +9,7 @@ import { modeValidationCommande, refusRattachementCommande, TRANSITIONS_COMMANDE
 
 const UNE_SEULE_PROFORMA = "Un bon de commande n'est associé qu'à une seule proforma.";
 import { etatLiasse } from "@/lib/commandeFournisseurLiasse";
+import { SELECT_CAMPAGNE_PROFORMA } from "@/lib/campagneProforma";
 import {
     sendCommandeEmiseNotification,
     sendCommandeFournisseurValideeNotification,
@@ -39,13 +40,22 @@ const commandeInclude = {
             produitFournisseur: true,
         },
     },
-    proformas: { include: { invoice: { include: { client: true } } } },
-    // Lot C : ligne de budget qui finance le bon, liasse, factures, avances et solde.
+    proformas: { include: { invoice: { include: { client: true, servicesCampagne: SELECT_CAMPAGNE_PROFORMA.servicesCampagne } } } },
+    // Lot C : ligne de budget qui finance le bon, liasse, factures, avances et solde. La proforma du
+    // budget s'affiche en tête quand le bon n'en a pas lui-même (bon hors campagne).
     ligneBudget: {
         select: {
             id: true,
             designation: true,
-            demandeBudget: { select: { id: true, numero: true, type: true, statut: true } },
+            demandeBudget: {
+                select: {
+                    id: true,
+                    numero: true,
+                    type: true,
+                    statut: true,
+                    proformas: { select: { invoice: { select: { id: true, numero: true, ...SELECT_CAMPAGNE_PROFORMA } } } },
+                },
+            },
         },
     },
     documents: { orderBy: { createdAt: "asc" as const } },

@@ -29,17 +29,14 @@ ALTER TABLE "InvoiceServiceCampagne" ADD CONSTRAINT "InvoiceServiceCampagne_serv
 
 -- Première liste de services (modifiable dans les Paramètres : renommer, ajouter, désactiver).
 INSERT INTO "ServiceCampagne" ("id", "nom", "ordre", "updatedAt") VALUES
-    (gen_random_uuid()::text, 'Affichage (panneaux)', 1, CURRENT_TIMESTAMP),
-    (gen_random_uuid()::text, 'Publicité mobile (vélos, tricycles, moving boards)', 2, CURRENT_TIMESTAMP),
-    (gen_random_uuid()::text, 'Animation commerciale', 3, CURRENT_TIMESTAMP),
-    (gen_random_uuid()::text, 'Hôtesses et agents sur site', 4, CURRENT_TIMESTAMP),
-    (gen_random_uuid()::text, 'Distribution de flyers', 5, CURRENT_TIMESTAMP),
-    (gen_random_uuid()::text, 'Crieurs publics', 6, CURRENT_TIMESTAMP),
-    (gen_random_uuid()::text, 'Impression', 7, CURRENT_TIMESTAMP),
-    (gen_random_uuid()::text, 'Digital et réseaux sociaux', 8, CURRENT_TIMESTAMP),
-    (gen_random_uuid()::text, 'Production vidéo', 9, CURRENT_TIMESTAMP),
-    (gen_random_uuid()::text, 'Événementiel et stands', 10, CURRENT_TIMESTAMP),
-    (gen_random_uuid()::text, 'Objets publicitaires et textile', 11, CURRENT_TIMESTAMP)
+    (gen_random_uuid()::text, 'Distribution flyers', 1, CURRENT_TIMESTAMP),
+    (gen_random_uuid()::text, 'Animation commerciale', 2, CURRENT_TIMESTAMP),
+    (gen_random_uuid()::text, 'Vélo publicitaire', 3, CURRENT_TIMESTAMP),
+    (gen_random_uuid()::text, 'Affichage publicitaire', 4, CURRENT_TIMESTAMP),
+    (gen_random_uuid()::text, 'Panneaux indoor', 5, CURRENT_TIMESTAMP),
+    (gen_random_uuid()::text, 'Tricycle publicitaire', 6, CURRENT_TIMESTAMP),
+    (gen_random_uuid()::text, 'Bus et taxi publicitaires', 7, CURRENT_TIMESTAMP),
+    (gen_random_uuid()::text, 'Sac à dos publicitaire', 8, CURRENT_TIMESTAMP)
 ON CONFLICT ("nom") DO NOTHING;
 
 -- Droit « Services de campagne » : donné aux rôles qui gèrent les utilisateurs ou les réglages et

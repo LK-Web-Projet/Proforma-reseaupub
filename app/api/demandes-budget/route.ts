@@ -14,6 +14,7 @@ import { parseDemandeBudgetFormData, toPeriodeMois, firstZodMessage, lignesAvecM
 import { saveTypedDemandeBudgetAttachments, assertTypedAttachmentsAllowed, describeFsError, UploadRejectedError } from "@/lib/uploadDemandeBudget";
 import { sendDemandeSoumiseNotification } from "@/lib/email/demandeBudget";
 import { etatJustificatif } from "@/lib/justificatifs";
+import { SELECT_CAMPAGNE_PROFORMA } from "@/lib/campagneProforma";
 
 // GET /api/demandes-budget - Liste des demandes de budget
 export async function GET(request: NextRequest) {
@@ -83,7 +84,8 @@ export async function GET(request: NextRequest) {
       include: {
         lignes: { include: { departement: { select: { id: true, nom: true, code: true } } } },
         bonCommande: { select: { id: true, numero: true } },
-        proformas: { include: { invoice: { include: { client: true } } } },
+        // Proforma et nom de campagne (colonne « Proforma / Campagne » de la liste).
+        proformas: { include: { invoice: { include: { client: true, servicesCampagne: SELECT_CAMPAGNE_PROFORMA.servicesCampagne } } } },
         depenses: { where: { annuleeAt: null }, select: { ligneId: true, montant: true, createdAt: true, source: true, _count: { select: { attachments: true } } } },
         depassements: { where: { statut: { in: [StatutDepassement.APPROUVE, StatutDepassement.EN_ATTENTE] } }, select: { ligneId: true, montant: true, statut: true } },
         departementsInvites: { select: { departementId: true, departement: { select: { nom: true } } } },

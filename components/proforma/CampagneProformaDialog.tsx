@@ -140,6 +140,9 @@ export function CampagneProformaDialog({
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
+            // La fenêtre s'ouvre aussi depuis le formulaire d'un budget ou d'un bon de commande : sans
+            // cela, l'envoi remonterait jusqu'à ce formulaire et l'enregistrerait.
+            e.stopPropagation();
             confirmer();
           }}
         >

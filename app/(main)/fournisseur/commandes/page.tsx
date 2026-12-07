@@ -12,12 +12,16 @@ import { FournisseurModal } from '@/components/FournisseurModal';
 import { CommandeFournisseurModal } from '@/components/CommandeFournisseurModal';
 import { CommandeStatutControl, STATUT_LABELS } from '@/components/fournisseurs/CommandeStatutControl';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { Plus, Eye, Building2, Wallet, PackageCheck, Clock, X, SlidersHorizontal, ChevronDown } from 'lucide-react';
+import { Plus, Eye, Building2, Wallet, PackageCheck, Clock, X, SlidersHorizontal, ChevronDown, Search } from 'lucide-react';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import type { StatutCommandeFournisseur } from '@prisma/client';
 import { useDroits } from '@/components/DroitsProvider';
+import { Input } from '@/components/ui/input';
+import { ProformaEtCampagne, type ProformaCourte } from '@/components/proforma/NomCampagne';
+import { correspondRecherche, libelleCampagneProforma, texteRecherche } from '@/lib/campagneProforma';
+import Link from 'next/link';
 
 interface LigneCommande {
   id: string;
@@ -38,8 +42,19 @@ interface CommandeFournisseur {
   /** Scans du BC signé (seuls ceux-là sont renvoyés par la liste). */
   documents?: { id: string }[];
   ligneBudgetId?: string | null;
-  proformas?: unknown[];
+  proformas?: { invoice: ProformaCourte & { client?: { nom: string } | null } }[];
+  ligneBudget?: { designation: string; demandeBudget: { id: string; numero: string; proformas: { invoice: ProformaCourte }[] } } | null;
+  /** Ancien rattachement d'un budget entier. */
+  demandesBudget?: { id: string; numero: string }[];
 }
+
+// Proforma du bon : la sienne, sinon celle du budget qui le finance (bon hors campagne sur un budget de proforma).
+const proformasDuBon = (c: CommandeFournisseur): ProformaCourte[] =>
+  c.proformas && c.proformas.length > 0
+    ? c.proformas.map((p) => p.invoice)
+    : (c.ligneBudget?.demandeBudget.proformas ?? []).map((p) => p.invoice);
+
+const budgetDuBon = (c: CommandeFournisseur) => c.ligneBudget?.demandeBudget ?? c.demandesBudget?.[0] ?? null;
 
 // Ancien brouillon lié à rien (ni proforma, ni ligne de budget) : à rattacher depuis sa fiche avant validation.
 const aRattacher = (c: CommandeFournisseur) => c.statut === 'BROUILLON' && !c.ligneBudgetId && (c.proformas?.length ?? 0) === 0;
@@ -62,6 +77,7 @@ export default function CommandesFournisseursListPage() {
   const [fournisseurs, setFournisseurs] = useState<Fournisseur[]>([]);
   const [filters, setFilters] = useState(defaultFilters);
   const [showFilters, setShowFilters] = useState(false);
+  const [recherche, setRecherche] = useState('');
   const [loading, setLoading] = useState(true);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isFournisseurModalOpen, setIsFournisseurModalOpen] = useState(false);
@@ -147,6 +163,23 @@ export default function CommandesFournisseursListPage() {
       toast.error('Erreur lors de la mise à jour du statut.');
     }
   };
+
+  // Recherche à l'écran : numéro, prestataire, proforma, nom de campagne, client, budget.
+  const affichees = useMemo(() => {
+    if (!recherche.trim()) return commandes;
+    return commandes.filter((c) =>
+      correspondRecherche(
+        texteRecherche(
+          c.numero,
+          c.fournisseur?.entreprise,
+          budgetDuBon(c)?.numero,
+          ...proformasDuBon(c).map((p) => `${p.numero} ${libelleCampagneProforma(p)}`),
+          ...(c.proformas ?? []).map((p) => p.invoice.client?.nom)
+        ),
+        recherche
+      )
+    );
+  }, [commandes, recherche]);
 
   const summary = useMemo(() => {
     const total = commandes.reduce((sum, c) => sum + Number(c.montantNet), 0);
@@ -245,6 +278,17 @@ export default function CommandesFournisseursListPage() {
               Tout effacer
             </Button>
           )}
+
+          <div className="relative ml-auto w-full sm:w-72">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={recherche}
+              onChange={(e) => setRecherche(e.target.value)}
+              placeholder="Numéro, prestataire, proforma, campagne…"
+              className="h-9 pl-8"
+              aria-label="Rechercher un bon de commande"
+            />
+          </div>
         </div>
 
         {showFilters && (
@@ -277,6 +321,7 @@ export default function CommandesFournisseursListPage() {
             <TableRow className="bg-muted/40">
               <TableHead>Prestataire</TableHead>
               <TableHead>Numéro</TableHead>
+              <TableHead>Proforma / Budget</TableHead>
               <TableHead>Date</TableHead>
               <TableHead className="text-center">Articles</TableHead>
               <TableHead className="text-right">Montant Net</TableHead>
@@ -286,11 +331,16 @@ export default function CommandesFournisseursListPage() {
           </TableHeader>
           <TableBody>
             {loading ? (
-              <TableRow><TableCell colSpan={7} className="h-24 text-center">Chargement...</TableCell></TableRow>
-            ) : commandes.length === 0 ? (
-              <TableRow><TableCell colSpan={7} className="h-24 text-center">Aucun bon de commande trouvé.</TableCell></TableRow>
+              <TableRow><TableCell colSpan={8} className="h-24 text-center">Chargement...</TableCell></TableRow>
+            ) : affichees.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={8} className="h-24 text-center">
+                  {recherche.trim() && commandes.length > 0 ? `Aucun bon de commande pour « ${recherche.trim()} ».` : 'Aucun bon de commande trouvé.'}
+                </TableCell>
+              </TableRow>
             ) : (
-              commandes.map((commande) => {
+              affichees.map((commande) => {
+                const budget = budgetDuBon(commande);
                 return (
                   <TableRow key={commande.id} className="hover:bg-muted/30">
                     <TableCell className="font-medium">
@@ -321,6 +371,15 @@ export default function CommandesFournisseursListPage() {
                           </span>
                         )}
                       </div>
+                    </TableCell>
+                    <TableCell className="max-w-[14rem]">
+                      <ProformaEtCampagne proformas={proformasDuBon(commande)} />
+                      {budget && (
+                        <Link href={`/budget/demandes/${budget.id}`} className="block text-[11px] text-muted-foreground hover:underline">
+                          Budget {budget.numero}
+                        </Link>
+                      )}
+                      {!budget && proformasDuBon(commande).length === 0 && <span className="text-xs text-muted-foreground">—</span>}
                     </TableCell>
                     <TableCell className="whitespace-nowrap">{format(new Date(commande.dateCommande), 'dd/MM/yyyy')}</TableCell>
                     <TableCell className="text-center">{commande.lignes.length}</TableCell>

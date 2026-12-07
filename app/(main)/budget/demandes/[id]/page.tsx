@@ -57,6 +57,8 @@ import { BudgetLigneDetailDialog, type BudgetLigneDetailCible } from '@/componen
 import { CLASSES_DELAI, etatDelaiLigne, libelleDelai } from '@/lib/budgetDelai';
 import { SANS_DEPARTEMENT, totauxParDepartement } from '@/lib/departements';
 import { cn } from '@/lib/utils';
+import { NomCampagne } from '@/components/proforma/NomCampagne';
+import type { CampagneDeProforma } from '@/lib/campagneProforma';
 import { toast } from 'sonner';
 import { ArrowLeft, ChevronsDownUp, ChevronsUpDown, FileText, CheckCircle2, XCircle, Wallet, Paperclip, Pencil, Plus, Lock, FileWarning, FileCheck2, TrendingUp, Undo2, Repeat, Copy, Check, Scale, AlertTriangle, Trash2, Printer, FileSignature, Clock, CalendarClock, NotebookText, Hand } from 'lucide-react';
 import type { DocumentUploadType } from '@/lib/demandeBudgetAttachmentTypes';
@@ -158,7 +160,7 @@ interface DemandeBudgetDetail {
   }[];
   attachments: { id: string; kind: string; url: string; fileName: string; depenseId: string | null; ligneId?: string | null; ajouteParNom?: string | null; ajouteParEmail?: string | null }[];
   bonCommande: { id: string; numero: string; fournisseur: { entreprise: string } } | null;
-  proformas: { invoice: { id: string; numero: string; objet: string; client: { nom: string } } }[];
+  proformas: { invoice: CampagneDeProforma & { id: string; numero: string; objet: string; client: { nom: string } } }[];
   depenses: BudgetDepense[];
   commentaires: BudgetCommentaire[];
   depassements: BudgetDepassement[];
@@ -651,6 +653,18 @@ export default function DemandeBudgetDetailPage() {
             </Badge>
           </div>
           <h1 className="text-3xl font-bold">{demande.numero}</h1>
+          {demande.proformas.length > 0 && (
+            <div className="mt-1 max-w-2xl text-sm text-indigo-100">
+              {demande.proformas.map((p) => (
+                <div key={p.invoice.id} className="flex min-w-0 items-baseline gap-2">
+                  <Link href={`/facture/${p.invoice.id}`} className="shrink-0 font-mono text-white hover:underline">
+                    {p.invoice.numero}
+                  </Link>
+                  <NomCampagne proforma={p.invoice} className="text-sm text-fuchsia-100" />
+                </div>
+              ))}
+            </div>
+          )}
           <p className="text-indigo-100 text-sm mt-2">
             {demande.statut === 'EN_PREPARATION' ? 'Ouvert' : 'Soumise'} le {format(new Date(demande.createdAt), 'dd MMMM yyyy', { locale: fr })} par{' '}
             <span className="text-white font-medium">{demande.requesterName || demande.requesterEmail}</span>
@@ -890,6 +904,7 @@ export default function DemandeBudgetDetailPage() {
                       <Link href={`/facture/${p.invoice.id}`} className="text-primary hover:underline">
                         {p.invoice.numero} — {p.invoice.objet}
                       </Link>
+                      <NomCampagne proforma={p.invoice} className="ml-4" />
                     </li>
                   ))}
                 </ul>

@@ -78,6 +78,29 @@ export function texteRechercheCampagne(p: CampagneDeProforma | null | undefined)
   return sansAccent(libelleCampagneProforma(p));
 }
 
+/** Texte de recherche fait de plusieurs morceaux (numéros, noms…), sans accents, en minuscules. */
+export function texteRecherche(...morceaux: (string | null | undefined)[]): string {
+  return sansAccent(morceaux.filter(Boolean).join(' '));
+}
+
+/** Vrai si tous les mots de la saisie se trouvent dans le texte (préparé par texteRecherche). */
+export function correspondRecherche(texte: string, saisie: string): boolean {
+  const mots = sansAccent(saisie).split(/\s+/).filter(Boolean);
+  return mots.every((m) => texte.includes(m));
+}
+
+/**
+ * Nom de campagne tel qu'envoyé aux autres applications (CampTrack) : le nom seul, les services, et
+ * le libellé complet « Nom (Services) ». null tant que la proforma n'a pas de nom.
+ */
+export function campagnePourIntegration(p: CampagneDeProforma | null | undefined) {
+  return {
+    nomCampagne: p?.nomCampagne ? normaliserNomCampagne(p.nomCampagne) : null,
+    servicesCampagne: servicesDeProforma(p),
+    campagne: libelleCampagneProforma(p) || null,
+  };
+}
+
 /** À inclure dans une requête Prisma sur Invoice pour afficher la campagne. */
 export const SELECT_CAMPAGNE_PROFORMA = {
   nomCampagne: true,

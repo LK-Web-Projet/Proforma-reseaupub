@@ -28,6 +28,8 @@ import { CommandeStatutControl } from "@/components/fournisseurs/CommandeStatutC
 import { EditCommandeFournisseurModal } from "@/components/fournisseurs/EditCommandeFournisseurModal";
 import { resolveTypeFournisseur } from "@/lib/typeFournisseur";
 import { CommandeLiasseCard, type CommandeSuivi } from "@/components/fournisseurs/CommandeLiasseCard";
+import { NomCampagne } from "@/components/proforma/NomCampagne";
+import type { CampagneDeProforma } from "@/lib/campagneProforma";
 import { etatLiasse } from "@/lib/commandeFournisseurLiasse";
 import { genererBonCommandePdf } from "@/lib/pdf/bonCommandePdf";
 import { useDroits } from "@/components/DroitsProvider";
@@ -78,7 +80,7 @@ interface EntrepriseConfig {
 }
 
 interface ProformaAssociee {
-    invoice: {
+    invoice: CampagneDeProforma & {
         id: string;
         numero: string;
         objet: string;
@@ -335,6 +337,25 @@ export default function CommandeDetailPage() {
                                 Bon de Commande Fournisseur
                             </p>
                             <h1 className="text-3xl font-bold">{commande.numero}</h1>
+                            {/* Proforma et nom de campagne : ceux du bon, sinon ceux du budget qui le finance. */}
+                            <div className="mt-1 max-w-xl space-y-0.5 text-sm text-rose-100">
+                                {(commande.proformas.length > 0
+                                    ? commande.proformas.map((p) => p.invoice)
+                                    : (commande.ligneBudget?.demandeBudget.proformas ?? []).map((p) => p.invoice)
+                                ).map((p) => (
+                                    <div key={p.id} className="flex min-w-0 items-baseline gap-2">
+                                        <Link href={`/facture/${p.id}`} className="shrink-0 font-mono text-white hover:underline">
+                                            {p.numero}
+                                        </Link>
+                                        <NomCampagne proforma={p} className="text-sm text-white/90" />
+                                    </div>
+                                ))}
+                                {commande.ligneBudget && (
+                                    <Link href={`/budget/demandes/${commande.ligneBudget.demandeBudget.id}`} className="block hover:underline">
+                                        Budget {commande.ligneBudget.demandeBudget.numero}
+                                    </Link>
+                                )}
+                            </div>
                         </div>
                         <div className="text-right">
                             <div className="mb-2 flex justify-end">
@@ -561,6 +582,7 @@ export default function CommandeDetailPage() {
                                     >
                                         {p.invoice.numero} — {p.invoice.objet}
                                     </Link>
+                                    <NomCampagne proforma={p.invoice} className="mt-0.5" />
                                     {p.invoice.client?.nom && (
                                         <p className="text-xs text-gray-500 mt-0.5">{p.invoice.client.nom}</p>
                                     )}

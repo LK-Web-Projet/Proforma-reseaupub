@@ -25,6 +25,33 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-07 (suite) — Nom de campagne sur la proforma (étape 2) : budgets, bons de commande, recherche, CampTrack
+
+**Demande / Contexte**
+Suite de l'étape 1 : faire apparaître le nom de campagne là où l'on travaille sur la campagne (budgets, bons de commande), le rendre cherchable, et l'envoyer à CampTrack. L'utilisateur a aussi donné sa propre liste de services, à mettre à la place de celle proposée.
+
+**Modifications apportées**
+- Services de départ remplacés dans la mise à jour de la base de l'étape 1 (pas encore appliquée, vérifié sur la base de test) : Distribution flyers, Animation commerciale, Vélo publicitaire, Affichage publicitaire, Panneaux indoor, Tricycle publicitaire, Bus et taxi publicitaires, Sac à dos publicitaire. Orthographe corrigée (« Tricycle », « commerciale »).
+- Liste des budgets : colonne « Proforma / Campagne » (numéro cliquable, nom de campagne dessous, « +N » s'il y a plusieurs proformas) et recherche à l'écran (numéro, nom du budget, proforma, campagne, client, demandeur, départements ; sans accents, tous les mots). `GET /api/demandes-budget` renvoie les services de campagne.
+- Fiche du budget : proforma(s) et nom de campagne sous le numéro, et dans « Proforma(s) associée(s) ».
+- Liste des bons de commande : colonne « Proforma / Budget » (la proforma du bon, sinon celle du budget qui le finance ; numéro du budget cliquable) et recherche à l'écran. `GET /api/fournisseurs/commandes` renvoie la proforma du budget et l'ancien rattachement d'un budget entier.
+- Fiche du bon de commande : proforma, campagne et budget sous le numéro ; campagne dans « Proforma(s) associée(s) ».
+- Création / modification / rattachement d'un bon de commande (`RattachementCommandeField`, campagne) : nom de campagne de la proforma choisie, ou « Lui donner un nom » si elle n'en a pas (droit Valider ou Modifier la proforma).
+- Recherche générale (`/api/recherche`) : nom de campagne et services cherchés dans les proformas, les budgets (via leur proforma) et les bons de commande (leur proforma ou celle de leur budget) ; la campagne s'affiche dans les résultats.
+- Intégration CampTrack (`/api/integration/proformas` et `/[id]`) : champs `nomCampagne`, `servicesCampagne` (`[{id, nom}]`) et `campagne` (libellé « Nom (Services) »). Côté CampTrack : voir son HISTORIQUE.md.
+- `components/proforma/NomCampagne.tsx` : cellule commune `ProformaEtCampagne` ; `lib/campagneProforma.ts` : `texteRecherche`, `correspondRecherche`, `campagnePourIntegration`.
+- Guide de l'équipe mis à jour.
+
+**Erreurs rencontrées & solutions**
+- La fenêtre du nom de campagne s'ouvre à l'intérieur du formulaire d'un budget ou d'un bon de commande : sa validation aurait aussi envoyé ce formulaire (l'envoi remonte d'une fenêtre à son formulaire parent). Corrigé : l'envoi de la fenêtre s'arrête à elle. Le formulaire de budget de l'étape 1 avait le même risque, corrigé du même coup.
+
+**À tester / points d'attention**
+- Appliquer la mise à jour de la base (`pnpm prisma migrate deploy`) : la liste des services sera celle de l'utilisateur.
+- Listes des budgets et des bons de commande : nouvelle colonne, recherche par nom de campagne.
+- Nouveau bon de commande de campagne sur une proforma sans nom : « Lui donner un nom », puis vérifier que le bon n'est PAS enregistré en même temps.
+- Recherche générale : taper un mot du nom de campagne ou un service.
+- CampTrack : nouvelle campagne → choisir une proforma nommée → le nom se remplit (CampTrack doit pointer sur ce Proforma à jour).
+
 ## 2026-12-07 (suite) — Nom de campagne sur la proforma (étape 1)
 
 **Demande / Contexte**
@@ -34,7 +61,7 @@ Les objets des proformas sont souvent vagues (« Devis », « Campagne Publicita
 - Base (`prisma/migrations/20261207100000_campagne_proforma`, ajouts seulement) :
   - `Invoice.nomCampagne` ;
   - tables `ServiceCampagne` (liste, ordre, actif) et `InvoiceServiceCampagne` (services d'une proforma) ;
-  - 11 services de départ (affichage, publicité mobile, animation commerciale, hôtesses, flyers, crieurs, impression, digital, vidéo, événementiel, objets publicitaires), modifiables ;
+  - 8 services de départ, donnés par l'utilisateur (remplacent une première liste de 11 proposée, la mise à jour n'ayant pas encore été appliquée) : Distribution flyers, Animation commerciale, Vélo publicitaire, Affichage publicitaire, Panneaux indoor, Tricycle publicitaire, Bus et taxi publicitaires, Sac à dos publicitaire ; modifiables ;
   - droit `parametres.servicesCampagne` donné aux rôles qui gèrent les utilisateurs ou les réglages ;
   - reprise : le nom de campagne saisi sur un budget de campagne est recopié sur sa proforma (sans service).
 - `lib/campagneProforma.ts` (affichage « Nom (Services) », suggestion « Campagne + sujet + client » tirée de l'objet, recherche sans accents) et `lib/servicesCampagneServeur.ts` (contrôles).

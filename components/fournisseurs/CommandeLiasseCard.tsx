@@ -29,6 +29,7 @@ import {
   type TypeDocumentCommandeValue,
 } from '@/lib/commandeFournisseurLiasse';
 import { useDroits } from '@/components/DroitsProvider';
+import type { ProformaCourte } from '@/components/proforma/NomCampagne';
 
 /** Proforma fournisseur jointe au budget du bon (GET …/documents). */
 interface ProformaBudget {
@@ -57,7 +58,18 @@ export interface CommandeSuivi {
     factureFournisseurId: string | null;
     cashJournalEntry: { date_operation: string; libelle: string; budgetDepense: { demandeBudgetId: string } | null; paiement: { invoiceId: string } | null };
   }[];
-  ligneBudget: { id: string; designation: string; demandeBudget: { id: string; numero: string; type: string; statut: string } } | null;
+  ligneBudget: {
+    id: string;
+    designation: string;
+    demandeBudget: {
+      id: string;
+      numero: string;
+      type: string;
+      statut: string;
+      /** Proforma du budget (avec son nom de campagne), affichée en tête de la fiche du bon. */
+      proformas?: { invoice: ProformaCourte }[];
+    };
+  } | null;
   /** Proforma du bon (une seule) : détermine les lignes de budget proposées. */
   proformas?: { invoice: { id: string } }[];
   /** DIRECTE = campagne dont la proforma n'a pas de budget : aucune ligne à rattacher (voir modeValidationCommande). */

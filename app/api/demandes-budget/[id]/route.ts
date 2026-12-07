@@ -5,6 +5,7 @@ import { accesAuBudget, estResponsable, ligneVisible, refusSaisieDepartement, sa
 import { facturesPrestatairesPayables } from "@/lib/commandeFournisseurSuivi";
 import { lignesASigner, typesBudgetSigneRequis } from "@/lib/budgetSuivi";
 import { lecturesDuCompte } from "@/lib/budgetLecture";
+import { SELECT_CAMPAGNE_PROFORMA } from "@/lib/campagneProforma";
 import { demandeLigneTousDepartements, droitsLigne, refusAccorderNouvelleLigne, refusDeciderDemandeLigne, refusDemanderLigne } from "@/lib/budgetDiscussion";
 
 export async function GET(
@@ -47,7 +48,7 @@ export async function GET(
         },
         attachments: true,
         bonCommande: { include: { fournisseur: true } },
-        proformas: { include: { invoice: { include: { client: true } } } },
+        proformas: { include: { invoice: { include: { client: true, servicesCampagne: SELECT_CAMPAGNE_PROFORMA.servicesCampagne } } } },
         depenses: {
           orderBy: { dateDepense: "desc" },
           include: {
