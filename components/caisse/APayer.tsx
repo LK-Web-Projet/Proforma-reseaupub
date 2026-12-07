@@ -1,13 +1,15 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { format } from 'date-fns';
-import { FileText, HandCoins } from 'lucide-react';
+import { FileText, HandCoins, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import type { CiblePaiement } from '@/components/fournisseurs/PayerFactureDialog';
 import { BoutonRetardPaiement, EcheanceFacture, classeLigneRetard } from '@/components/fournisseurs/RetardPaiement';
 import type { EtatEcheance } from '@/lib/retardPaiement';
+import { correspondRecherche, texteRecherche } from '@/lib/campagneProforma';
 import { cn } from '@/lib/utils';
 
 export interface FactureAPayer {
@@ -87,7 +89,27 @@ function Rattachement({ r }: { r: FactureAPayer['rattachement'] }) {
   return <span className="text-muted-foreground">Caisse seule (aucun budget)</span>;
 }
 
-/** Liste des factures en attente et des avances possibles, avec leur bouton de paiement. */
+/** Texte de recherche d'une facture : prestataire, référence, bon, budget / ligne ou campagne, montants. */
+function texteFacture(f: FactureAPayer): string {
+  const r = f.rattachement;
+  return texteRecherche(
+    f.fournisseur.entreprise,
+    `facture ${f.reference}`,
+    f.commande ? `BC ${f.commande.numero}` : null,
+    r.type === 'BUDGET' ? `budget ${r.budgetNumero} ${r.ligne}` : r.type === 'PROFORMA' ? `campagne ${r.proformaNumero}` : 'caisse',
+    String(Math.round(f.reste)),
+    String(Math.round(f.montant))
+  );
+}
+
+function texteAvance(c: AvancePossible): string {
+  return texteRecherche(`BC ${c.numero}`, c.fournisseur.entreprise, `budget ${c.budgetNumero} ${c.ligne}`, String(Math.round(c.reste)));
+}
+
+/**
+ * Liste des factures en attente et des avances possibles, avec leur bouton de paiement. Une
+ * recherche (prestataire, référence, bon, budget, ligne, campagne, montant) filtre les deux listes.
+ */
 export function ListeAPayer({
   donnees,
   onPayer,
@@ -97,17 +119,39 @@ export function ListeAPayer({
   onPayer: (cible: CiblePaiement) => void;
   avecAvances?: boolean;
 }) {
+  const [recherche, setRecherche] = useState('');
+  const enRecherche = recherche.trim().length > 0;
+  const factures = useMemo(
+    () => (enRecherche ? donnees.factures.filter((f) => correspondRecherche(texteFacture(f), recherche)) : donnees.factures),
+    [donnees.factures, recherche, enRecherche]
+  );
+  const avances = useMemo(
+    () => (enRecherche ? donnees.avances.filter((c) => correspondRecherche(texteAvance(c), recherche)) : donnees.avances),
+    [donnees.avances, recherche, enRecherche]
+  );
+  const compte = (vus: number, total: number) => (enRecherche ? `${vus} sur ${total}` : String(total));
+
   return (
     <div className="space-y-4 text-sm">
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          value={recherche}
+          onChange={(e) => setRecherche(e.target.value)}
+          placeholder="Rechercher : prestataire, n° de facture ou de bon, budget, ligne, campagne, montant…"
+          className="pl-9"
+          autoFocus
+        />
+      </div>
       <div className="space-y-2">
         <p className="flex items-center gap-2 font-semibold">
-          <FileText className="h-4 w-4" /> Factures en attente ({donnees.factures.length})
+          <FileText className="h-4 w-4" /> Factures en attente ({compte(factures.length, donnees.factures.length)})
         </p>
-        {donnees.factures.length === 0 ? (
-          <p className="text-muted-foreground">Aucune facture en attente.</p>
+        {factures.length === 0 ? (
+          <p className="text-muted-foreground">{enRecherche ? 'Aucune facture ne correspond à la recherche.' : 'Aucune facture en attente.'}</p>
         ) : (
           <div className="divide-y rounded-md border">
-            {donnees.factures.map((f) => (
+            {factures.map((f) => (
               <div key={f.id} className={cn('flex flex-wrap items-center justify-between gap-3 px-3 py-2', classeLigneRetard(f.echeance))}>
                 <div className="min-w-0 space-y-0.5">
                   <p className="font-medium">
@@ -141,13 +185,15 @@ export function ListeAPayer({
       {avecAvances && (
         <div className="space-y-2">
           <p className="flex items-center gap-2 font-semibold">
-            <HandCoins className="h-4 w-4" /> Avances possibles sur bon de commande ({donnees.avances.length})
+            <HandCoins className="h-4 w-4" /> Avances possibles sur bon de commande ({compte(avances.length, donnees.avances.length)})
           </p>
-          {donnees.avances.length === 0 ? (
-            <p className="text-muted-foreground">Aucun bon de commande validé avec un reste à payer.</p>
+          {avances.length === 0 ? (
+            <p className="text-muted-foreground">
+              {enRecherche ? 'Aucun bon de commande ne correspond à la recherche.' : 'Aucun bon de commande validé avec un reste à payer.'}
+            </p>
           ) : (
             <div className="divide-y rounded-md border">
-              {donnees.avances.map((c) => (
+              {avances.map((c) => (
                 <div key={c.id} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2">
                   <div className="min-w-0 space-y-0.5">
                     <p className="font-medium">

@@ -6,7 +6,7 @@ import { AlertTriangle, Loader2, Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
 import { moyensProposes } from '@/lib/moyensPaiement';
@@ -155,7 +155,7 @@ export function PayerFactureDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-2xl max-h-[90vh] flex flex-col">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2"><Wallet className="h-5 w-5" /> {avance ? 'Verser une avance' : 'Appliquer le paiement'}</DialogTitle>
           <DialogDescription>
@@ -165,6 +165,7 @@ export function PayerFactureDialog({
           </DialogDescription>
         </DialogHeader>
 
+        <DialogBody>
         {chargement || !infos ? (
           <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
         ) : (
@@ -275,8 +276,9 @@ export function PayerFactureDialog({
             )}
           </div>
         )}
+        </DialogBody>
 
-        <DialogFooter>
+        <DialogFooter className="-mx-6 border-t px-6 pt-4">
           <Button variant="outline" onClick={onClose}>Fermer</Button>
           <Button onClick={payer} disabled={bloque || envoi} className="gap-2">
             {envoi && <Loader2 className="h-4 w-4 animate-spin" />} {avance ? "Verser l'avance" : `Payer ${infos ? fcfa(infos.reste) : ''}`}

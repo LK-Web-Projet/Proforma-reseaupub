@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { InvoiceCombobox } from '@/components/InvoiceCombobox';
 import { moyensProposes } from '@/lib/moyensPaiement';
@@ -224,7 +224,7 @@ export function EncaissementClientDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-3xl max-h-[90vh] flex flex-col">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <TrendingUp className="h-5 w-5 text-green-600" /> Encaissement d&apos;un client
@@ -234,7 +234,7 @@ export function EncaissementClientDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
+        <DialogBody className="space-y-4">
           {/* Proforma */}
           {!invoiceIdImpose && (
             <div className="space-y-2">
@@ -264,7 +264,7 @@ export function EncaissementClientDialog({
           {proforma && (
             <>
               {/* Nature et montant */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
                 <div className="space-y-2">
                   <Label>Nature du paiement *</Label>
                   <Select value={nature} onValueChange={(v) => choisirNature(v as NatureEncaissementValue)}>
@@ -373,8 +373,8 @@ export function EncaissementClientDialog({
                     </SelectContent>
                   </Select>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="space-y-1 sm:col-span-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                    <div className="space-y-1 sm:col-span-2 md:col-span-3">
                       <Label htmlFor="enc-fact-file">Fichier de la facture *</Label>
                       <Input id="enc-fact-file" type="file" accept=".pdf,image/*" onChange={(e) => setFactureFile(e.target.files?.[0] ?? null)} />
                     </div>
@@ -403,19 +403,22 @@ export function EncaissementClientDialog({
                       </>
                     )}
                     {soldeApres && (
-                      <p className="text-xs text-muted-foreground sm:col-span-2">Cet encaissement solde la proforma : pas de relance à prévoir pour cette facture.</p>
+                      <p className="text-xs text-muted-foreground sm:col-span-2 md:col-span-3">Cet encaissement solde la proforma : pas de relance à prévoir pour cette facture.</p>
                     )}
                   </div>
                 )}
               </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="enc-preuves">Preuve du paiement (facultatif)</Label>
-                <Input id="enc-preuves" type="file" multiple onChange={(e) => setPreuves(Array.from(e.target.files ?? []))} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="enc-notes">Notes (facultatif)</Label>
-                <Textarea id="enc-notes" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
+              {/* Preuve et notes côte à côte. */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label htmlFor="enc-preuves">Preuve du paiement (facultatif)</Label>
+                  <Input id="enc-preuves" type="file" multiple onChange={(e) => setPreuves(Array.from(e.target.files ?? []))} />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="enc-notes">Notes (facultatif)</Label>
+                  <Textarea id="enc-notes" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
+                </div>
               </div>
             </>
           )}
@@ -425,9 +428,9 @@ export function EncaissementClientDialog({
               <AlertCircle className="h-4 w-4 shrink-0" /> {erreur}
             </div>
           )}
-        </div>
+        </DialogBody>
 
-        <DialogFooter className="gap-2">
+        <DialogFooter className="-mx-6 gap-2 border-t px-6 pt-4">
           <Button variant="outline" onClick={onClose}>
             Annuler
           </Button>

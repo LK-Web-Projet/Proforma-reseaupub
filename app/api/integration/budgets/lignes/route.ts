@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { verifyIntegrationKey } from "@/lib/integrationAuth";
-import { etatDepensable, getLigneDisponible, lignesASigner } from "@/lib/budgetSuivi";
+import { etatDepensable, getLigneDisponible, lignesASignerBloquees } from "@/lib/budgetSuivi";
 
 
 /**
@@ -23,14 +23,14 @@ export async function GET(request: NextRequest) {
       orderBy: { createdAt: "asc" },
       select: { id: true, numero: true, type: true, statut: true, validatedAt: true, lignes: { where: { statutValidation: "ACCORDEE" }, orderBy: { designation: "asc" } } },
     });
-    // Budget ouvert ET budget signé joint s'il est exigé : sinon ses lignes ne sont pas renvoyées
+    // Budget ouvert ET (une fois toutes ses lignes décidées) budget signé joint s'il est exigé : sinon ses lignes ne sont pas renvoyées
     // (CampTrack affiche alors « budget pas ouvert aux dépenses »).
     const ouverts = [];
     for (const b of budgets) if ((await etatDepensable(prisma, b)).depensable) ouverts.push(b);
     const lignes = [];
     for (const b of ouverts) {
       // Ligne ajoutée après coup, en attente d'un nouveau budget signé : pas encore payable.
-      const aSigner = await lignesASigner(prisma, b);
+      const aSigner = await lignesASignerBloquees(prisma, b);
       for (const l of b.lignes) {
         if (aSigner.has(l.id)) continue;
         const d = await getLigneDisponible(prisma, l);

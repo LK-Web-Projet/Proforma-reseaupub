@@ -13,8 +13,8 @@ export default function NewFacturePage() {
     );
   }
   return (
-    <div className="max-w-6xl mx-auto">
-      <h1 className="text-2xl font-bold mb-4">Créer une nouvelle facture</h1>
+    // Toute la largeur de l'écran : les lignes de produits ont la place de s'afficher en entier.
+    <div className="w-full">
       {charge && <FactureForm />}
     </div>
   );

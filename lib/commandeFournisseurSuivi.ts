@@ -1,5 +1,5 @@
 import { NatureDepense, Prisma, StatutCommandeFournisseur, StatutDemandeBudget, StatutFactureFournisseur } from "@prisma/client";
-import { BUDGET_EPSILON, getLigneDisponible, signatureAttendue } from "@/lib/budgetSuivi";
+import { BUDGET_EPSILON, getLigneDisponible, signatureBloqueDepenses } from "@/lib/budgetSuivi";
 import { TYPES_BUDGET_BON_HORS_CAMPAGNE, typeBudgetLabel } from "@/lib/budgetTypes";
 import { etatLiasse, partsLignesCommande, payeSurCommande, repartirAuProrata } from "@/lib/commandeFournisseurLiasse";
 import { exigeBonDeCommande } from "@/lib/typeFournisseur";
@@ -436,7 +436,7 @@ export interface BudgetPourFacture {
   periodeMois: string | null;
   contexte: string;
   proforma: string | null;
-  /** Budget validé partiellement dont le scan signé manque : la facture s'enregistre, mais rien ne se paie avant. */
+  /** Budget entièrement décidé dont le scan signé manque : la facture s'enregistre, mais rien ne se paie avant. */
   signatureAttendue: boolean;
   lignes: { id: string; designation: string; categorie: string | null; departement: string | null; plafond: number; consomme: number; engage: number; reste: number }[];
 }
@@ -475,7 +475,7 @@ export async function budgetsPourFacture(db: Db, factureIdExclu?: string | null)
       periodeMois: b.periodeMois?.toISOString() ?? null,
       contexte: b.contexteMotivation,
       proforma: b.proformas[0]?.invoice.numero ?? null,
-      signatureAttendue: await signatureAttendue(db, b),
+      signatureAttendue: await signatureBloqueDepenses(db, b),
       lignes: await Promise.all(
         b.lignes.map(async (l) => {
           const e = await engagementLigne(db, l.id, null, factureIdExclu);

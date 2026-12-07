@@ -1,5 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { etatDepensable, getLigneDisponible, lignesASigner, messageLigneASigner } from "@/lib/budgetSuivi";
+import { etatDepensable, getLigneDisponible, lignesASignerBloquees, messageLigneASigner } from "@/lib/budgetSuivi";
 import { facturesPrestatairesPayables } from "@/lib/commandeFournisseurSuivi";
 
 type Db = Prisma.TransactionClient;
@@ -50,13 +50,13 @@ export async function budgetsDepensables(db: Db, where: Prisma.DemandeBudgetWher
 
   const budgetsAvecReste = [];
   for (const b of budgets) {
-    // Budget ouvert ET budget signé joint s'il est exigé (sinon aucune ligne n'est proposée).
+    // Budget ouvert ET, une fois toutes ses lignes décidées, budget signé joint s'il est exigé.
     const etat = await etatDepensable(db, b);
     const { depensable } = etat;
     let { motif } = etat;
     const lignes = [];
     if (depensable) {
-      const aSigner = await lignesASigner(db, b);
+      const aSigner = await lignesASignerBloquees(db, b);
       const bloquees = b.lignes.filter((l) => aSigner.has(l.id));
       if (bloquees.length > 0 && bloquees.length === b.lignes.length) motif = messageLigneASigner(bloquees.map((l) => l.designation).join(", "));
       for (const l of b.lignes) {

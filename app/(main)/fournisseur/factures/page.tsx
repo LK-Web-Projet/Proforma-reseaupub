@@ -20,8 +20,10 @@ import { FactureStatutControl } from '@/components/fournisseurs/FactureStatutCon
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import {
   CalendarIcon, Pencil, Plus, X, Building2, Wallet, Clock, CheckCircle2, AlarmClock,
-  SlidersHorizontal, ChevronDown,
+  SlidersHorizontal, ChevronDown, Search,
 } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import { correspondRecherche, texteRecherche } from '@/lib/campagneProforma';
 import { DateRange } from 'react-day-picker';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
@@ -85,6 +87,8 @@ export default function FacturesListPage() {
   const [fournisseurs, setFournisseurs] = useState<Fournisseur[]>([]);
   const [filters, setFilters] = useState(defaultFilters);
   const [showFilters, setShowFilters] = useState(false);
+  // Recherche libre dans la liste affichée (prestataire, référence, bon, montant).
+  const [recherche, setRecherche] = useState('');
   const [loading, setLoading] = useState(true);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isFournisseurModalOpen, setIsFournisseurModalOpen] = useState(false);
@@ -216,6 +220,23 @@ export default function FacturesListPage() {
     return { total, paye, enAttente, count: factures.length };
   }, [factures]);
 
+  const facturesVisibles = useMemo(() => {
+    if (!recherche.trim()) return factures;
+    return factures.filter((f) =>
+      correspondRecherche(
+        texteRecherche(
+          f.fournisseur.entreprise,
+          f.reference,
+          f.commande ? `BC ${f.commande.numero}` : null,
+          STATUS_LABELS[f.status],
+          String(Math.round(Number(f.montant))),
+          format(new Date(f.date), 'dd/MM/yyyy')
+        ),
+        recherche
+      )
+    );
+  }, [factures, recherche]);
+
   return (
     <div className="max-w-7xl mx-auto">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
@@ -310,6 +331,16 @@ export default function FacturesListPage() {
 
       <div className="mb-6">
         <div className="flex items-center gap-2 flex-wrap">
+          <div className="relative w-full sm:w-80">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={recherche}
+              onChange={(e) => setRecherche(e.target.value)}
+              placeholder="Rechercher : prestataire, référence, n° de bon, montant…"
+              className="h-9 pl-9"
+              aria-label="Rechercher une facture"
+            />
+          </div>
           <Button
             variant="outline"
             size="sm"
@@ -415,10 +446,14 @@ export default function FacturesListPage() {
           <TableBody>
             {loading ? (
               <TableRow><TableCell colSpan={7} className="h-24 text-center">Chargement...</TableCell></TableRow>
-            ) : factures.length === 0 ? (
-              <TableRow><TableCell colSpan={7} className="h-24 text-center">Aucune facture trouvée.</TableCell></TableRow>
+            ) : facturesVisibles.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={7} className="h-24 text-center">
+                  {factures.length > 0 ? `Aucune facture ne correspond à « ${recherche.trim()} » sur la période.` : 'Aucune facture trouvée.'}
+                </TableCell>
+              </TableRow>
             ) : (
-              factures.map((facture) => {
+              facturesVisibles.map((facture) => {
                 const isLocked = facture.status === 'PAYEE' || facture.status === 'ANNULEE';
                 return (
                 <TableRow key={facture.id} className={facture.echeance?.enRetard ? classeLigneRetard(facture.echeance) : 'hover:bg-muted/30'}>

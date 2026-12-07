@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
 import { receveurObligatoire } from '@/lib/budgetTypes';
@@ -238,12 +238,14 @@ export function BudgetDepenseDialog({ demandeId, ligne, proformas, defaultModePa
 
   return (
     <Dialog open={!!ligne} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
+      {/* Fenêtre large, champs sur 3 colonnes : tout tient à l'écran ; le bouton reste visible. */}
+      <DialogContent className="sm:max-w-3xl max-h-[90vh] flex flex-col">
         <DialogHeader>
           <DialogTitle>Enregistrer une dépense</DialogTitle>
         </DialogHeader>
         {ligne && (
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col gap-4">
+            <DialogBody className="space-y-4">
             <div className="rounded-md bg-muted/50 p-3 text-sm">
               <p className="font-medium">{ligne.designation}</p>
               <p className="text-muted-foreground">Reste disponible : <strong>{formatMontant(ligne.reste)}</strong></p>
@@ -263,7 +265,7 @@ export function BudgetDepenseDialog({ demandeId, ligne, proformas, defaultModePa
               </p>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
               <div className="space-y-2">
                 <Label htmlFor="dep-montant">Montant (XOF) *</Label>
                 <Input id="dep-montant" type="number" step="0.01" min={0} max={ligne.reste} value={montant} onChange={(e) => setMontant(e.target.value)} required />
@@ -312,7 +314,7 @@ export function BudgetDepenseDialog({ demandeId, ligne, proformas, defaultModePa
                 />
               </div>
               {proformas.length > 0 && (
-                <div className="space-y-2 sm:col-span-2">
+                <div className="space-y-2 sm:col-span-2 md:col-span-3">
                   <Label>Proforma imputée *</Label>
                   <Select value={invoiceId} onValueChange={setInvoiceId}>
                     <SelectTrigger><SelectValue placeholder="Choisir la proforma" /></SelectTrigger>
@@ -325,11 +327,14 @@ export function BudgetDepenseDialog({ demandeId, ligne, proformas, defaultModePa
                   <p className="text-xs text-muted-foreground">La dépense apparaîtra dans les paiements de cette proforma.</p>
                 </div>
               )}
-              <div className="space-y-2 sm:col-span-2">
-                <Label htmlFor="dep-notes">Notes</Label>
-                <Textarea id="dep-notes" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
-              </div>
             </div>
+
+            {/* Notes et justificatif côte à côte. */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label htmlFor="dep-notes">Notes</Label>
+                <Textarea id="dep-notes" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
+              </div>
 
             <div className="space-y-3 rounded-lg border p-3">
               <div className="space-y-2">
@@ -367,8 +372,10 @@ export function BudgetDepenseDialog({ demandeId, ligne, proformas, defaultModePa
                 </>
               )}
             </div>
+            </div>
+            </DialogBody>
 
-            <DialogFooter>
+            <DialogFooter className="-mx-6 border-t px-6 pt-4">
               <Button type="button" variant="outline" onClick={onClose}>Annuler</Button>
               <Button type="submit" loading={isSubmitting} disabled={isSubmitting}>
                 {isSubmitting ? 'Enregistrement...' : 'Enregistrer la dépense'}

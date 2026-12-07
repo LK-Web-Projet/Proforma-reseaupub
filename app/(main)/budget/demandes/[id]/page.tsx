@@ -562,16 +562,19 @@ export default function DemandeBudgetDetailPage() {
   // Séparation des tâches : qui a validé le budget n'en enregistre pas les dépenses.
   const estValideur = sameEmail(role.email, demande.validatedByEmail);
   // Budget signé : exigé selon le type (Paramètres → Rôles). La DG décide d'abord les lignes, le
-  // demandeur joint ensuite le scan ; tant qu'il manque, la validation n'est pas complète et
-  // aucune dépense n'est possible (le serveur le refuse aussi).
+  // demandeur joint ensuite le scan ; tant qu'il manque, la validation n'est pas complète. Les
+  // dépenses ne sont bloquées qu'une fois toutes les lignes décidées (le serveur applique la même
+  // règle, lib/budgetSuivi.ts → signatureBloqueDepenses) : avant, les lignes accordées se dépensent.
   const budgetSigneJoint = demande.attachments.some((a) => !a.depenseId && a.kind === 'BUDGET_SIGNE');
   // Déjà validé une fois (rouvert pour une ligne ajoutée) : seule la ligne ajoutée attend un nouveau scan.
   const dejaValide = enValidation && !!demande.validatedAt;
   const signatureAttendue = enValidation && !dejaValide && !!demande.budgetSigneRequis && !budgetSigneJoint;
+  const resteADecider = nbLignesEnAttente + nbLignesACorriger > 0;
+  const signatureBloque = signatureAttendue && !resteADecider;
   const lignesASigner = demande.lignes.filter((l) => l.aSigner);
   const afficherActions = peutDeciderLignes || peutRenvoyerLignes || peutCorrigerLignes;
   // Comptable, ou accueil (petites dépenses en espèces, plafonnées).
-  const peutEnregistrerDepense = budgetOuvert && (role.canPay || !!role.canPetiteDepense) && !estValideur && !signatureAttendue;
+  const peutEnregistrerDepense = budgetOuvert && (role.canPay || !!role.canPetiteDepense) && !estValideur && !signatureBloque;
   const plafondPetiteDepense = !role.canPay && role.canPetiteDepense ? role.plafondPetiteDepense ?? 0 : null;
   // Dépassement : budget ouvert, ou entièrement consommé mais pas clôturé.
   const peutDemanderDepassement =
@@ -729,7 +732,7 @@ export default function DemandeBudgetDetailPage() {
               <p className="font-medium text-amber-800">{nbLignesACorriger} ligne(s) à corriger</p>
               <p className="text-muted-foreground">
                 Le motif est indiqué sur chacune, et vous pouvez y répondre. Modifiez-la (elle repartira en validation) ou retirez-la du budget.
-                {nbLignesAccordees > 0 && !signatureAttendue ? ' Les lignes déjà accordées sont utilisables dès maintenant.' : ''}
+                {nbLignesAccordees > 0 && !signatureBloque ? ' Les lignes déjà accordées sont utilisables dès maintenant.' : ''}
               </p>
             </div>
           </CardContent>
@@ -737,15 +740,24 @@ export default function DemandeBudgetDetailPage() {
       )}
 
       {signatureAttendue && nbLignesAccordees > 0 && (role.isImplique || estDemandeur) && (
-        <Card className="border-2 border-red-500 bg-red-50 shadow-sm">
+        <Card className={signatureBloque ? 'border-2 border-red-500 bg-red-50 shadow-sm' : 'border-2 border-amber-400 bg-amber-50 shadow-sm'}>
           <CardContent className="pt-6 flex flex-col sm:flex-row sm:items-center gap-4">
-            <FileSignature className="h-6 w-6 text-red-600 shrink-0" />
+            <FileSignature className={signatureBloque ? 'h-6 w-6 text-red-600 shrink-0' : 'h-6 w-6 text-amber-600 shrink-0'} />
             <div className="text-sm flex-1">
-              <p className="font-semibold text-red-800">Budget signé à joindre</p>
-              <p className="text-red-900/80">
+              <p className={signatureBloque ? 'font-semibold text-red-800' : 'font-semibold text-amber-800'}>Budget signé à joindre</p>
+              <p className={signatureBloque ? 'text-red-900/80' : 'text-amber-900/80'}>
                 {estDemandeur ? 'Imprimez' : 'Le demandeur doit imprimer'} le budget, le faire signer par la Direction générale, puis joindre le scan signé.
-                {' '}Tant qu&apos;il manque, le budget reste en « Validation partielle » et <strong>aucune dépense n&apos;est possible</strong>.
-                {nbLignesEnAttente + nbLignesACorriger === 0 ? ' Toutes les lignes sont décidées : le budget passera « Validé » dès que le scan sera joint.' : ''}
+                {resteADecider ? (
+                  <>
+                    {' '}En attendant la décision sur les autres lignes, <strong>les lignes déjà accordées sont utilisables</strong>. Le scan sera exigé
+                    une fois toutes les lignes décidées : sans lui, plus aucune dépense ne sera possible.
+                  </>
+                ) : (
+                  <>
+                    {' '}Toutes les lignes sont décidées : tant qu&apos;il manque, le budget reste en « Validation partielle » et{' '}
+                    <strong>aucune dépense n&apos;est possible</strong>. Il passera « Validé » dès que le scan sera joint.
+                  </>
+                )}
               </p>
             </div>
             <div className="flex gap-2 shrink-0">

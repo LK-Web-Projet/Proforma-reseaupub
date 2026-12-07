@@ -7,6 +7,7 @@ import {
   Controller,
   SubmitHandler,
   SubmitErrorHandler,
+  type Path,
 } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
@@ -28,23 +29,15 @@ import {
   CardTitle,
   CardDescription,
 } from "@/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { useRouter } from "next-nprogress-bar";
 import { ClientCombobox } from "./ClientCombobox";
-import { ProduitCombobox } from "./ProduitCombobox";
 import { ProduitModal } from "./ProduitModal";
-import { DEVISE, DEVISE_OPTIONS, UNITE_DUREE, UNITE_DUREE_OPTIONS, DISCOUNT_TYPE_OPTIONS } from "@/lib/constants";
+import { LignesProduitsEditeur, montantLigneProduit, type ChampLigneProduit } from "./proforma/LignesProduitsEditeur";
+import { DEVISE, DEVISE_OPTIONS, UNITE_DUREE, DISCOUNT_TYPE_OPTIONS } from "@/lib/constants";
 import { Textarea } from "./ui/textarea";
 import { 
     User, Info, Settings, Package, 
-    Plus, Trash2, Calculator, Receipt, 
+    Plus, Calculator, Receipt, 
     Coins, Percent, Tag, ShieldCheck
 } from "lucide-react";
 import { Badge } from "./ui/badge";
@@ -161,7 +154,7 @@ export default function FactureForm() {
     handleSubmit,
     watch,
     setValue,
-    formState: { errors },
+    formState: { errors, isSubmitted },
   } = useForm<FactureFormInput>({
     resolver: zodResolver(schema),
     defaultValues: {
@@ -195,15 +188,7 @@ export default function FactureForm() {
   };
 
   // --- Calculs des totaux ---
-  const totalHT = watchedProduits.reduce((acc, p) => {
-    const quantite = Number(p.quantite) || 0;
-    const prix = Number(p.prixUnitaire) || 0;
-    const duree = Number(p.duree) || 1;
-    const inclureDuree = p.includeduree;
-    let totalLigne = quantite * prix;
-    if (inclureDuree) totalLigne *= duree;
-    return acc + totalLigne;
-  }, 0);
+  const totalHT = watchedProduits.reduce((acc, p) => acc + montantLigneProduit(p), 0);
 
   const discountAmount = watchedIsDiscountEnabled
     ? Math.min(
@@ -250,14 +235,31 @@ export default function FactureForm() {
     toast.error(produitsMessage || "Veuillez corriger les erreurs indiquées dans le formulaire avant de continuer.");
   };
 
+  // Après un premier essai d'enregistrement, les erreurs se corrigent au fil de la saisie.
+  const optionsSaisie = { shouldDirty: true, shouldValidate: isSubmitted };
+
   const handleProduitSelected = (index: number, produitId: string) => {
-    setValue(`produits.${index}.produitId`, produitId);
+    setValue(`produits.${index}.produitId`, produitId, optionsSaisie);
     const selected = produits.find((p) => p.id === produitId);
     if (selected) {
-      setValue(`produits.${index}.designation`, selected.nom);
-      setValue(`produits.${index}.prixUnitaire`, selected.prixUnitaire);
+      setValue(`produits.${index}.designation`, selected.nom, optionsSaisie);
+      setValue(`produits.${index}.prixUnitaire`, selected.prixUnitaire, optionsSaisie);
     }
   };
+
+  const modifierLigne = (index: number, champ: ChampLigneProduit, valeur: string | boolean) => {
+    setValue(`produits.${index}.${champ}` as Path<FactureFormInput>, valeur as never, optionsSaisie);
+  };
+
+  // Message d'erreur de chaque ligne (produit manquant, quantité…), affiché sous la ligne.
+  const erreursLignes = fields.map((_, i) => {
+    const e = errors.produits?.[i];
+    if (!e) return undefined;
+    return [e.produitId, e.designation, e.quantite, e.prixUnitaire, e.duree]
+      .map((x) => x?.message)
+      .filter(Boolean)
+      .join(" ") || undefined;
+  });
 
   const handleProduitCreated = (produit: Produit) => {
     setProduits((prev) => [...prev, produit]);
@@ -267,7 +269,7 @@ export default function FactureForm() {
   };
 
   return (
-    <form onSubmit={handleSubmit(onSubmit, onError)} className="container mx-auto py-8 space-y-8 pb-32 max-w-10xl">
+    <form onSubmit={handleSubmit(onSubmit, onError)} className="w-full py-6 space-y-8 pb-32">
       <ProduitModal
         isOpen={isProduitModalOpen}
         onClose={() => setIsProduitModalOpen(false)}
@@ -475,102 +477,21 @@ export default function FactureForm() {
                 <Plus className="w-4 h-4 mr-2" /> Ajouter
               </Button>
             </CardHeader>
-            <CardContent className="p-0">
-              <Table>
-                <TableHeader className="bg-slate-50/50">
-                  <TableRow>
-                    <TableHead className="pl-6 min-w-[260px]">Désignation</TableHead>
-                    <TableHead className="w-24 text-center">Qté</TableHead>
-                    <TableHead className="w-42">Prix Unitaire</TableHead>
-                    <TableHead className="w-32">Durée (Option)</TableHead>
-                    <TableHead className="w-40 text-right">Montant</TableHead>
-                    <TableHead className="w-12 pr-6"></TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {fields.map((field, index) => (
-                    <TableRow key={field.id} className="group transition-colors hover:bg-slate-50/50">
-                      <TableCell className="pl-6 align-top space-y-1.5">
-                        <Controller
-                          name={`produits.${index}.produitId`}
-                          control={control}
-                          render={({ field }) => (
-                            <ProduitCombobox
-                              produits={produits}
-                              value={field.value}
-                              onChange={(produitId) => handleProduitSelected(index, produitId)}
-                              onAddNew={() => {
-                                setActiveProductRowIndex(index);
-                                setIsProduitModalOpen(true);
-                              }}
-                            />
-                          )}
-                        />
-                        <Input
-                          {...register(`produits.${index}.designation`)}
-                          placeholder="Désignation (modifiable)"
-                          autoComplete="off"
-                        />
-                      </TableCell>
-                      <TableCell className="align-top">
-                        <Input type="number" {...register(`produits.${index}.quantite`)} className="px-2 text-center" />
-                      </TableCell>
-                      <TableCell className="align-top">
-                        <div className="relative">
-                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-muted-foreground uppercase font-bold">{watchedDevise}</span>
-                            <Input type="number" step="0.01" {...register(`produits.${index}.prixUnitaire`)} className="pr-12" />
-                        </div>
-                      </TableCell>
-                      <TableCell className="align-top space-y-2">
-                        <div className="flex items-center gap-2">
-                            <Input type="number" step="1" {...register(`produits.${index}.duree`)} className="w-16 h-8" disabled={!watchedProduits[index]?.includeduree} />
-                            <Controller
-                                name={`produits.${index}.uniteDuree`}
-                                control={control}
-                                render={({ field }) => (
-                                    <Select onValueChange={field.onChange} defaultValue={field.value} disabled={!watchedProduits[index]?.includeduree}>
-                                        <SelectTrigger className="h-8 w-20 text-[10px]"><SelectValue /></SelectTrigger>
-                                        <SelectContent>{UNITE_DUREE_OPTIONS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
-                                    </Select>
-                                )}
-                            />
-                        </div>
-                        <div className="flex items-center gap-2">
-                             <Controller
-                                name={`produits.${index}.includeduree`}
-                                control={control}
-                                render={({ field }) => (
-                                    <Switch checked={field.value} onCheckedChange={field.onChange} className="scale-75" />
-                                )}
-                            />
-                            <span className="text-[10px] font-bold uppercase text-muted-foreground">Appliquer durée</span>
-                        </div>
-                      </TableCell>
-                      <TableCell className="align-top font-bold text-slate-700 pt-5 text-right whitespace-nowrap tabular-nums">
-                        {(() => {
-                           const p = watchedProduits[index];
-                           const qte = Number(p?.quantite) || 0;
-                           const pu = Number(p?.prixUnitaire) || 0;
-                           const duree = Number(p?.duree) || 1;
-                           let total = qte * pu;
-                           if (p?.includeduree) total *= duree;
-                           return total.toLocaleString() + " " + watchedDevise;
-                        })()}
-                      </TableCell>
-                      <TableCell className="align-top pr-6 pt-3">
-                        <Button type="button" variant="ghost" size="icon" onClick={() => remove(index)} className="text-red-400 hover:text-red-600 hover:bg-red-50 opacity-0 group-hover:opacity-100 transition-opacity">
-                          <Trash2 className="w-4 h-4" />
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-              {fields.length === 0 && (
-                  <div className="p-8 text-center border-t border-dashed">
-                      <p className="text-muted-foreground italic">Aucun produit ajouté. Cliquez sur &quot;Ajouter&quot; pour commencer.</p>
-                  </div>
-              )}
+            <CardContent className="p-4 md:p-6 bg-slate-50/40">
+              <LignesProduitsEditeur
+                lignes={fields.map((f, i) => ({ ...watchedProduits[i], cle: f.id }))}
+                produits={produits}
+                devise={watchedDevise ?? "XOF"}
+                erreurs={erreursLignes}
+                onProduitChoisi={handleProduitSelected}
+                onModifier={modifierLigne}
+                onSupprimer={remove}
+                onAjouter={() => append(defaultProduct)}
+                onNouveauProduit={(index) => {
+                  setActiveProductRowIndex(index);
+                  setIsProduitModalOpen(true);
+                }}
+              />
             </CardContent>
           </Card>
 

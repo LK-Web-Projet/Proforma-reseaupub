@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { CommandeDeLigne } from '@/components/budget/BudgetDepenseDialog';
 import { CategorieDepenseSelect } from '@/components/depenses/CategorieDepenseSelect';
@@ -127,7 +127,7 @@ export function DepenseCampagneDialog({
 
   return (
     <Dialog open={!!invoice} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-3xl max-h-[90vh] flex flex-col">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <TrendingDown className="h-5 w-5 text-red-500" /> Dépense de la campagne
@@ -137,8 +137,8 @@ export function DepenseCampagneDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <DialogBody className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
             <div className="space-y-2">
               <Label htmlFor="dc-montant">Montant (XOF) *</Label>
               <Input id="dc-montant" type="number" min={0} value={montant} onChange={(e) => setMontant(e.target.value)} />
@@ -269,9 +269,9 @@ export function DepenseCampagneDialog({
               <AlertCircle className="h-4 w-4 shrink-0" /> {erreur}
             </div>
           )}
-        </div>
+        </DialogBody>
 
-        <DialogFooter className="gap-2">
+        <DialogFooter className="-mx-6 gap-2 border-t px-6 pt-4">
           <Button variant="outline" onClick={onClose}>
             Annuler
           </Button>

@@ -25,6 +25,68 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-07 (suite) — Budget signé exigé seulement une fois le budget entièrement décidé ; recherche dans les budgets et les factures à payer
+
+**Demande / Contexte**
+Les budgets en validation partielle étaient bloqués tant que le scan signé n'était pas joint : aucune dépense possible sur leurs lignes déjà accordées. Nouvelle règle de l'utilisateur : ne pas exiger le scan signé tant que le budget n'est pas entièrement décidé ; l'exiger seulement quand toutes les lignes sont décidées et qu'aucun budget signé n'est joint. Aussi : retrouver facilement un budget (recherche, budgets en listes repliables au lieu de tout afficher) dans le journal de caisse, et une recherche sur le paiement des factures.
+
+**Modifications apportées**
+- `lib/budgetSuivi.ts` : `resteDesLignesADecider`, `signatureBloqueDepenses` (scan attendu ET plus aucune ligne en attente ou à corriger) et `lignesASignerBloquees` (même règle pour les lignes ajoutées après coup). `etatDepensable` s'en sert : pendant la validation partielle, les lignes accordées se dépensent sans scan ; une fois tout décidé, sans scan, plus rien ne se dépense. La validation complète (« Validé ») exige toujours le scan (inchangé). Message de refus : « toutes les lignes sont décidées mais le budget signé n'est pas encore joint… ».
+- Même règle partout où l'on dépense : `lib/depenses/budgetsDepensables.ts` (choix de la ligne : fiche proforma, journal de caisse), `app/api/demandes-budget/[id]/route.ts` (badge « à signer » et boutons de dépense des lignes), `app/api/integration/budgets/lignes/route.ts` (CampTrack), `lib/commandeFournisseurSuivi.ts` (avertissement au rattachement d'une facture). Le paiement d'une facture, l'avance sur bon et la dépense passent par `etatDepensable` : ils suivent aussi.
+- Fiche du budget : bouton de dépense actif pendant la validation partielle ; encadré « Budget signé à joindre » orange (lignes accordées utilisables, scan exigé une fois tout décidé), rouge seulement quand il bloque.
+- E-mail « joignez le budget signé » (`lib/email/demandeBudget.ts`) : texte adapté à la nouvelle règle.
+- `components/depenses/ChoixLigneBudgetDialog.tsx` (« Sur quelle ligne de budget ? ») : champ de recherche (numéro, type, objet du budget, désignation et catégorie des lignes, sans tenir compte des accents) ; chaque budget est une liste repliable (numéro, type, objet, nombre de lignes, reste total, lien vers la fiche), dépliée d'office s'il n'y en a qu'un ou pendant une recherche.
+- `components/caisse/APayer.tsx` (journal de caisse → Payer un prestataire) : recherche sur les factures en attente et les avances (prestataire, n° de facture ou de bon, budget, ligne, campagne, montant), avec « x sur y ».
+- `app/(main)/fournisseur/factures/page.tsx` (liste des factures prestataires, d'où l'on paie aussi) : recherche libre (prestataire, référence, n° de bon, statut, montant, date) en plus des filtres.
+
+**Erreurs rencontrées & solutions**
+- Disque C: plein pendant le travail : les fichiers temporaires et les contrôles ont été redirigés vers E:.
+
+**À tester / points d'attention**
+- Vérifié sur la base de test (transaction annulée, rien laissé) : ligne B en attente ou à corriger → ligne A accordée dépensable sans scan ; toutes décidées sans scan → refus avec le nouveau message ; validation complète toujours refusée sans scan (6 contrôles OK).
+- Budget mensuel ou de campagne en validation partielle sans scan : enregistrer une dépense sur une ligne accordée (journal de caisse et fiche du budget) ; décider la dernière ligne → dépense refusée tant que le scan manque ; joindre le scan → budget « Validé ».
+- Journal de caisse → Dépense → sur un budget : rechercher un budget, une ligne ; déplier / replier. Payer un prestataire : rechercher une facture.
+
+## 2026-12-07 (suite) — Compte en lecture seule pour un agent IA (agent-ia@reseaupub.com)
+
+**Demande / Contexte**
+Donner à un agent IA un accès en lecture à toute l'application, avec un e-mail et un mot de passe, sans déconnexion. La base locale et la base de production sont différentes mais partagent le même Clerk : un seul compte Clerk, une fiche dans chaque base.
+
+**Modifications apportées**
+- `scripts/rattacher-compte-lecture-seule.ts` (nouveau) : crée ou remet à jour le rôle « Lecture seule (agent IA) » — les 9 sections, « Voir toutes les proformas », « Voir toutes les lignes » du budget, les exports (PDF / Excel) ; aucune autre case — puis rattache à ce rôle un compte Clerk existant (cherché par e-mail) dans la base visée, et met à jour ses sections dans Clerk. Ne crée jamais de compte Clerk, ne touche pas au mot de passe, relançable sans risque ; corrige aussi un compte rattaché par erreur au rôle Admin.
+- Usage : `npx tsx --env-file=.env scripts/rattacher-compte-lecture-seule.ts agent-ia@reseaupub.com`.
+
+**Erreurs rencontrées & solutions**
+- Aucune. Premier lancement sur la base de test : le compte n'existe pas encore dans Clerk, rien n'a été modifié.
+
+**À tester / points d'attention**
+- Ordre : 1) en production, créer le rôle (mêmes cases) et le compte (Paramètres → Utilisateurs) ; 2) lancer le script sur la base locale AVANT de redémarrer le serveur local — sinon le démarrage rattache le compte au rôle Admin (`lib/bootstrapAdminUsers.ts`) ; le script le corrige dans tous les cas.
+- Durée de connexion : réglage Clerk commun à tous les comptes (tableau de bord Clerk → Sessions : durée maximale la plus longue, déconnexion après inactivité désactivée). Clerk peut demander un code par e-mail sur un nouvel appareil : boîte agent-ia@reseaupub.com à lire, ou protection à désactiver.
+- Après rattachement : se connecter avec le compte, vérifier que tout se voit et que toute modification est refusée.
+- Risque existant, non corrigé : au démarrage du serveur local, tout compte de production absent de la base locale devient Admin en local, et ses sections dans Clerk (communes) passent à « toutes ».
+
+## 2026-12-07 (suite) — Saisie des produits d'une proforma sur toute la largeur ; fenêtres de dépense / recette sans défilement gênant
+
+**Demande / Contexte**
+La saisie des produits d'une proforma était à l'étroit : avec une désignation longue, la quantité et la durée ne se voyaient plus bien (colonnes serrées, tableau qui débordait). L'utilisateur veut que cette partie prenne toute la largeur de l'écran. Même souci dans les fenêtres de saisie des dépenses et recettes (ex. dépense sur un budget) : toute la fenêtre défilait et le bouton « Enregistrer » sortait de l'écran.
+
+**Modifications apportées**
+- `components/proforma/LignesProduitsEditeur.tsx` (nouveau) : saisie des lignes de produits, une carte par ligne sur toute la largeur — en haut le produit du catalogue et la désignation (le champ s'agrandit avec le texte, tout reste visible ; la désignation reste sur une seule ligne de données, Entrée ne crée pas de retour à la ligne), en dessous quantité, prix unitaire, durée (interrupteur + nombre + unité) et montant avec le calcul affiché (« 2 × 50 000 × 3 mois »). Numéro de ligne, message d'erreur sous la ligne concernée, bouton « Ajouter une ligne » et total HT en bas. Un produit désactivé n'est proposé que s'il est déjà choisi sur la ligne.
+- `components/FactureForm.tsx` (nouvelle proforma) : utilise cet éditeur ; le formulaire prend toute la largeur ; après un premier essai d'enregistrement, les erreurs de ligne se corrigent au fil de la saisie.
+- `app/(main)/facture/new/page.tsx` : plus de largeur maximale ; titre en double retiré (le formulaire a déjà le sien).
+- `app/(main)/facture/[id]/page.tsx` (fiche proforma) : en modification, même éditeur et page sur toute la largeur ; les cartes de droite (client, campagnes, récapitulatif) passent dessous, côte à côte. En consultation, rien ne change (le tableau ne garde que l'affichage).
+- `components/ui/dialog.tsx` : `DialogBody`, zone qui défile seule entre le titre et les boutons, qui restent visibles.
+- Fenêtres élargies, champs sur 3 colonnes, notes et pièces jointes côte à côte, boutons toujours visibles : dépense sur une ligne de budget (`BudgetDepenseDialog`), choix de la ligne de budget (`ChoixLigneBudgetDialog`, désignation sur 2 lignes au lieu d'être coupée), dépense d'une campagne sans budget, encaissement d'un client, paiement d'une facture / avance (`PayerFactureDialog`), apport / autre recette / dépense hors budget / transfert, et la fenêtre « Nouvelle opération » du journal de caisse.
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Nouvelle proforma : désignation très longue → texte entier visible, quantité / prix / durée / montant toujours lisibles ; activer la durée → montant et calcul mis à jour ; enregistrer sans produit choisi → message sous la ligne.
+- Fiche proforma → Modifier : même saisie sur toute la largeur ; Enregistrer ; ajouter, supprimer une ligne ; créer un produit depuis la liste.
+- Journal de caisse → Nouvelle opération → Dépense → sur un budget → ligne → saisie : tout tient à l'écran sur un portable, le bouton « Enregistrer la dépense » reste visible. Idem encaissement client et dépense de campagne.
+- Rien n'a changé dans les règles ni dans ce qui est enregistré : uniquement l'affichage.
+
 ## 2026-12-07 (suite) — Services de campagne : la liste vient de CampTrack
 
 **Demande / Contexte**

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, ArrowLeftRight, Loader2, Briefcase, FileText, Landmark, PiggyBank, Plus, Receipt, TrendingDown, TrendingUp, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { InvoiceCombobox, type InvoiceOption } from '@/components/InvoiceCombobox';
 import { BudgetDepenseDialog, type BudgetDepenseDialogLigne, type CommandeDeLigne, type FacturePrestataire } from '@/components/budget/BudgetDepenseDialog';
 import { ChoixLigneBudgetDialog, type BudgetDepenseOption } from '@/components/depenses/ChoixLigneBudgetDialog';
@@ -175,7 +175,7 @@ export function NouvelleOperationCaisse({
       </Button>
 
       <Dialog open={ouvert} onOpenChange={setOuvert}>
-        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="sm:max-w-3xl max-h-[90vh] flex flex-col">
           <DialogHeader>
             <DialogTitle>{titreEtape[etape]}</DialogTitle>
             <DialogDescription>
@@ -185,6 +185,7 @@ export function NouvelleOperationCaisse({
             </DialogDescription>
           </DialogHeader>
 
+          <DialogBody>
           {etape === 'CHOIX' && (
             <div className="space-y-5">
               <Groupe titre="Recette" couleur="text-green-700">
@@ -313,6 +314,7 @@ export function NouvelleOperationCaisse({
               <Retour onClick={() => setEtape('CAMPAGNE')} />
             </div>
           )}
+          </DialogBody>
         </DialogContent>
       </Dialog>
 
