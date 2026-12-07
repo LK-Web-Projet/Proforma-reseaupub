@@ -3,13 +3,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { toast } from 'sonner';
-import { ArrowDown, ArrowUp, ChevronLeft, Megaphone, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ChevronLeft, Megaphone, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useDroits } from '@/components/DroitsProvider';
 import { chargerServicesCampagne } from '@/components/proforma/CampagneProformaDialog';
@@ -19,37 +16,27 @@ interface Service {
   id: string;
   nom: string;
   description: string | null;
-  ordre: number;
   actif: boolean;
+  synchroniseLe: string;
   nbProformas: number;
 }
 
-async function appeler(url: string, method: string, body?: unknown) {
-  const res = await fetch(url, {
-    method,
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(typeof data.error === 'string' ? data.error : 'Opération impossible.');
-  return data;
-}
-
 /**
- * Paramètres → Services de campagne : la liste fixe dans laquelle on choisit le ou les services d'une
- * campagne à la validation de sa proforma. Ajouter, renommer, ordonner, désactiver ; supprimer
- * seulement un service jamais utilisé.
+ * Paramètres → Services de campagne : la liste vient de CampTrack (seule source). Proforma en garde une
+ * copie, mise à jour toute seule toutes les 10 minutes au plus, ou tout de suite avec le bouton. Un
+ * service retiré de CampTrack n'est plus proposé, mais reste affiché sur les proformas qui l'ont.
  */
 export default function ServicesCampagnePage() {
   const { peut } = useDroits();
-  const peutGerer = peut('parametres.servicesCampagne');
+  const peutMettreAJour = peut('parametres.servicesCampagne');
   const [services, setServices] = useState<Service[] | null>(null);
-  const [edition, setEdition] = useState<{ id: string | null; nom: string; description: string } | null>(null);
   const [envoi, setEnvoi] = useState(false);
 
   const charger = useCallback(async () => {
     try {
-      setServices(await appeler('/api/services-campagne', 'GET'));
+      const res = await fetch('/api/services-campagne');
+      if (!res.ok) throw new Error();
+      setServices(await res.json());
     } catch {
       toast.error('Impossible de charger les services.');
       setServices([]);
@@ -62,50 +49,27 @@ export default function ServicesCampagnePage() {
     charger();
   }, [charger]);
 
-  const enregistrer = async () => {
-    if (!edition) return;
+  const mettreAJour = async () => {
     setEnvoi(true);
     try {
-      const corps = { nom: edition.nom, description: edition.description };
-      if (edition.id) await appeler(`/api/services-campagne/${edition.id}`, 'PUT', corps);
-      else await appeler('/api/services-campagne', 'POST', corps);
-      toast.success(edition.id ? 'Service modifié.' : 'Service ajouté.');
-      setEdition(null);
+      const res = await fetch('/api/services-campagne', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data.error === 'string' ? data.error : 'Mise à jour impossible.');
+      const changements = [
+        data.ajoutes ? `${data.ajoutes} ajouté(s)` : '',
+        data.modifies ? `${data.modifies} modifié(s)` : '',
+        data.retires ? `${data.retires} retiré(s)` : '',
+      ].filter(Boolean);
+      toast.success(`Liste à jour : ${data.total} service(s) dans CampTrack${changements.length ? ` — ${changements.join(', ')}` : ', aucun changement'}.`);
       await charger();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Erreur.');
+      toast.error(error instanceof Error ? error.message : 'Mise à jour impossible.');
     } finally {
       setEnvoi(false);
     }
   };
 
-  const action = async (fn: () => Promise<unknown>, message: string) => {
-    try {
-      await fn();
-      toast.success(message);
-      await charger();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Erreur.');
-    }
-  };
-
-  // Monter / descendre : les deux services voisins échangent leur place.
-  const deplacer = (index: number, sens: -1 | 1) => {
-    if (!services) return;
-    const a = services[index];
-    const b = services[index + sens];
-    if (!a || !b) return;
-    const corps = (s: Service, ordre: number) => ({ nom: s.nom, description: s.description, ordre: Math.max(0, ordre) });
-    const ordreA = b.ordre === a.ordre ? a.ordre + sens : b.ordre;
-    action(
-      () =>
-        Promise.all([
-          appeler(`/api/services-campagne/${a.id}`, 'PUT', corps(a, ordreA)),
-          appeler(`/api/services-campagne/${b.id}`, 'PUT', corps(b, a.ordre)),
-        ]),
-      'Ordre modifié.'
-    );
-  };
+  const derniere = services?.reduce<string | null>((max, s) => (!max || s.synchroniseLe > max ? s.synchroniseLe : max), null);
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -119,24 +83,26 @@ export default function ServicesCampagnePage() {
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           À la validation d&apos;une proforma, on donne le nom de la campagne et on choisit un service dans cette liste (plusieurs si la
-          campagne en combine). Ils s&apos;affichent ensuite « Nom de la campagne (Service) » sous le numéro de la proforma.
+          campagne en combine). <strong>La liste vient de CampTrack</strong> : pour ajouter, renommer ou retirer un service, faites-le dans
+          CampTrack ; Proforma le reprend tout seul (au plus tard 10 minutes après) ou tout de suite avec le bouton.
         </p>
       </div>
 
-      {!peutGerer && (
-        <p className="rounded-md border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
-          Consultation seule : votre rôle n&apos;a pas le droit de gérer les services de campagne.
-        </p>
-      )}
-
       <Card>
         <CardHeader className="flex flex-row items-center justify-between gap-4 pb-3">
-          <CardTitle className="text-base">
-            {services ? `${services.filter((s) => s.actif).length} service(s) proposé(s)` : 'Chargement…'}
-          </CardTitle>
-          {peutGerer && (
-            <Button size="sm" onClick={() => setEdition({ id: null, nom: '', description: '' })}>
-              <Plus className="mr-1 h-4 w-4" /> Ajouter un service
+          <div>
+            <CardTitle className="text-base">
+              {services ? `${services.filter((s) => s.actif).length} service(s) proposé(s)` : 'Chargement…'}
+            </CardTitle>
+            {derniere && (
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Dernière mise à jour depuis CampTrack : {new Date(derniere).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}
+              </p>
+            )}
+          </div>
+          {peutMettreAJour && (
+            <Button size="sm" variant="outline" onClick={mettreAJour} disabled={envoi}>
+              <RefreshCw className={cn('mr-1 h-4 w-4', envoi && 'animate-spin')} /> Mettre à jour depuis CampTrack
             </Button>
           )}
         </CardHeader>
@@ -144,155 +110,37 @@ export default function ServicesCampagnePage() {
           <Table>
             <TableHeader>
               <TableRow>
-                {peutGerer && <TableHead className="w-20">Ordre</TableHead>}
                 <TableHead>Service</TableHead>
                 <TableHead className="w-28 text-right">Proformas</TableHead>
-                <TableHead className="w-24 text-center">Proposé</TableHead>
-                {peutGerer && <TableHead className="w-24" />}
               </TableRow>
             </TableHeader>
             <TableBody>
               {services?.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={5} className="py-8 text-center text-sm text-muted-foreground">
-                    Aucun service : ajoutez le premier.
+                  <TableCell colSpan={2} className="py-8 text-center text-sm text-muted-foreground">
+                    Aucun service reçu de CampTrack pour le moment. Vérifiez que CampTrack répond
+                    {peutMettreAJour ? ', puis cliquez sur « Mettre à jour depuis CampTrack ».' : ', ou demandez à un administrateur.'}
                   </TableCell>
                 </TableRow>
               )}
-              {services?.map((s, index) => (
+              {services?.map((s) => (
                 <TableRow key={s.id} className={cn(!s.actif && 'opacity-60')}>
-                  {peutGerer && (
-                    <TableCell>
-                      <div className="flex gap-0.5">
-                        <Button variant="ghost" size="icon" className="h-7 w-7" disabled={index === 0} onClick={() => deplacer(index, -1)} aria-label="Monter">
-                          <ArrowUp className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-7 w-7"
-                          disabled={index === services.length - 1}
-                          onClick={() => deplacer(index, 1)}
-                          aria-label="Descendre"
-                        >
-                          <ArrowDown className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  )}
                   <TableCell>
                     <span className="font-medium">{s.nom}</span>
                     {!s.actif && (
-                      <Badge variant="outline" className="ml-2 text-[10px]">
-                        désactivé
+                      <Badge variant="outline" className="ml-2 text-[10px]" title="N'existe plus dans CampTrack : n'est plus proposé.">
+                        retiré de CampTrack
                       </Badge>
                     )}
                     {s.description && <span className="block text-xs text-muted-foreground">{s.description}</span>}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{s.nbProformas}</TableCell>
-                  <TableCell className="text-center">
-                    <Switch
-                      checked={s.actif}
-                      disabled={!peutGerer}
-                      onCheckedChange={(actif) =>
-                        action(
-                          () => appeler(`/api/services-campagne/${s.id}`, 'PATCH', { actif }),
-                          actif ? 'Service de nouveau proposé.' : 'Service désactivé : il n’est plus proposé.'
-                        )
-                      }
-                      aria-label={s.actif ? 'Désactiver' : 'Activer'}
-                    />
-                  </TableCell>
-                  {peutGerer && (
-                    <TableCell>
-                      <div className="flex justify-end gap-0.5">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-7 w-7"
-                          onClick={() => setEdition({ id: s.id, nom: s.nom, description: s.description ?? '' })}
-                          aria-label="Modifier"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-7 w-7 text-red-600"
-                          disabled={s.nbProformas > 0}
-                          title={s.nbProformas > 0 ? 'Déjà utilisé : désactivez-le plutôt' : 'Supprimer'}
-                          onClick={() => {
-                            if (window.confirm(`Supprimer le service « ${s.nom} » ?`)) {
-                              action(() => appeler(`/api/services-campagne/${s.id}`, 'DELETE'), 'Service supprimé.');
-                            }
-                          }}
-                          aria-label="Supprimer"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  )}
                 </TableRow>
               ))}
             </TableBody>
           </Table>
         </CardContent>
       </Card>
-
-      <Dialog open={edition !== null} onOpenChange={(o) => !o && !envoi && setEdition(null)}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>{edition?.id ? 'Modifier le service' : 'Ajouter un service'}</DialogTitle>
-            <DialogDescription>
-              {edition?.id
-                ? 'Le nouveau nom s’affiche aussi sur les proformas qui utilisent déjà ce service.'
-                : 'Le service sera proposé à la validation des proformas.'}
-            </DialogDescription>
-          </DialogHeader>
-          <form
-            className="space-y-3"
-            onSubmit={(e) => {
-              e.preventDefault();
-              enregistrer();
-            }}
-          >
-            <div className="space-y-1.5">
-              <label htmlFor="nom-service" className="text-sm font-medium">
-                Nom *
-              </label>
-              <Input
-                id="nom-service"
-                autoFocus
-                maxLength={80}
-                value={edition?.nom ?? ''}
-                onChange={(e) => setEdition((p) => (p ? { ...p, nom: e.target.value } : p))}
-                placeholder="Ex. : Affichage (panneaux)"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label htmlFor="description-service" className="text-sm font-medium">
-                Description (facultatif)
-              </label>
-              <Input
-                id="description-service"
-                maxLength={300}
-                value={edition?.description ?? ''}
-                onChange={(e) => setEdition((p) => (p ? { ...p, description: e.target.value } : p))}
-                placeholder="Ce que couvre ce service"
-              />
-            </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setEdition(null)} disabled={envoi}>
-                Annuler
-              </Button>
-              <Button type="submit" loading={envoi} disabled={envoi || (edition?.nom.trim().length ?? 0) < 2}>
-                Enregistrer
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

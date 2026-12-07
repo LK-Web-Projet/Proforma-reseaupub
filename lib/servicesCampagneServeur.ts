@@ -1,30 +1,64 @@
-import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
-import { z } from "zod";
-import { normaliserNomCampagne, NOM_CAMPAGNE_MAX, NOM_CAMPAGNE_MIN, SERVICES_CAMPAGNE_MAX } from "@/lib/campagneProforma";
+import prisma from "@/lib/prisma";
+import { getServicesCamptrack } from "@/lib/camptrackClient";
+import { normaliserNomCampagne, NOM_CAMPAGNE_MAX, NOM_CAMPAGNE_MIN, SERVICES_CAMPAGNE_MAX, trierServices } from "@/lib/campagneProforma";
 
 type Db = Prisma.TransactionClient;
 
-const serviceSchema = z.object({
-  nom: z.string().transform(normaliserNomCampagne).pipe(z.string().min(2, "Le nom du service est requis.").max(80, "80 caractères au plus.")),
-  description: z.string().trim().max(300).optional().nullable().transform((v) => v || null),
-  ordre: z.coerce.number().int().min(0).max(9999).optional(),
-});
+/** La copie des services est relue chez CampTrack quand elle date de plus de 10 minutes. */
+const FRAICHEUR_MS = 10 * 60 * 1000;
 
-/** Lit et vérifie le corps d'un ajout ou d'une modification de service. */
-export async function lireServiceCampagne(request: Request) {
-  const validation = serviceSchema.safeParse(await request.json().catch(() => null));
-  if (!validation.success) {
-    return NextResponse.json({ error: validation.error.issues[0]?.message ?? "Données invalides." }, { status: 400 });
+export type ResultatSynchro =
+  | { ok: true; ajoutes: number; modifies: number; retires: number; total: number }
+  | { ok: false; erreur: string };
+
+/**
+ * Met à jour la copie des services de campagne depuis CampTrack (seule source) : ajoute les
+ * nouveaux, reprend les noms et descriptions, retire (actif = false) ceux qui n'existent plus dans
+ * CampTrack. Un service retiré n'est jamais supprimé : il reste affiché sur les proformas qui l'ont.
+ * Sans `force`, ne fait rien (null) si la dernière mise à jour date de moins de 10 minutes.
+ */
+export async function synchroniserServicesCampagne(force = false): Promise<ResultatSynchro | null> {
+  if (!force) {
+    const dernier = await prisma.serviceCampagne.aggregate({ _max: { synchroniseLe: true } });
+    const le = dernier._max.synchroniseLe;
+    if (le && Date.now() - le.getTime() < FRAICHEUR_MS) return null;
   }
-  return validation.data;
+  const recus = await getServicesCamptrack();
+  if (!recus) return { ok: false, erreur: "CampTrack ne répond pas : la liste des services n'a pas pu être mise à jour." };
+  // Liste vide : sans doute un incident côté CampTrack ; on ne retire rien.
+  if (recus.length === 0) return { ok: false, erreur: "CampTrack n'a renvoyé aucun service : la liste n'a pas été modifiée." };
+
+  return prisma.$transaction((tx) => appliquerServicesCamptrack(tx, recus), { timeout: 30000 });
 }
 
-export function reponseDoublonService(error: unknown): NextResponse | null {
-  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-    return NextResponse.json({ error: "Un service porte déjà ce nom." }, { status: 409 });
+/** Applique à la copie la liste reçue de CampTrack (non vide). Séparé pour être vérifiable seul. */
+export async function appliquerServicesCamptrack(
+  db: Db,
+  recus: { id_service: string; nom: string; description?: string | null }[]
+): Promise<Extract<ResultatSynchro, { ok: true }>> {
+  const maintenant = new Date();
+  const existants = await db.serviceCampagne.findMany({ select: { id: true, nom: true, description: true, actif: true } });
+  const parId = new Map(existants.map((s) => [s.id, s]));
+  const idsRecus = new Set(recus.map((r) => r.id_service));
+  let ajoutes = 0;
+  let modifies = 0;
+  for (const r of recus) {
+    const nom = normaliserNomCampagne(r.nom).slice(0, 120);
+    const description = r.description?.trim() || null;
+    const avant = parId.get(r.id_service);
+    if (!avant) ajoutes++;
+    else if (avant.nom !== nom || avant.description !== description || !avant.actif) modifies++;
+    await db.serviceCampagne.upsert({
+      where: { id: r.id_service },
+      create: { id: r.id_service, nom, description, synchroniseLe: maintenant },
+      update: { nom, description, actif: true, synchroniseLe: maintenant },
+    });
   }
-  return null;
+  // Plus dans CampTrack : n'est plus proposé (jamais supprimé, il reste sur les proformas qui l'ont).
+  await db.serviceCampagne.updateMany({ where: { id: { notIn: [...idsRecus] } }, data: { actif: false, synchroniseLe: maintenant } });
+  const retires = existants.filter((s) => s.actif && !idsRecus.has(s.id)).length;
+  return { ok: true, ajoutes, modifies, retires, total: recus.length };
 }
 
 /**
@@ -49,10 +83,10 @@ export async function verifierCampagneProforma(
 > {
   const actuelle = await db.invoice.findUnique({
     where: { id: invoiceId },
-    select: { nomCampagne: true, servicesCampagne: { select: { service: { select: { id: true, nom: true, ordre: true } } } } },
+    select: { nomCampagne: true, servicesCampagne: { select: { service: { select: { id: true, nom: true } } } } },
   });
   if (!actuelle) return { refus: "Proforma introuvable." };
-  const servicesAvant = actuelle.servicesCampagne.map((s) => s.service).sort((a, b) => a.ordre - b.ordre);
+  const servicesAvant = trierServices(actuelle.servicesCampagne.map((s) => s.service));
 
   const nomEnvoye = saisie.nomCampagne === undefined || saisie.nomCampagne === null ? undefined : normaliserNomCampagne(saisie.nomCampagne);
   if (nomEnvoye !== undefined) {
@@ -67,13 +101,13 @@ export async function verifierCampagneProforma(
     const ids = Array.from(new Set(saisie.servicesCampagneIds.filter(Boolean)));
     if (ids.length === 0) return { refus: "Choisissez au moins un service pour la campagne." };
     if (ids.length > SERVICES_CAMPAGNE_MAX) return { refus: `${SERVICES_CAMPAGNE_MAX} services au plus par campagne.` };
-    const trouves = await db.serviceCampagne.findMany({ where: { id: { in: ids } }, select: { id: true, nom: true, ordre: true, actif: true } });
+    const trouves = await db.serviceCampagne.findMany({ where: { id: { in: ids } }, select: { id: true, nom: true, actif: true } });
     if (trouves.length !== ids.length) return { refus: "Un des services choisis n'existe plus : rechargez la page." };
-    // Un service désactivé n'est plus proposé, sauf s'il était déjà sur la proforma.
+    // Un service retiré de CampTrack n'est plus proposé, sauf s'il était déjà sur la proforma.
     const inactif = trouves.find((s) => !s.actif && !servicesAvant.some((a) => a.id === s.id));
-    if (inactif) return { refus: `Le service « ${inactif.nom} » est désactivé : choisissez-en un autre.` };
+    if (inactif) return { refus: `Le service « ${inactif.nom} » n'existe plus dans CampTrack : choisissez-en un autre.` };
     serviceIds = ids;
-    servicesApres = trouves.sort((a, b) => a.ordre - b.ordre);
+    servicesApres = trierServices(trouves);
   }
 
   if (validationEnCours && (!nom || serviceIds.length === 0)) {

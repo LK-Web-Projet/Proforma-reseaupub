@@ -11,18 +11,18 @@ export const SERVICES_CAMPAGNE_MAX = 10;
 /** Modèle conseillé dans la fenêtre de validation. */
 export const EXEMPLE_NOM_CAMPAGNE = 'Campagne Rentrée scolaire 2027 SOBEBRA';
 
+/** Service de campagne (copie d'un service CampTrack : id = son identifiant dans CampTrack). */
 export interface ServiceCampagneOption {
   id: string;
   nom: string;
   description?: string | null;
-  ordre: number;
   actif: boolean;
 }
 
 /** Ce que renvoie le serveur avec une proforma (champ et relation Prisma). */
 export interface CampagneDeProforma {
   nomCampagne?: string | null;
-  servicesCampagne?: { service: { id: string; nom: string; ordre?: number } }[] | null;
+  servicesCampagne?: { service: { id: string; nom: string } }[] | null;
 }
 
 /** Espaces en trop retirés (début, fin, doubles). */
@@ -30,12 +30,13 @@ export function normaliserNomCampagne(nom: string): string {
   return nom.replace(/\s+/g, ' ').trim();
 }
 
-/** Services de la proforma, dans l'ordre de la liste des Paramètres. */
+/** Tri des services : par nom, comme dans CampTrack. */
+export const trierServices = <T extends { nom: string }>(services: T[]): T[] =>
+  [...services].sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
+
+/** Services de la proforma, par nom (id = identifiant du service dans CampTrack). */
 export function servicesDeProforma(p: CampagneDeProforma | null | undefined): { id: string; nom: string }[] {
-  return [...(p?.servicesCampagne ?? [])]
-    .map((s) => s.service)
-    .sort((a, b) => (a.ordre ?? 0) - (b.ordre ?? 0) || a.nom.localeCompare(b.nom, 'fr'))
-    .map(({ id, nom }) => ({ id, nom }));
+  return trierServices((p?.servicesCampagne ?? []).map((s) => s.service)).map(({ id, nom }) => ({ id, nom }));
 }
 
 /** « Nom (Service 1, Service 2) » ; « Nom » sans service ; '' sans nom. */
@@ -90,8 +91,9 @@ export function correspondRecherche(texte: string, saisie: string): boolean {
 }
 
 /**
- * Nom de campagne tel qu'envoyé aux autres applications (CampTrack) : le nom seul, les services, et
- * le libellé complet « Nom (Services) ». null tant que la proforma n'a pas de nom.
+ * Nom de campagne tel qu'envoyé aux autres applications (CampTrack) : le nom seul, les services
+ * (id = identifiant du service dans CampTrack), et le libellé complet « Nom (Services) ». null tant
+ * que la proforma n'a pas de nom.
  */
 export function campagnePourIntegration(p: CampagneDeProforma | null | undefined) {
   return {
@@ -104,5 +106,5 @@ export function campagnePourIntegration(p: CampagneDeProforma | null | undefined
 /** À inclure dans une requête Prisma sur Invoice pour afficher la campagne. */
 export const SELECT_CAMPAGNE_PROFORMA = {
   nomCampagne: true,
-  servicesCampagne: { select: { service: { select: { id: true, nom: true, ordre: true } } } },
+  servicesCampagne: { select: { service: { select: { id: true, nom: true } } } },
 } as const;

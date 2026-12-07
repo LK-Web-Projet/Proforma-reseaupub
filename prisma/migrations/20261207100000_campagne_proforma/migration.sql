@@ -3,19 +3,19 @@
 -- Nom de la campagne, demandé à la validation.
 ALTER TABLE "Invoice" ADD COLUMN "nomCampagne" TEXT;
 
--- Liste des services de campagne (Paramètres → Services de campagne).
+-- Services de campagne : copie de la liste des services de CampTrack (seule source), mise à jour
+-- par Proforma. "id" = identifiant du service dans CampTrack (id_service). "actif" = false quand le
+-- service n'existe plus dans CampTrack (il reste affiché sur les proformas qui l'ont déjà).
 CREATE TABLE "ServiceCampagne" (
     "id" TEXT NOT NULL,
     "nom" TEXT NOT NULL,
     "description" TEXT,
-    "ordre" INTEGER NOT NULL DEFAULT 0,
     "actif" BOOLEAN NOT NULL DEFAULT true,
-    "createdByEmail" TEXT,
+    "synchroniseLe" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
     CONSTRAINT "ServiceCampagne_pkey" PRIMARY KEY ("id")
 );
-CREATE UNIQUE INDEX "ServiceCampagne_nom_key" ON "ServiceCampagne"("nom");
 
 -- Services d'une proforma (un ou plusieurs).
 CREATE TABLE "InvoiceServiceCampagne" (
@@ -26,18 +26,6 @@ CREATE TABLE "InvoiceServiceCampagne" (
 CREATE INDEX "InvoiceServiceCampagne_serviceId_idx" ON "InvoiceServiceCampagne"("serviceId");
 ALTER TABLE "InvoiceServiceCampagne" ADD CONSTRAINT "InvoiceServiceCampagne_invoiceId_fkey" FOREIGN KEY ("invoiceId") REFERENCES "Invoice"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 ALTER TABLE "InvoiceServiceCampagne" ADD CONSTRAINT "InvoiceServiceCampagne_serviceId_fkey" FOREIGN KEY ("serviceId") REFERENCES "ServiceCampagne"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
-
--- Première liste de services (modifiable dans les Paramètres : renommer, ajouter, désactiver).
-INSERT INTO "ServiceCampagne" ("id", "nom", "ordre", "updatedAt") VALUES
-    (gen_random_uuid()::text, 'Distribution flyers', 1, CURRENT_TIMESTAMP),
-    (gen_random_uuid()::text, 'Animation commerciale', 2, CURRENT_TIMESTAMP),
-    (gen_random_uuid()::text, 'Vélo publicitaire', 3, CURRENT_TIMESTAMP),
-    (gen_random_uuid()::text, 'Affichage publicitaire', 4, CURRENT_TIMESTAMP),
-    (gen_random_uuid()::text, 'Panneaux indoor', 5, CURRENT_TIMESTAMP),
-    (gen_random_uuid()::text, 'Tricycle publicitaire', 6, CURRENT_TIMESTAMP),
-    (gen_random_uuid()::text, 'Bus et taxi publicitaires', 7, CURRENT_TIMESTAMP),
-    (gen_random_uuid()::text, 'Sac à dos publicitaire', 8, CURRENT_TIMESTAMP)
-ON CONFLICT ("nom") DO NOTHING;
 
 -- Droit « Services de campagne » : donné aux rôles qui gèrent les utilisateurs ou les réglages et
 -- ont la page Paramètres.

@@ -219,22 +219,19 @@ model DocumentProforma {
   @@index([invoiceId, type])
 }
 
-// Historique d'une proforma : toutes les actions la concernant (création, modifications, statuts,
-// encaissements, dépenses, pièces, e-mails…), avec leur auteur. Codes et libellés des actions :
-// lib/proformaHistorique.ts.
-// Services de campagne (Paramètres → Services de campagne) : liste fixe dans laquelle on choisit le
-// ou les services d'une campagne à la validation de sa proforma. Un service déjà utilisé ne se
-// supprime pas : on le désactive (il n'est plus proposé, mais reste affiché sur les anciennes).
+// Services de campagne : copie de la liste des services de CampTrack, seule source (2026-12-07).
+// id = identifiant du service dans CampTrack (id_service) ; actif = false quand il n'existe plus dans
+// CampTrack (il reste affiché sur les proformas qui l'ont). Voir lib/servicesCampagneServeur.ts.
 model ServiceCampagne {
-  id             String                   @id @default(uuid())
-  nom            String                   @unique
-  description    String?
-  ordre          Int                      @default(0)
-  actif          Boolean                  @default(true)
-  createdByEmail String?
-  createdAt      DateTime                 @default(now())
-  updatedAt      DateTime                 @updatedAt
-  proformas      InvoiceServiceCampagne[]
+  id            String                   @id
+  nom           String
+  description   String?
+  actif         Boolean                  @default(true)
+  // Dernière mise à jour depuis CampTrack (la liste est relue quand elle date de plus de 10 minutes).
+  synchroniseLe DateTime                 @default(now())
+  createdAt     DateTime                 @default(now())
+  updatedAt     DateTime                 @updatedAt
+  proformas     InvoiceServiceCampagne[]
 }
 
 // Services d'une campagne (proforma) : un par défaut, plusieurs possibles.
@@ -248,6 +245,9 @@ model InvoiceServiceCampagne {
   @@index([serviceId])
 }
 
+// Historique d'une proforma : toutes les actions la concernant (création, modifications, statuts,
+// encaissements, dépenses, pièces, e-mails…), avec leur auteur. Codes et libellés des actions :
+// lib/proformaHistorique.ts.
 model InvoiceHistorique {
   id          String   @id @default(uuid())
   invoiceId   String

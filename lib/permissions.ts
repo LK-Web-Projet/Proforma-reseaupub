@@ -344,7 +344,7 @@ export const MODULES_DROITS: ModuleDroits[] = [
       {
         key: "parametres.servicesCampagne",
         label: "Services de campagne",
-        description: "Liste des services choisis à la validation d'une proforma : ajouter, renommer, désactiver.",
+        description: "Liste des services choisis à la validation d'une proforma (elle vient de CampTrack) : la mettre à jour tout de suite.",
       },
     ],
   },

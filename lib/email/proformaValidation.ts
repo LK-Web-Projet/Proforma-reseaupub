@@ -7,7 +7,7 @@ export type ValidatedInvoice = Prisma.InvoiceGetPayload<{
     client: true;
     produits: { include: { produit: true } };
     gestionnaires: { include: { gestionnaire: true } };
-    servicesCampagne: { select: { service: { select: { id: true; nom: true; ordre: true } } } };
+    servicesCampagne: { select: { service: { select: { id: true; nom: true } } } };
   };
 }>;
 

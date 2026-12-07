@@ -178,13 +178,13 @@ export function CampagneProformaDialog({
               <p className="text-xs text-muted-foreground">Chargement des services…</p>
             ) : proposes.length === 0 ? (
               <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                Aucun service n’est encore défini.{' '}
+                Aucun service reçu de CampTrack (la liste vient de CampTrack).{' '}
                 {peut('parametres.servicesCampagne') ? (
                   <Link href="/parametres/services-campagne" className="font-medium underline">
-                    Ajouter des services dans les Paramètres
+                    Vérifier dans Paramètres → Services de campagne
                   </Link>
                 ) : (
-                  'Demandez à un administrateur d’en ajouter dans Paramètres → Services de campagne.'
+                  'CampTrack ne répond peut-être pas : réessayez dans un instant, ou prévenez un administrateur.'
                 )}
               </p>
             ) : (
@@ -204,7 +204,7 @@ export function CampagneProformaDialog({
                           .map((s) => (
                             <SelectItem key={s.id} value={s.id}>
                               {s.nom}
-                              {!s.actif ? ' (désactivé)' : ''}
+                              {!s.actif ? ' (retiré de CampTrack)' : ''}
                             </SelectItem>
                           ))}
                       </SelectContent>

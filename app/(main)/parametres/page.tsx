@@ -227,7 +227,7 @@ export default function ParametresPage() {
                                 <div className="p-3 rounded-xl bg-fuchsia-100 text-fuchsia-700"><Megaphone className="w-5 h-5" /></div>
                                 <div className="flex-1">
                                     <p className="font-semibold text-sm">Services de campagne</p>
-                                    <p className="text-xs text-muted-foreground">Liste choisie à la validation d&apos;une proforma</p>
+                                    <p className="text-xs text-muted-foreground">Liste de CampTrack, choisie à la validation d&apos;une proforma</p>
                                 </div>
                                 <ChevronRight className="w-4 h-4 text-muted-foreground" />
                             </CardContent>

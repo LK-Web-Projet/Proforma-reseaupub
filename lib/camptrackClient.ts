@@ -50,3 +50,38 @@ export async function getCampagnesForProforma(
     return [];
   }
 }
+
+export type CamptrackService = { id_service: string; nom: string; description?: string | null };
+
+/**
+ * Liste des services de CampTrack (GET /api/integration/services), seule source des services de
+ * campagne d'une proforma. Renvoie null si CampTrack est injoignable, mal configuré ou en erreur (la
+ * copie gardée dans Proforma sert alors telle quelle). Abandon au bout de 8 secondes.
+ */
+export async function getServicesCamptrack(): Promise<CamptrackService[] | null> {
+  const baseUrl = process.env.CAMPTRACK_API_URL;
+  const apiKey = process.env.CAMPTRACK_INTEGRATION_API_KEY;
+  if (!baseUrl || !apiKey) {
+    console.error("CAMPTRACK_API_URL ou CAMPTRACK_INTEGRATION_API_KEY non configurée.");
+    return null;
+  }
+  try {
+    const res = await fetch(`${baseUrl.replace(/\/$/, "")}/api/integration/services`, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      cache: "no-store",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) {
+      console.error(`Erreur camptrack (${res.status}) lors de la récupération des services`);
+      return null;
+    }
+    const data: unknown = await res.json();
+    if (!Array.isArray(data)) return null;
+    return data.filter(
+      (s): s is CamptrackService => !!s && typeof s.id_service === "string" && typeof s.nom === "string" && s.nom.trim() !== ""
+    );
+  } catch (error) {
+    console.error("Erreur réseau lors de la récupération des services camptrack:", error);
+    return null;
+  }
+}

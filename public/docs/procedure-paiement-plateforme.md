@@ -534,7 +534,7 @@ Comptable | **Soumet à la direction** : la validation ligne par ligne commence 
 
 - **À la validation**, une fenêtre **obligatoire** demande :
   - le **nom de la campagne**, sur le modèle *Campagne + sujet + client* (ex. « Campagne Rentrée scolaire 2027 SOBEBRA ») ; une suggestion tirée de l'objet est proposée ;
-  - son **service** (un par défaut ; *Ajouter un service* si la campagne en combine plusieurs), choisi dans la liste des **Paramètres → Services de campagne**.
+  - son **service** (un par défaut ; *Ajouter un service* si la campagne en combine plusieurs), choisi dans la liste des **services de CampTrack** (visible dans Paramètres → Services de campagne).
 - Sans ces deux informations, la proforma **ne peut pas être validée**, ni depuis la liste (menu « … » → *Valider la proforma*), ni depuis sa fiche.
 - **Affichage** : « Nom de la campagne (Service) » en petit **sous le numéro** de la proforma (liste et fiche), coupé s'il est trop long (texte entier au survol). La recherche de la liste et l'export Excel l'incluent, ainsi que la liste de choix d'une proforma (budget, bon de commande, caisse).
 - **Corriger** : icône crayon à côté du nom sur la fiche, ou menu « … » → *Corriger le nom de campagne*, pour qui a le droit « Valider » ou « Modifier le contenu » — même quand la proforma ne se modifie plus (paiement en cours, pièces jointes). Chaque changement est noté dans l'**historique**.
@@ -543,7 +543,8 @@ Comptable | **Soumet à la direction** : la validation ligne par ligne commence 
 - **Budgets et bons de commande** : colonne *Proforma / Campagne* dans la liste des budgets, *Proforma / Budget* dans celle des bons de commande (pour un bon hors campagne, la proforma de son budget). Les deux listes ont une **recherche** (numéro, proforma, nom de campagne, client, prestataire…). La fiche du budget et celle du bon rappellent la proforma et sa campagne sous leur numéro.
 - **Recherche générale** : un nom de campagne ou un service retrouve la proforma, ses budgets et ses bons de commande.
 - **CampTrack** : le nom de campagne est envoyé avec la proforma ; à la création d'une campagne dans CampTrack, choisir la proforma remplit le nom de la campagne.
-- **Liste des services** (Paramètres → Services de campagne, droit « Services de campagne ») : ajouter, renommer, changer l'ordre, désactiver. Un service déjà utilisé ne se supprime pas : on le désactive (il n'est plus proposé, mais reste affiché sur les anciennes proformas).
+- **Liste des services** : elle vient de **CampTrack**, seule source. Pour ajouter, renommer ou retirer un service, on le fait dans CampTrack ; Proforma reprend la liste tout seul (au plus tard 10 minutes après), ou tout de suite avec *Mettre à jour depuis CampTrack* dans Paramètres → Services de campagne (droit « Services de campagne »). Un service retiré de CampTrack n'est plus proposé, mais reste affiché sur les proformas qui l'ont déjà. Si CampTrack ne répond pas, la dernière liste reçue sert.
+- **Plusieurs services sur une proforma** (cas exceptionnel) : dans CampTrack, on crée **une campagne par service**, toutes rattachées à la même proforma. À la création d'une campagne, choisir la proforma présélectionne son service s'il n'y en a qu'un ; s'il y en a plusieurs, ils sont proposés en tête de liste, et CampTrack prévient si le service choisi n'est pas un de ceux de la proforma.
 
 ## Pièces de la proforma, relances clients et historique
 

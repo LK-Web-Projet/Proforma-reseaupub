@@ -25,6 +25,31 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-07 (suite) — Services de campagne : la liste vient de CampTrack
+
+**Demande / Contexte**
+Les services d'une proforma doivent être ceux de CampTrack (l'outil qui exécute les campagnes), récupérés par son API, et non une liste tenue à part dans Proforma. Choix de l'utilisateur : CampTrack seule source (pas de service « hors CampTrack »), pas d'exclusion de services, et présélection du service à la création d'une campagne dans CampTrack. Règle rappelée : un service par proforma en général, plusieurs pour des cas exceptionnels — dans CampTrack, une campagne n'a qu'un service, donc une campagne par service, toutes rattachées à la même proforma.
+
+**Modifications apportées**
+- Mise à jour de la base de l'étape 1 (pas encore appliquée, vérifié sur la base de test ; modifiée directement) : la table `ServiceCampagne` devient une copie des services de CampTrack — `id` = identifiant du service dans CampTrack, plus d'ordre ni d'auteur, nom non unique (CampTrack ne l'impose pas), `synchroniseLe` ; les 8 services de départ sont retirés (CampTrack remplit la liste).
+- `lib/camptrackClient.ts` : `getServicesCamptrack()` lit `GET /api/integration/services` de CampTrack (même clé que pour les campagnes, abandon au bout de 8 s, null en cas d'échec).
+- `lib/servicesCampagneServeur.ts` : `synchroniserServicesCampagne` (relue si la copie a plus de 10 minutes, ou tout de suite) et `appliquerServicesCamptrack` (ajoute, renomme, retire = actif à false, jamais supprimé ; liste vide reçue = rien retiré). Ajout / modification / suppression locales retirés.
+- `GET /api/services-campagne` met la copie à jour si besoin avant de répondre (CampTrack injoignable : la copie sert) ; `POST` = mise à jour immédiate (droit « Services de campagne ») ; route `[id]` supprimée.
+- Paramètres → Services de campagne : consultation de la liste de CampTrack, date de dernière mise à jour, bouton « Mettre à jour depuis CampTrack », mention « retiré de CampTrack ».
+- Services triés par nom partout (`trierServices`) ; messages de la fenêtre de validation adaptés. L'intégration envoie déjà `servicesCampagne [{id, nom}]` : `id` est désormais l'identifiant CampTrack.
+- `prisma/schema.prisma` : le commentaire de l'historique des proformas, déplacé par erreur à l'étape 1, est remis au-dessus de son modèle.
+- Côté CampTrack : voir son HISTORIQUE.md (services avec description dans l'API ; présélection et avertissement à la création d'une campagne).
+
+**Erreurs rencontrées & solutions**
+- Le type de l'e-mail « Commande validée » réclamait encore l'ordre des services : corrigé.
+
+**À tester / points d'attention**
+- Si la mise à jour de la base de l'étape 1 avait déjà été appliquée quelque part (production), ne pas l'utiliser telle quelle : prévenir, il faudra une mise à jour séparée.
+- Appliquer la mise à jour (`pnpm prisma migrate deploy`), CampTrack lancé, puis Paramètres → Services de campagne → « Mettre à jour depuis CampTrack » : la liste de CampTrack apparaît.
+- Valider une proforma : services de CampTrack proposés. Renommer un service dans CampTrack, remettre à jour : le nom change aussi sur les proformas.
+- CampTrack, nouvelle campagne : proforma à 1 service → service présélectionné ; à 2 services → proposés en tête, message « une campagne par service ».
+- Vérifié sur la base de test dans une transaction annulée : 14 contrôles (ajout, renommage, retrait sans suppression, retour, refus d'un service retiré, rien laissé en base). La vraie liste de CampTrack n'a pas pu être lue (CampTrack local pas lancé).
+
 ## 2026-12-07 (suite) — Nom de campagne sur la proforma (étape 2) : budgets, bons de commande, recherche, CampTrack
 
 **Demande / Contexte**
