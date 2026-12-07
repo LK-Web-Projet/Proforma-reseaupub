@@ -3,7 +3,7 @@ import prisma from "@/lib/prisma";
 import { requireBudgetUser } from "@/lib/budgetAuth";
 import { accesAuBudget, estResponsable, ligneVisible, refusSaisieDepartement, saisieOuverte, voitToutLeBudget } from "@/lib/budgetPortee";
 import { facturesPrestatairesPayables } from "@/lib/commandeFournisseurSuivi";
-import { lignesASigner, typesBudgetSigneRequis } from "@/lib/budgetSuivi";
+import { lignesASignerBloquees, typesBudgetSigneRequis } from "@/lib/budgetSuivi";
 import { lecturesDuCompte } from "@/lib/budgetLecture";
 import { SELECT_CAMPAGNE_PROFORMA } from "@/lib/campagneProforma";
 import { demandeLigneTousDepartements, droitsLigne, refusAccorderNouvelleLigne, refusDeciderDemandeLigne, refusDemanderLigne } from "@/lib/budgetDiscussion";
@@ -70,7 +70,8 @@ export async function GET(
     if (!budget) {
       return NextResponse.json({ error: "Demande introuvable." }, { status: 404 });
     }
-    const aSigner = await lignesASigner(prisma, budget);
+    // Lignes qui ne se dépensent pas encore faute de nouveau scan (budget entièrement décidé).
+    const aSigner = await lignesASignerBloquees(prisma, budget);
     // Ce que ce compte peut faire sur chaque ligne : l'écran suit exactement les règles du serveur.
     const demande = {
       ...budget,

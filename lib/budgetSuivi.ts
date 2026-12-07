@@ -116,7 +116,7 @@ export async function recalculerStatutBudget(db: Db, demandeBudgetId: string, op
 export const TYPES_BUDGET_SIGNE_DEFAUT: TypeBudget[] = [TypeBudget.CAMPAGNE, TypeBudget.MENSUEL];
 
 export const MESSAGE_SIGNATURE_ATTENDUE =
-  "Le budget signé n'est pas encore joint : imprimez le budget, faites-le signer par la DG et joignez le scan (fiche du budget). Aucune dépense n'est possible avant.";
+  "toutes les lignes sont décidées mais le budget signé n'est pas encore joint : imprimez le budget, faites-le signer par la DG et joignez le scan (fiche du budget). Aucune dépense n'est possible avant.";
 
 export async function typesBudgetSigneRequis(db: Db): Promise<TypeBudget[]> {
   const config = await db.entrepriseConfig.findUnique({ where: { id: "singleton" }, select: { typesBudgetSigneRequis: true } });
@@ -161,6 +161,35 @@ export async function lignesASigner(db: Db, demande: { id: string; type: TypeBud
   return new Set(ajoutees.filter((l) => !dernierScan || !l.decideAt || dernierScan.createdAt < l.decideAt).map((l) => l.id));
 }
 
+/**
+ * Vrai s'il reste au moins une ligne à décider (en attente ou à corriger) : le budget n'est pas
+ * encore entièrement décidé par la DG.
+ */
+export async function resteDesLignesADecider(db: Db, demandeBudgetId: string): Promise<boolean> {
+  const nb = await db.demandeBudgetLigne.count({
+    where: { demandeBudgetId, statutValidation: { in: [StatutLigneBudget.EN_ATTENTE, StatutLigneBudget.A_CORRIGER] } },
+  });
+  return nb > 0;
+}
+
+/**
+ * Règle du 2026-12-07 : le scan signé ne bloque les dépenses qu'une fois le budget entièrement
+ * décidé. Pendant la validation partielle (des lignes restent à décider), les lignes déjà accordées
+ * se dépensent sans scan ; quand toutes les lignes sont décidées et que le scan manque, plus rien
+ * ne se dépense jusqu'à ce qu'il soit joint. La validation complète (statut « Validé ») exige
+ * toujours le scan (signatureAttendue, majStatutApresDecision).
+ */
+export async function signatureBloqueDepenses(db: Db, demande: BudgetASigner): Promise<boolean> {
+  if (!(await signatureAttendue(db, demande))) return false;
+  return !(await resteDesLignesADecider(db, demande.id));
+}
+
+/** Lignes ajoutées qui ne se dépensent pas encore : comme ci-dessus, seulement budget entièrement décidé. */
+export async function lignesASignerBloquees(db: Db, demande: { id: string; type: TypeBudget }): Promise<Set<string>> {
+  if (await resteDesLignesADecider(db, demande.id)) return new Set();
+  return lignesASigner(db, demande);
+}
+
 export const messageLigneASigner = (designation: string) =>
   `La ligne « ${designation} » a été ajoutée après coup : imprimez le budget à jour, faites-le signer par la DG et joignez le nouveau scan. Aucune dépense n'est possible sur cette ligne avant.`;
 
@@ -177,7 +206,8 @@ const STATUTS_DEPENSABLES: StatutDemandeBudget[] = [StatutDemandeBudget.VALIDEE,
 
 /**
  * Le budget accepte-t-il des dépenses ? Statut ouvert (validé, en cours, ou partiellement validé
- * pour ses lignes accordées) ET scan signé joint s'il est exigé. `motif` explique le refus.
+ * pour ses lignes accordées) ET, une fois toutes les lignes décidées, scan signé joint s'il est
+ * exigé (signatureBloqueDepenses). `motif` explique le refus.
  * Avec `ligne` : vérifie aussi que cette ligne n'attend pas un nouveau budget signé (lignesASigner).
  */
 export async function etatDepensable(
@@ -188,10 +218,10 @@ export async function etatDepensable(
   if (!STATUTS_DEPENSABLES.includes(demande.statut)) {
     return { depensable: false, motif: `Le budget ${demande.numero} n'est pas ouvert aux dépenses (il doit être validé et non clôturé).` };
   }
-  if (await signatureAttendue(db, demande)) {
+  if (await signatureBloqueDepenses(db, demande)) {
     return { depensable: false, motif: `Budget ${demande.numero} : ${MESSAGE_SIGNATURE_ATTENDUE}` };
   }
-  if (ligne && (await lignesASigner(db, demande)).has(ligne.id)) {
+  if (ligne && (await lignesASignerBloquees(db, demande)).has(ligne.id)) {
     return { depensable: false, motif: `Budget ${demande.numero} : ${messageLigneASigner(ligne.designation)}` };
   }
   return { depensable: true, motif: null };

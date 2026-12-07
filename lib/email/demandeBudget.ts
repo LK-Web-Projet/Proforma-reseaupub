@@ -386,8 +386,8 @@ export async function sendBudgetSigneDemandeNotification(demande: DemandeBudgetF
     subject: `Budget ${demande.numero} : joignez le budget signé`,
     title: "✍️ Budget signé à joindre",
     intro: opts.toutDecide
-      ? "Toutes les lignes de votre budget ont été décidées. Il ne manque plus que le <strong>budget signé</strong> : imprimez-le depuis la fiche du budget, faites-le signer par la Direction générale et joignez le scan. Le budget passera alors « Validé » et ses lignes deviendront dépensables."
-      : "Des lignes de votre budget ont été accordées. Imprimez le budget depuis sa fiche, faites-le signer par la Direction générale et joignez le <strong>scan signé</strong>. Tant qu'il manque, le budget reste « Validation partielle » et aucune dépense n'est possible.",
+      ? "Toutes les lignes de votre budget ont été décidées. Il ne manque plus que le <strong>budget signé</strong> : imprimez-le depuis la fiche du budget, faites-le signer par la Direction générale et joignez le scan. Le budget passera alors « Validé » ; d'ici là, aucune dépense n'est possible."
+      : "Des lignes de votre budget ont été accordées : elles sont utilisables dès maintenant. Préparez le <strong>budget signé</strong> (impression depuis la fiche du budget, signature par la Direction générale, scan joint) : il sera exigé une fois toutes les lignes décidées, et sans lui plus aucune dépense ne sera alors possible.",
   });
 }
 

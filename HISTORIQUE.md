@@ -25,6 +25,28 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-07 (suite) — Budget signé exigé seulement une fois le budget entièrement décidé ; recherche dans les budgets et les factures à payer
+
+**Demande / Contexte**
+Les budgets en validation partielle étaient bloqués tant que le scan signé n'était pas joint : aucune dépense possible sur leurs lignes déjà accordées. Nouvelle règle de l'utilisateur : ne pas exiger le scan signé tant que le budget n'est pas entièrement décidé ; l'exiger seulement quand toutes les lignes sont décidées et qu'aucun budget signé n'est joint. Aussi : retrouver facilement un budget (recherche, budgets en listes repliables au lieu de tout afficher) dans le journal de caisse, et une recherche sur le paiement des factures.
+
+**Modifications apportées**
+- `lib/budgetSuivi.ts` : `resteDesLignesADecider`, `signatureBloqueDepenses` (scan attendu ET plus aucune ligne en attente ou à corriger) et `lignesASignerBloquees` (même règle pour les lignes ajoutées après coup). `etatDepensable` s'en sert : pendant la validation partielle, les lignes accordées se dépensent sans scan ; une fois tout décidé, sans scan, plus rien ne se dépense. La validation complète (« Validé ») exige toujours le scan (inchangé). Message de refus : « toutes les lignes sont décidées mais le budget signé n'est pas encore joint… ».
+- Même règle partout où l'on dépense : `lib/depenses/budgetsDepensables.ts` (choix de la ligne : fiche proforma, journal de caisse), `app/api/demandes-budget/[id]/route.ts` (badge « à signer » et boutons de dépense des lignes), `app/api/integration/budgets/lignes/route.ts` (CampTrack), `lib/commandeFournisseurSuivi.ts` (avertissement au rattachement d'une facture). Le paiement d'une facture, l'avance sur bon et la dépense passent par `etatDepensable` : ils suivent aussi.
+- Fiche du budget : bouton de dépense actif pendant la validation partielle ; encadré « Budget signé à joindre » orange (lignes accordées utilisables, scan exigé une fois tout décidé), rouge seulement quand il bloque.
+- E-mail « joignez le budget signé » (`lib/email/demandeBudget.ts`) : texte adapté à la nouvelle règle.
+- `components/depenses/ChoixLigneBudgetDialog.tsx` (« Sur quelle ligne de budget ? ») : champ de recherche (numéro, type, objet du budget, désignation et catégorie des lignes, sans tenir compte des accents) ; chaque budget est une liste repliable (numéro, type, objet, nombre de lignes, reste total, lien vers la fiche), dépliée d'office s'il n'y en a qu'un ou pendant une recherche.
+- `components/caisse/APayer.tsx` (journal de caisse → Payer un prestataire) : recherche sur les factures en attente et les avances (prestataire, n° de facture ou de bon, budget, ligne, campagne, montant), avec « x sur y ».
+- `app/(main)/fournisseur/factures/page.tsx` (liste des factures prestataires, d'où l'on paie aussi) : recherche libre (prestataire, référence, n° de bon, statut, montant, date) en plus des filtres.
+
+**Erreurs rencontrées & solutions**
+- Disque C: plein pendant le travail : les fichiers temporaires et les contrôles ont été redirigés vers E:.
+
+**À tester / points d'attention**
+- Vérifié sur la base de test (transaction annulée, rien laissé) : ligne B en attente ou à corriger → ligne A accordée dépensable sans scan ; toutes décidées sans scan → refus avec le nouveau message ; validation complète toujours refusée sans scan (6 contrôles OK).
+- Budget mensuel ou de campagne en validation partielle sans scan : enregistrer une dépense sur une ligne accordée (journal de caisse et fiche du budget) ; décider la dernière ligne → dépense refusée tant que le scan manque ; joindre le scan → budget « Validé ».
+- Journal de caisse → Dépense → sur un budget : rechercher un budget, une ligne ; déplier / replier. Payer un prestataire : rechercher une facture.
+
 ## 2026-12-07 (suite) — Compte en lecture seule pour un agent IA (agent-ia@reseaupub.com)
 
 **Demande / Contexte**
