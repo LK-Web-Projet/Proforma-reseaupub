@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 "use client";
 
-import { useEffect, useState, useCallback, useMemo, useRef } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useParams } from "next/navigation";
 import { useRouter } from "next-nprogress-bar";
 import { Button } from "@/components/ui/button";
@@ -21,9 +21,9 @@ import {
     FileText, Receipt, Upload, Trash2, PlusCircle, 
     Send, Download, Mail, Phone, MapPin, 
     User, Briefcase, Calendar, ShieldCheck,
-    TrendingUp, TrendingDown, Clock, Ban,
+    Clock, Ban,
     History, Landmark, CheckCircle2, ChevronLeft,
-    AlertCircle, ExternalLink, Calculator, DollarSign,
+    AlertCircle, ExternalLink, Calculator,
     Edit3, Save, X, Info, Package, Wallet, CheckSquare, Archive, Percent, LucideIcon,
     Megaphone
 } from "lucide-react";
@@ -49,13 +49,17 @@ import { BudgetDepenseDialog, type BudgetDepenseDialogLigne, type CommandeDeLign
 import { ChoixLigneBudgetDialog, type BudgetDepenseOption } from "@/components/depenses/ChoixLigneBudgetDialog";
 import { RentabiliteCampagneCard } from "@/components/proforma/RentabiliteCampagneCard";
 import { LotPaiementDetail, type LotPaiementResume } from "@/components/depenses/LotPaiementDetail";
-import { etatLiasse, partsLignesCommande, payeSurCommande } from "@/lib/commandeFournisseurLiasse";
-import { moyensProposes } from "@/lib/moyensPaiement";
 import { useMoyensPaiement } from "@/lib/useMoyensPaiement";
 import { PiecesProformaCard, type DocumentProforma } from "@/components/proforma/PiecesProformaCard";
 import { HistoriqueProformaCard } from "@/components/proforma/HistoriqueProformaCard";
+import { EncaissementClientDialog } from "@/components/caisse/EncaissementClientDialog";
+import { DepenseCampagneDialog } from "@/components/caisse/DepenseCampagneDialog";
+import { natureEncaissementLabel } from "@/lib/encaissement";
 import { ProformaFicheSkeleton } from "@/components/proforma/ProformaFicheSkeleton";
 import type { TypeDocumentProformaValue } from "@/lib/proformaPieces";
+import { CampagneProformaDialog, type SaisieCampagne } from "@/components/proforma/CampagneProformaDialog";
+import { enregistrerCampagneProforma } from "@/components/proforma/NomCampagne";
+import { libelleCampagneProforma, type CampagneDeProforma } from "@/lib/campagneProforma";
 
 type Campagne = {
   id: string;
@@ -76,6 +80,9 @@ type Paiement = {
   type: 'PAIEMENT' | 'DEPENSE';
   /** Dépense reçue de CampTrack sans ligne de budget, sur une campagne qui a un budget. */
   aRattacherBudget?: boolean;
+  /** Encaissement : nature (total, acompte, tranche, solde) et facture normalisée réglée. */
+  natureEncaissement?: string | null;
+  factureDocument?: { id: string; numeroFacture: string | null; fileName: string | null; url: string } | null;
   cashJournalEntry?: {
     attachments: {
       id: string;
@@ -128,7 +135,7 @@ function OrigineDepense({ p }: { p: Paiement }) {
   );
 }
 
-type Facture = {
+type Facture = CampagneDeProforma & {
   id: string;
   numero: string;
   dateCreation: string;
@@ -219,13 +226,14 @@ export default function FactureDetailPage() {
   // Pièces : fenêtre d'ajout ouverte d'office (ex. facture normalisée juste après un encaissement) ;
   // historique rechargé après chaque action.
   const [ajoutPiece, setAjoutPiece] = useState<TypeDocumentProformaValue | null>(null);
+  // Nom de campagne : fenêtre obligatoire au passage à « Validée », ou pour le donner / le corriger.
+  const [fenetreCampagne, setFenetreCampagne] = useState<"VALIDATION" | "CORRECTION" | null>(null);
   const [versionHistorique, setVersionHistorique] = useState(0);
 
-  const [isPaymentDialogOpen, setIsPaymentDialogOpen] = useState(false);
-  const [newPayment, setNewPayment] = useState({ montant: 0, methode: 'VIREMENT', datePaiement: new Date().toISOString().split('T')[0], reference: '', notes: '' });
-  const [isAddingPayment, setIsAddingPayment] = useState(false);
-  const [paymentError, setPaymentError] = useState<string | null>(null);
-  const [operationType, setOperationType] = useState<'PAIEMENT' | 'DEPENSE'>('PAIEMENT');
+  // Encaissement (nature + facture normalisée) et dépense d'une campagne sans budget : fenêtres
+  // communes avec le journal de caisse (components/caisse).
+  const [encaissementOuvert, setEncaissementOuvert] = useState(false);
+  const [depenseSansBudget, setDepenseSansBudget] = useState<CommandeDeLigne[] | null>(null);
 
   const [isProofDialogOpen, setIsProofDialogOpen] = useState(false);
   const [selectedPaiementId, setSelectedPaiementId] = useState<string | null>(null);
@@ -233,16 +241,7 @@ export default function FactureDetailPage() {
   const [isUploadingProof, setIsUploadingProof] = useState(false);
 
   const [campagnes, setCampagnes] = useState<Campagne[]>([]);
-  const [selectedCashRegisterId, setSelectedCashRegisterId] = useState<string>('');
-  // Moyens de paiement : seules les caisses visibles liées au moyen choisi sont proposées.
-  const { moyens, charge: moyensCharges, caisses: caissesDuMoyen, libelle: libelleMoyenPaiement } = useMoyensPaiement();
-  const caissesOperation = useMemo(() => caissesDuMoyen(newPayment.methode), [caissesDuMoyen, newPayment.methode]);
-  useEffect(() => {
-    setSelectedCashRegisterId((actuelle) =>
-      caissesOperation.some((c) => String(c.id) === actuelle) ? actuelle : caissesOperation.length > 0 ? String(caissesOperation[0].id) : ''
-    );
-  }, [caissesOperation]);
-  const [paymentFiles, setPaymentFiles] = useState<FileList | null>(null);
+  const { libelle: libelleMoyenPaiement } = useMoyensPaiement();
   // Droits : « Saisir au journal de caisse » (dépense d'une campagne sans budget) et « Enregistrer
   // les dépenses de budget » (dépense d'une campagne avec budget, sur une de ses lignes).
   const [peutSaisirCaisse, setPeutSaisirCaisse] = useState(false);
@@ -253,13 +252,9 @@ export default function FactureDetailPage() {
   // Dépense : avec budget → choix de la ligne puis même fenêtre que la fiche budget ; sans budget →
   // sortie directe, bon de commande facultatif.
   const [budgetsDepense, setBudgetsDepense] = useState<BudgetDepenseOption[]>([]);
-  const [commandesSansBudget, setCommandesSansBudget] = useState<CommandeDeLigne[]>([]);
   const [facturesPrestataires, setFacturesPrestataires] = useState<FacturePrestataire[]>([]);
   const [choixLigneOuvert, setChoixLigneOuvert] = useState(false);
   const [depenseBudget, setDepenseBudget] = useState<{ demandeId: string; typeBudget?: string; modePaiement: string; ligne: BudgetDepenseDialogLigne } | null>(null);
-  const [paiementBc, setPaiementBc] = useState('NORMALE');
-  const [ligneBc, setLigneBc] = useState('');
-  const [factureBc, setFactureBc] = useState('');
 
   useEffect(() => {
     fetch('/api/demandes-budget/me-role')
@@ -323,12 +318,7 @@ export default function FactureDetailPage() {
         toast.error("Proforma sans budget : la dépense directe demande le droit « Saisir au journal de caisse » (Paramètres → Rôles).");
         return;
       }
-      setCommandesSansBudget(data.commandesSansBudget ?? []);
-      setPaiementBc('NORMALE');
-      setLigneBc('');
-      setFactureBc('');
-      setOperationType("DEPENSE");
-      setIsPaymentDialogOpen(true);
+      setDepenseSansBudget(data.commandesSansBudget ?? []);
     } catch {
       toast.error("Impossible de préparer la dépense.");
     }
@@ -405,9 +395,9 @@ export default function FactureDetailPage() {
     }
   };
 
-  const handleUpdateFacture = async () => {
-    if (!formData) return;
-    setIsSaving(true);
+  // Enregistre la modification ; avec le nom de campagne quand elle passe à « Validée ». Lève une
+  // erreur portant le message du serveur.
+  const envoyerMiseAJour = async (campagne?: SaisieCampagne) => {
     const totalHT = formData.produits?.reduce((acc, p) => acc + computeLineTotal(p), 0) || 0;
     const tva = formData.isTaxExempt ? 0 : totalHT * 0.18;
     const totalTTC = totalHT + tva;
@@ -415,26 +405,46 @@ export default function FactureDetailPage() {
       ? { ...formData, totalHT, tva, totalTTC, produits: formData.produits?.map(p => ({...p, montantTotal: computeLineTotal(p)})) }
       : { statut: formData.statut };
 
-    try {
-      const res = await fetch(`/api/factures/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(updatedData),
-      });
+    const res = await fetch(`/api/factures/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...updatedData, ...(campagne ?? {}) }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      throw new Error(data?.error || "Erreur lors de la mise à jour.");
+    }
+    await fetchFacture();
+    setIsEditing(false);
+    toast.success(campagne ? "Proforma validée." : "Facture mise à jour avec succès !");
+  };
 
-      if (res.ok) {
-        await fetchFacture();
-        setIsEditing(false);
-        toast.success("Facture mise à jour avec succès !");
-      } else {
-        const data = await res.json().catch(() => null);
-        toast.error(data?.error || "Erreur lors de la mise à jour.");
-      }
+  const handleUpdateFacture = async () => {
+    if (!formData) return;
+    // Passage à « Validée » : le nom de campagne est demandé d'abord (fenêtre obligatoire).
+    if (formData.statut === "Valider" && facture?.statut !== "Valider") {
+      setFenetreCampagne("VALIDATION");
+      return;
+    }
+    setIsSaving(true);
+    try {
+      await envoyerMiseAJour();
     } catch (error) {
-      toast.error("Erreur réseau.");
+      toast.error(error instanceof Error ? error.message : "Erreur réseau.");
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const confirmerCampagne = async (saisie: SaisieCampagne) => {
+    if (fenetreCampagne === "VALIDATION") {
+      await envoyerMiseAJour(saisie);
+    } else {
+      await enregistrerCampagneProforma(String(id), saisie);
+      await fetchFacture();
+      toast.success("Nom de campagne enregistré.");
+    }
+    setFenetreCampagne(null);
   };
 
   const handleDeleteFacture = async () => {
@@ -524,65 +534,17 @@ export default function FactureDetailPage() {
     finally { setIsUploadingProof(false); }
   };
 
-  const handleSaveOperation = async () => {
-    if (!newPayment.montant || newPayment.montant <= 0) { setPaymentError("Montant requis."); return; }
-    if (operationType === 'PAIEMENT' && facture && newPayment.montant > facture.resteAPayer) {
-      setPaymentError(`Le montant dépasse le reste à payer.`); return;
-    }
-    if (!selectedCashRegisterId) {
-      setPaymentError("Choisissez la caisse : seules les caisses liées au moyen de paiement sont proposées (Finance → Moyens de paiement).");
-      return;
-    }
-    setIsAddingPayment(true);
-    const data = new FormData();
-    const paymentData = { 
-        montant: Number(newPayment.montant), 
-        methode: newPayment.methode, 
-        reference: newPayment.reference, 
-        notes: newPayment.notes, 
-        datePaiement: new Date(newPayment.datePaiement), 
-        cashRegisterId: parseInt(selectedCashRegisterId, 10),
-        type: operationType,
-        // Campagne sans budget : avance / solde d'un bon de commande lié à la proforma (facultatif).
-        ...(operationType === 'DEPENSE' && paiementBc !== 'NORMALE'
-          ? {
-              commandeId: paiementBc.split('|')[0],
-              nature: paiementBc.split('|')[1],
-              ligneCommandeId: ligneBc || undefined,
-              factureFournisseurId: factureBc || undefined,
-            }
-          : {}),
-    };
-    data.append('paymentData', JSON.stringify(paymentData));
-    if (paymentFiles) Array.from(paymentFiles).forEach(f => data.append('files', f));
-
-    try {
-      const res = await fetch(`/api/factures/${id}/paiements`, { method: 'POST', body: data });
-      if (res.ok) {
-        setIsPaymentDialogOpen(false);
-        setNewPayment({ montant: 0, methode: 'VIREMENT', datePaiement: new Date().toISOString().split('T')[0], reference: '', notes: '' });
-        setPaymentFiles(null);
-        toast.success("Opération enregistrée !");
-        // Recette encaissée sans facture normalisée : on demande de la joindre tout de suite.
-        if (operationType === 'PAIEMENT' && !facture?.documents?.some((d) => d.type === 'FACTURE_NORMALISEE')) {
-          toast.info("Joignez maintenant la facture normalisée de cette recette.");
-          setAjoutPiece('FACTURE_NORMALISEE');
-        }
-        await fetchFacture();
-      } else {
-        const err = await res.json();
-        setPaymentError(err.error || "Erreur.");
-      }
-    } catch (e) { setPaymentError("Erreur réseau."); }
-    finally { setIsAddingPayment(false); }
-  };
-
   if (loading) return <ProformaFicheSkeleton />;
   if (!facture) return <div className="text-center p-20 font-bold text-red-500">Facture introuvable.</div>;
 
   const displayDevise = editionContenu ? formData.devise : facture.devise;
   const formatMoney = (val: number) => Number(val).toLocaleString("fr-FR", { style: "currency", currency: displayDevise || "XOF", maximumFractionDigits: 0 });
   const status = statusConfig[facture.statut] || { label: facture.statut, color: "bg-gray-100", icon: FileText };
+  const libelleCampagne = libelleCampagneProforma(facture);
+  // Nom de campagne : se donne ou se corrige une fois la proforma validée (droit « Valider » ou
+  // « Modifier le contenu »), même quand elle n'est plus modifiable (paiement, pièces jointes).
+  const campagneModifiable =
+    (peut("proforma.valider") || peut("proforma.modifier")) && ["Valider", "Payer", "Solde"].includes(facture.statut);
 
   const currentTotalHT = editionContenu ? (formData.produits?.reduce((acc, p) => acc + computeLineTotal(p), 0) || 0) : Number(facture.totalHT);
   const currentIsDiscountEnabled = editionContenu ? !!formData.isDiscountEnabled : !!facture.isDiscountEnabled;
@@ -604,6 +566,13 @@ export default function FactureDetailPage() {
         isOpen={isProduitModalOpen}
         onClose={() => setIsProduitModalOpen(false)}
         onSuccess={handleProduitCreated}
+      />
+      <CampagneProformaDialog
+        open={fenetreCampagne !== null}
+        onOpenChange={(o) => !o && setFenetreCampagne(null)}
+        proforma={{ ...facture, objet: (editionContenu ? formData.objet : null) || facture.objet }}
+        mode={fenetreCampagne ?? "CORRECTION"}
+        onConfirmer={confirmerCampagne}
       />
       {/* Top Bar Actions */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-6 rounded-2xl border shadow-sm sticky top-0 z-10">
@@ -637,6 +606,23 @@ export default function FactureDetailPage() {
                         </Badge>
                     )}
                 </div>
+                {libelleCampagne ? (
+                    <div className="mb-1 flex min-w-0 items-center gap-1.5">
+                        <Megaphone className="h-3.5 w-3.5 shrink-0 text-fuchsia-600" />
+                        <span className="max-w-[min(32rem,70vw)] truncate text-sm font-semibold text-fuchsia-700" title={`Campagne : ${libelleCampagne}`}>
+                            {libelleCampagne}
+                        </span>
+                        {campagneModifiable && (
+                            <Button variant="ghost" size="icon" className="h-6 w-6 shrink-0" onClick={() => setFenetreCampagne("CORRECTION")} aria-label="Corriger le nom de campagne" title="Corriger le nom de campagne">
+                                <Edit3 className="h-3.5 w-3.5" />
+                            </Button>
+                        )}
+                    </div>
+                ) : campagneModifiable ? (
+                    <Button variant="outline" size="sm" className="mb-1 h-7 border-dashed border-fuchsia-300 text-xs text-fuchsia-700 hover:bg-fuchsia-50" onClick={() => setFenetreCampagne("CORRECTION")}>
+                        <Megaphone className="mr-1.5 h-3.5 w-3.5" /> Ajouter le nom de campagne
+                    </Button>
+                ) : null}
                 <p className="text-xs text-muted-foreground font-medium flex items-center gap-2">
                     <Calendar className="w-3 h-3" /> Créée le {new Date(facture.dateCreation).toLocaleDateString("fr-FR", { day: 'numeric', month: 'long', year: 'numeric' })}
                 </p>
@@ -851,7 +837,7 @@ export default function FactureDetailPage() {
                     </CardTitle>
                     <div className="flex gap-2">
                         {facture.resteAPayer > 0 && peut("proforma.encaisser") && (
-                            <Button size="sm" onClick={() => { setOperationType("PAIEMENT"); setIsPaymentDialogOpen(true); }}>
+                            <Button size="sm" onClick={() => setEncaissementOuvert(true)}>
                                 <PlusCircle className="w-4 h-4 mr-2" /> Paiement
                             </Button>
                         )}
@@ -893,6 +879,20 @@ export default function FactureDetailPage() {
                                                 </TooltipProvider>
                                                 <span className="text-[10px] text-muted-foreground uppercase">{p.methode ? libelleMoyenPaiement(p.methode) : "-"}</span>
                                                 <OrigineDepense p={p} />
+                                                {p.type === 'PAIEMENT' && (natureEncaissementLabel(p.natureEncaissement) || p.factureDocument) && (
+                                                    <div className="mt-1 flex flex-wrap gap-1">
+                                                        {natureEncaissementLabel(p.natureEncaissement) && (
+                                                            <span className="inline-flex items-center rounded-full bg-green-50 px-2 py-0.5 text-[10px] font-medium text-green-700">
+                                                                {natureEncaissementLabel(p.natureEncaissement)}
+                                                            </span>
+                                                        )}
+                                                        {p.factureDocument && (
+                                                            <a href={p.factureDocument.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-700 hover:underline">
+                                                                Facture {p.factureDocument.numeroFacture ?? p.factureDocument.fileName ?? ''}
+                                                            </a>
+                                                        )}
+                                                    </div>
+                                                )}
                                             </div>
                                         </TableCell>
                                         <TableCell className="text-right font-bold text-green-600 whitespace-nowrap">{p.type === 'PAIEMENT' ? formatMoney(p.montant) : ""}</TableCell>
@@ -1095,134 +1095,20 @@ export default function FactureDetailPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={isPaymentDialogOpen} onOpenChange={setIsPaymentDialogOpen}>
-        <DialogContent className="max-w-md border-none shadow-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-2xl font-black text-primary flex items-center gap-2">
-              {operationType === "PAIEMENT" ? <><TrendingUp className="w-6 h-6 text-green-500" /> Nouvel Encaissement</> : <><TrendingDown className="w-6 h-6 text-red-500" /> Nouvelle Dépense</>}
-            </DialogTitle>
-            <DialogDescription>Enregistrez un mouvement financier lié à la facture {facture.numero}.</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-                <label className="text-xs font-bold uppercase text-muted-foreground">Montant ({displayDevise})</label>
-                <div className="relative">
-                    <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                    <Input type="number" value={newPayment.montant} onChange={(e) => setNewPayment({...newPayment, montant: parseFloat(e.target.value)})} className="pl-9 text-lg font-bold" />
-                </div>
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                    <label className="text-xs font-bold uppercase text-muted-foreground">Date</label>
-                    <Input type="date" value={newPayment.datePaiement} onChange={(e) => setNewPayment({ ...newPayment, datePaiement: e.target.value })} />
-                </div>
-                <div className="space-y-2">
-                    <label className="text-xs font-bold uppercase text-muted-foreground">Méthode</label>
-                    <Select value={newPayment.methode} onValueChange={(v) => setNewPayment({ ...newPayment, methode: v })}>
-                        <SelectTrigger><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                            {moyensProposes(moyens, newPayment.methode).map((m) => (
-                                <SelectItem key={m.code} value={m.code}>{m.nom}{!m.actif ? ' (désactivé)' : ''}</SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                </div>
-            </div>
-            <div className="space-y-2">
-                <label className="text-xs font-bold uppercase text-muted-foreground">Caisse de destination</label>
-                <Select value={selectedCashRegisterId} onValueChange={setSelectedCashRegisterId} disabled={caissesOperation.length === 0}>
-                    <SelectTrigger className="bg-slate-50"><SelectValue placeholder={caissesOperation.length === 0 ? 'Aucune caisse' : 'Choisir la caisse'} /></SelectTrigger>
-                    <SelectContent>{caissesOperation.map(r => <SelectItem key={r.id} value={r.id.toString()}>{r.name}</SelectItem>)}</SelectContent>
-                </Select>
-                {moyensCharges && caissesOperation.length === 0 && (
-                    <p className="text-xs text-amber-700">Aucune caisse n&apos;est liée à ce moyen de paiement : voyez Finance → Moyens de paiement.</p>
-                )}
-            </div>
-            <div className="space-y-2">
-                <label className="text-xs font-bold uppercase text-muted-foreground">Référence / Objet</label>
-                {operationType === "DEPENSE" ? (
-                    <Input value={newPayment.reference} onChange={(e) => setNewPayment({ ...newPayment, reference: e.target.value })} placeholder="Ex: Achat consommables..." />
-                ) : (
-                    <Select value={newPayment.reference} onValueChange={(v) => setNewPayment({ ...newPayment, reference: v })}>
-                        <SelectTrigger><SelectValue placeholder="Choisir..." /></SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="Paiement Total">Paiement Total</SelectItem>
-                            <SelectItem value="Avance">Avance</SelectItem>
-                            <SelectItem value="1ère tranche">1ère tranche</SelectItem>
-                            <SelectItem value="2eme Tranche">2eme Tranche</SelectItem>
-                        </SelectContent>
-                    </Select>
-                )}
-            </div>
-            {operationType === "DEPENSE" && (
-                <p className="text-xs rounded-md bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2">
-                  Campagne sans budget : sortie directe de la caisse choisie, imputée à cette proforma.
-                </p>
-            )}
-            {operationType === "DEPENSE" && commandesSansBudget.length > 0 && (() => {
-                const [cid, nat] = paiementBc === 'NORMALE' ? [null, 'NORMALE'] : paiementBc.split('|');
-                const c = commandesSansBudget.find((x) => x.id === cid) ?? null;
-                const liasse = c ? etatLiasse(c.documents, c.factures) : null;
-                const parts = c ? partsLignesCommande(c) : [];
-                return (
-                  <div className="space-y-2 rounded-md border p-3">
-                    <label className="text-xs font-bold uppercase text-muted-foreground">Bon de commande (facultatif)</label>
-                    <Select value={paiementBc} onValueChange={(v) => { setPaiementBc(v); setLigneBc(''); setFactureBc(''); }}>
-                        <SelectTrigger><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="NORMALE">Aucun (dépense simple)</SelectItem>
-                            {commandesSansBudget.map((b) => (
-                              <SelectItem key={`${b.id}a`} value={`${b.id}|AVANCE`} disabled={!etatLiasse(b.documents).bcSigne}>Avance — {b.numero} ({b.fournisseur.entreprise})</SelectItem>
-                            ))}
-                            {commandesSansBudget.map((b) => (
-                              <SelectItem key={`${b.id}s`} value={`${b.id}|SOLDE`} disabled={!etatLiasse(b.documents, b.factures).complete}>Solde — {b.numero} ({b.fournisseur.entreprise})</SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                    {c && liasse && (
-                      <p className="text-xs text-muted-foreground">
-                        Reste du bon : {new Intl.NumberFormat('fr-FR').format(Math.round(Number(c.montantNet) - payeSurCommande(c.imputations)))} F · liasse {liasse.nbPieces}/4
-                        {!liasse.complete ? ` (manque : ${liasse.manquantes.join(', ')})` : ''}
-                      </p>
-                    )}
-                    {c && (
-                      <Select value={ligneBc || '__TOUT__'} onValueChange={(v) => setLigneBc(v === '__TOUT__' ? '' : v)}>
-                          <SelectTrigger><SelectValue /></SelectTrigger>
-                          <SelectContent>
-                              <SelectItem value="__TOUT__">Tout le bon (réparti au prorata des lignes)</SelectItem>
-                              {parts.map((p) => (
-                                <SelectItem key={p.id} value={p.id} disabled={p.reste <= 0.004}>{p.designation} — reste {new Intl.NumberFormat('fr-FR').format(Math.round(Math.max(p.reste, 0)))} F</SelectItem>
-                              ))}
-                          </SelectContent>
-                      </Select>
-                    )}
-                    {c && nat === 'SOLDE' && (
-                      <Select value={factureBc} onValueChange={setFactureBc}>
-                          <SelectTrigger><SelectValue placeholder="Facture fournisseur réglée" /></SelectTrigger>
-                          <SelectContent>
-                              {c.factures.filter((f) => f.status === 'EN_ATTENTE').map((f) => (
-                                <SelectItem key={f.id} value={f.id}>{f.reference} — {new Intl.NumberFormat('fr-FR').format(Number(f.montant))} F</SelectItem>
-                              ))}
-                          </SelectContent>
-                      </Select>
-                    )}
-                  </div>
-                );
-            })()}
-            <div className="space-y-2">
-                <label className="text-xs font-bold uppercase text-muted-foreground">Pièce(s) jointe(s)</label>
-                <Input type="file" multiple onChange={(e) => setPaymentFiles(e.target.files)} className="text-[10px]" />
-            </div>
-          </div>
-          {paymentError && <div className="p-3 bg-red-50 border border-red-100 rounded-lg text-red-600 text-xs font-medium flex items-center gap-2"><AlertCircle className="w-4 h-4" /> {paymentError}</div>}
-          <DialogFooter className="gap-2">
-            <Button variant="outline" onClick={() => setIsPaymentDialogOpen(false)}>Annuler</Button>
-            <Button onClick={handleSaveOperation} loading={isAddingPayment} disabled={isAddingPayment} className={operationType === "PAIEMENT" ? "bg-green-600 hover:bg-green-700" : "bg-red-600 hover:bg-red-700"}>
-              {isAddingPayment ? "Enregistrement..." : "Confirmer l'opération"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* Encaissement et dépense d’une campagne sans budget : mêmes fenêtres que le journal de caisse. */}
+      <EncaissementClientDialog
+        open={encaissementOuvert}
+        invoiceId={facture.id}
+        onClose={() => setEncaissementOuvert(false)}
+        onSuccess={fetchFacture}
+      />
+
+      <DepenseCampagneDialog
+        invoice={depenseSansBudget ? { id: facture.id, numero: facture.numero, objet: facture.objet } : null}
+        commandesSansBudget={depenseSansBudget ?? []}
+        onClose={() => setDepenseSansBudget(null)}
+        onSuccess={fetchFacture}
+      />
 
       <ChoixLigneBudgetDialog
         open={choixLigneOuvert}

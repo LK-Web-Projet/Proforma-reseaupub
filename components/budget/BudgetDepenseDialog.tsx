@@ -75,6 +75,8 @@ interface BudgetDepenseDialogProps {
   onSuccess: () => void;
   /** Saisie lancée depuis la fiche proforma (origine tracée dans l'historique). */
   depuisProforma?: boolean;
+  /** Saisie lancée depuis le journal de caisse (« Nouvelle opération »). */
+  depuisCaisse?: boolean;
   /**
    * Petite dépense (droit « accueil », sans le droit comptable) : maximum en FCFA. Le moyen de
    * paiement est fixé à Espèces ; le serveur applique les mêmes règles.
@@ -88,7 +90,7 @@ interface BudgetDepenseDialogProps {
  * Saisie d'une dépense réelle sur une ligne de budget par le comptable. La dépense crée une
  * écriture DEPENSE dans la caisse choisie (voir app/api/demandes-budget/[id]/depenses/route.ts).
  */
-export function BudgetDepenseDialog({ demandeId, ligne, proformas, defaultModePaiement, onClose, onSuccess, depuisProforma, plafondPetiteDepense, typeBudget }: BudgetDepenseDialogProps) {
+export function BudgetDepenseDialog({ demandeId, ligne, proformas, defaultModePaiement, onClose, onSuccess, depuisProforma, depuisCaisse, plafondPetiteDepense, typeBudget }: BudgetDepenseDialogProps) {
   const receveurRequis = receveurObligatoire(typeBudget);
   const petite = plafondPetiteDepense != null;
   const [cashRegisters, setCashRegisters] = useState<CashRegisterOption[]>([]);
@@ -213,6 +215,7 @@ export function BudgetDepenseDialog({ demandeId, ligne, proformas, defaultModePa
       }
       if (factureDirecte) data.append('factureFournisseurId', factureDirecte.id);
       if (depuisProforma) data.append('depuisProforma', 'true');
+      if (depuisCaisse) data.append('depuisCaisse', 'true');
       if (notes.trim()) data.append('notes', notes.trim());
       data.append('sansJustificatif', String(preuves.length === 0 && sansJustificatif));
       if (preuves.length === 0) data.append('motifSansJustificatif', motifSansJustificatif.trim());

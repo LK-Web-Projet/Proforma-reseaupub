@@ -40,7 +40,9 @@ Bon et facture | Facture **payée**, bon **payé** s'il ne reste rien | orange
 
 ## Qui saisit quoi, et où
 
-**La règle tient en une phrase : un budget lié à une proforma se saisit sur la proforma ; tous les autres sur la fiche budget. Les factures se paient depuis la liste des factures.**
+**Le plus simple : Journal de caisse → « Nouvelle opération ».** La plateforme pose les questions (recette ou dépense ? pour une campagne ? sur un budget ?) puis ouvre la bonne saisie : caisse, proforma, budget et facture sont mis à jour ensemble. Ce sont exactement les mêmes saisies que sur la proforma et la fiche budget, qui restent possibles : rien n'est compté deux fois.
+
+**Sinon, la règle : un budget lié à une proforma se saisit sur la proforma ; tous les autres sur la fiche budget. Les factures se paient depuis la liste des factures.**
 
 ```choix
 titre: J'ai une dépense à enregistrer : où aller ?
@@ -61,6 +63,7 @@ Prestataires terrain | **Camptrack**, avec la ligne de budget du lot | violet
 | Prestataires terrain (lots) | **Camptrack** (avec la ligne de budget) | Comptable Camptrack |
 | Campagne **sans budget** (ancien fonctionnement) | Proforma → *Dépense* | Droit caisse |
 | Apports, transferts, création de caisse | Journal de caisse | Droit caisse |
+| **Tout ce qui précède**, sauf Camptrack (y compris payer une facture et verser une avance) | **Journal de caisse → Nouvelle opération** | Selon le cas, mêmes droits |
 
 Sur la fiche d'un budget lié à une proforma, le bouton s'appelle **« Saisir sur la proforma »** : il ouvre la proforma avec la ligne déjà choisie.
 
@@ -101,7 +104,7 @@ Une action non cochée disparaît de l'écran, et le serveur la refuse avec un m
 À retenir :
 
 - **Proformas visibles** : « Toutes », ou « Seulement les siennes ». Les siennes sont les proformas créées par la personne, ou dont elle est le commercial (même adresse e-mail que son compte). Un nouveau rôle ne voit que les siennes.
-- **Statut d'une proforma** : *Validée* demande le droit « Valider », et *Annulée* le droit « Annuler ». Les autres statuts demandent le droit « Changer le statut ». *Payée* et *Soldée* restent automatiques : ils suivent les encaissements.
+- **Statut d'une proforma** : *Validée* demande le droit « Valider » (et le **nom de campagne**, voir *Nom de campagne d'une proforma*), et *Annulée* le droit « Annuler ». Les autres statuts demandent le droit « Changer le statut ». *Payée* et *Soldée* restent automatiques : ils suivent les encaissements.
 - **Annuler plutôt que supprimer** : ce qui a un historique s'annule (proforma) ou se désactive (prestataire, commercial). On ne supprime que ce qui vient d'être créé : une proforma en brouillon sans encaissement, budget ni bon de commande, ou un client sans proforma. **Un prestataire ne se supprime jamais.**
 - **Commerciaux** : un commercial désactivé n'est plus proposé sur les nouvelles proformas. Ses proformas existantes ne changent pas.
 - **Exports** : chaque export (Excel, PDF) a son droit. Le PDF d'un budget à faire signer reste toujours imprimable.
@@ -242,8 +245,26 @@ Fin | **Facture** du prestataire (requise) | violet
 
 ### La facture du fournisseur
 
-- La facture d'un **Fournisseur** est toujours rattachée à **son bon de commande**, et son **montant doit être celui du bon** (montant net). Un bon n'a qu'une facture : pour la remplacer, annuler d'abord l'ancienne.
-- La facture d'un **prestataire interne ou externe** n'a pas de bon : à l'enregistrement, on choisit **la ligne de budget** qui la paie (par exemple le budget mensuel de la comptabilité pour la paie des employés). La ligne est **facultative** pour l'instant : sans ligne, la facture se paiera par la caisse seule. Le budget ne se choisit **plus jamais au moment de payer**.
+À l'ajout d'une facture (*Prestataires → Factures → Ajouter une facture*), une fois le prestataire choisi, la fenêtre demande **à quoi la facture est rattachée** — trois choix, c'est ce qui la paiera :
+
+- **À un bon de commande** (seul choix possible pour un « Fournisseur ») ;
+- **À un budget** : budget puis ligne accordée (prestataire interne ou externe, sans bon) ;
+- **À rien** : ancienne facture ou facture isolée, enregistrée seule. Elle se règle ensuite par **Appliquer le paiement** (sortie de la caisse, catégorie choisie à ce moment-là), ou, si elle a déjà été payée autrefois, par le menu de statut → **Payée (réglée hors plateforme)**.
+
+Les règles de chaque cas, appliquées **dès l'enregistrement** (le budget ne se choisit plus jamais au moment de payer) :
+
+1. **Facture d'un bon de commande** (toujours le cas pour un **Fournisseur**, possible pour un prestataire) :
+   - le bon doit être **validé** (validé, livré, ou déjà payé par avances) : un bon en **brouillon** ou annulé ne peut pas recevoir de facture ;
+   - la liste des bons rappelle ce qui finance chacun : **la ligne de budget** du bon (campagne avec budget, mensuel, ponctuel…), ou **la proforma** d'une campagne sans budget ;
+   - son **montant doit être celui du bon** (montant net). Un bon n'a qu'une facture : pour la remplacer, annuler d'abord l'ancienne.
+2. **Facture rattachée directement à un budget** (prestataire **interne ou externe**, sans bon — par exemple la paie sur le budget mensuel) :
+   - on choisit d'abord **le budget**, puis **sa ligne**. Sont proposés **tous les types de budget** (mensuel, ponctuel, campagne, pour tiers), **validés entièrement ou partiellement**, non clôturés ;
+   - **seules les lignes accordées** sont proposées : dans un budget validé en partie, les lignes encore en attente ou à corriger n'apparaissent pas ;
+   - chaque ligne affiche **ce qui reste à engager** : accordé − déjà dépensé − bons de commande et autres factures **en attente** sur cette ligne. Une facture plus grosse que ce reste est **refusée** (demander un dépassement sur la ligne, ou choisir une autre ligne) ; la même règle s'applique si l'on augmente le montant d'une facture déjà enregistrée ;
+   - budget validé en partie dont **le budget signé n'est pas encore joint** : la facture s'enregistre (un avertissement le rappelle), mais elle ne pourra être payée qu'après le scan signé ;
+   - « **Aucun** budget » reste possible : la facture se paiera par la caisse seule, avec une catégorie choisie au paiement.
+
+> Les factures en attente sur une ligne comptent désormais aussi dans ce qui reste à engager pour un **nouveau bon de commande** sur cette ligne.
 
 ### Appliquer le paiement (comptable)
 
@@ -262,10 +283,11 @@ Plateforme | Contrôle : **scan du bon**, liasse, budget ouvert, solde de caisse
 Plateforme | Caisse, budget, proforma mis à jour ; **facture et bon payés** | vert
 ```
 
-Dans **Prestataires → Liste Factures**, chaque facture « en attente » a un bouton **Appliquer le paiement** (aussi sur la fiche du prestataire et sur la fiche du bon). La fenêtre indique la facture, le bon, **le montant à payer**, fixé au reste (facture − avances déjà versées), et **ce que fera le paiement**. On choisit seulement :
+Dans **Prestataires → Liste Factures**, chaque facture « en attente » a un bouton **Appliquer le paiement** (aussi sur la fiche du prestataire, sur la fiche du bon, et dans le **journal de caisse** : *Nouvelle opération → Payer une facture ou verser une avance*). La fenêtre indique la facture, le bon, **le montant à payer**, fixé au reste (facture − avances déjà versées), et **ce que fera le paiement**. On choisit seulement :
 
 - le moyen de paiement, puis la caisse (seules les caisses liées à ce moyen sont proposées, voir « Moyens de paiement »), la date et la référence ;
-- **la preuve de paiement, obligatoire** (reçu Mobile Money, ordre de virement, décharge espèces).
+- **la preuve de paiement, obligatoire** (reçu Mobile Money, ordre de virement, décharge espèces) ;
+- **la catégorie de la dépense** quand la facture n'est sur aucune ligne de budget (caisse seule, campagne sans budget) : obligatoire. Sur une ligne de budget, c'est la catégorie de la ligne (proposée en facultatif seulement si la ligne n'en a pas).
 
 Le budget n'est **jamais choisi ici** : il découle du rattachement de la facture.
 
@@ -381,7 +403,27 @@ Ligne pas encore envoyée | Marqué **« à rattacher »** : le comptable choisi
 
 ## 7. Dépenses courantes et caisse
 
-- La saisie directe au journal de caisse (dépense, recette, transfert, création de caisse) demande le droit **Saisir au journal de caisse**. Les autres rôles consultent le journal sans pouvoir y écrire.
+- **Nouvelle opération** (journal de caisse) : une fenêtre guidée, qui ne propose que ce que vos droits permettent.
+  - **Recette** :
+    - *Encaissement d'un client* : la proforma, la **nature du paiement** (paiement total, acompte, 1re, 2e ou 3e tranche, solde) et **la facture normalisée, obligatoire** (une facture déjà jointe à la proforma, ou une nouvelle, jointe sur place et rangée dans les pièces de la proforma). « Paiement total » et « Solde » règlent tout le reste à payer ; « Paiement total » n'est possible que pour un premier encaissement.
+    - *Apport de caisse*, *Autre recette*.
+  - **Dépense** :
+    - *pour une campagne* : on choisit la proforma ; si elle a un budget, on choisit la ligne ; sinon, la dépense est imputée directement à la proforma, avec sa catégorie ;
+    - *sur un budget hors campagne* (mensuel, ponctuel…) : on choisit le budget puis la ligne ;
+    - *hors budget* : dépense libre, **catégorie obligatoire**.
+  - **Payer une facture ou verser une avance** (comptable) : la liste des factures en attente, les retards en premier, et des bons de commande sur lesquels une avance est possible ; un clic ouvre « Appliquer le paiement » ou « Verser une avance ».
+- **Bouton « Dépense hors budget »** (en haut du journal, à côté de « Nouvelle opération », droit « Saisir au journal de caisse ») : **un seul clic** ouvre directement le formulaire de la dépense libre (libellé, montant, caisse, catégorie obligatoire, justificatif), sans passer par les questions de « Nouvelle opération ». Le bouton **« Enregistrer et saisir une autre »** garde la fenêtre ouverte (même caisse, date et catégorie) pour enchaîner plusieurs dépenses.
+- **Recherche** (au-dessus du tableau du journal) : un ou plusieurs mots cherchés dans le libellé (désignation), la caisse, la catégorie, le montant, le numéro de l'écriture ou le nom d'une pièce jointe, sans tenir compte des accents ni des majuscules, sur toute l'année affichée et la caisse choisie. Le nombre de résultats s'affiche ; la croix efface la recherche.
+- Le tableau affiche les écritures par tranches de 100 (« Afficher 100 de plus », « Tout afficher ») ; soldes et totaux portent toujours sur toute l'année.
+  - **Transfert** entre caisses.
+- **Catégorie des dépenses** : les mêmes catégories que les lignes de budget. Une dépense sur une ligne de budget prend la catégorie de sa ligne ; les autres la reçoivent à la saisie. Les écritures plus anciennes s'affichent « Non catégorisée » : un clic sur la pastille permet de les classer (seul le classement change, ni le montant ni le solde).
+- **Rapport « Dépenses par catégorie »** (bouton en haut du journal, ou *Dashboard → Rapports*) : **toutes** les sorties de caisse — lignes de budget, factures de prestataires, dépenses de campagne, paiements Camptrack et dépenses libres — rangées par catégorie, pour une période (6 derniers mois par défaut) et une caisse ou toutes.
+  - En haut : total dépensé, première catégorie, montant **hors ligne de budget**, et montant **non catégorisé** (un clic affiche ces sorties pour les classer).
+  - Répartition par catégorie, répartition **par origine** (ce qui a provoqué la sortie), évolution mois par mois (graphique et tableau).
+  - **Détail** filtrable par catégorie et par origine, avec le lien vers le budget, la facture ou la proforma ; la pastille de catégorie s'y corrige comme dans le journal (sauf pour une dépense de budget dont la ligne a une catégorie).
+  - Ne comptent pas : transferts entre caisses, apports, dépenses de budget annulées. Une sortie compte à sa date d'écriture.
+  - Export Excel (droit « Exporter les rapports ») : par catégorie et par mois, par origine, détail. Rapport ouvert au circuit budget et aux personnes qui saisissent au journal de caisse.
+- La saisie libre au journal de caisse (apport, autre recette, dépense hors budget, transfert, création de caisse) demande le droit **Saisir au journal de caisse**. Les autres rôles consultent le journal sans pouvoir y écrire.
 > **Aucune sortie ne dépasse le solde** de la caisse : saisie manuelle, transfert, budget, proforma et Camptrack sont tous contrôlés.
 
 ---
@@ -412,7 +454,7 @@ Ajout | *Ajouter le justificatif* : **Oui**, fichier protégé | vert
   - les paiements Camptrack à rattacher.
 - **Notifications** : la cloche en haut de la barre latérale. Dans **Paramètres → Notifications**, l'admin choisit pour chaque événement : email, application ou les deux.
 - **Recherche** : un numéro, un client, un prestataire, un nom de fichier ou un montant permet de retrouver budgets, pièces, bons de commande, factures, écritures de caisse et proformas. Chacun ne voit que ce que ses droits permettent.
-- **Rapports** : *Dashboard → Rapports → Suivi budgétaire*, par service, catégorie et moyen de paiement, avec export Excel ; *Dashboard → Rapports → Dépenses par département* (voir « Départements »).
+- **Rapports** : *Dashboard → Rapports → Suivi budgétaire*, par service, catégorie et moyen de paiement, avec export Excel ; *Dashboard → Rapports → Dépenses par département* (voir « Départements ») ; *Dashboard → Rapports → Dépenses par catégorie*, toutes les sorties de caisse (voir section 7).
 
 ---
 
@@ -488,13 +530,29 @@ Comptable | **Soumet à la direction** : la validation ligne par ligne commence 
 - Les paiements envoyés par **Camptrack** ne sont pas soumis à cette règle : Camptrack choisit lui-même sa caisse.
 - Droits (Paramètres → Rôles, page Finance) : créer, modifier (y compris les caisses liées), activer / désactiver un moyen de paiement.
 
+## Nom de campagne d'une proforma
+
+- **À la validation**, une fenêtre **obligatoire** demande :
+  - le **nom de la campagne**, sur le modèle *Campagne + sujet + client* (ex. « Campagne Rentrée scolaire 2027 SOBEBRA ») ; une suggestion tirée de l'objet est proposée ;
+  - son **service** (un par défaut ; *Ajouter un service* si la campagne en combine plusieurs), choisi dans la liste des **services de CampTrack** (visible dans Paramètres → Services de campagne).
+- Sans ces deux informations, la proforma **ne peut pas être validée**, ni depuis la liste (menu « … » → *Valider la proforma*), ni depuis sa fiche.
+- **Affichage** : « Nom de la campagne (Service) » en petit **sous le numéro** de la proforma (liste et fiche), coupé s'il est trop long (texte entier au survol). La recherche de la liste et l'export Excel l'incluent, ainsi que la liste de choix d'une proforma (budget, bon de commande, caisse).
+- **Corriger** : icône crayon à côté du nom sur la fiche, ou menu « … » → *Corriger le nom de campagne*, pour qui a le droit « Valider » ou « Modifier le contenu » — même quand la proforma ne se modifie plus (paiement en cours, pièces jointes). Chaque changement est noté dans l'**historique**.
+- **Proformas validées avant le 7 décembre 2026** : sans nom au départ (sauf celles qui avaient déjà un budget de campagne : le nom saisi sur le budget a été repris, sans service). Bouton *Ajouter le nom de campagne* sur leur fiche ; à la création d'un budget de campagne ou d'un bon de commande de campagne, le formulaire propose aussi de lui donner un nom.
+- **Budget de campagne** : en choisissant la proforma, son nom de campagne remplit le champ *Nom de la campagne* du budget.
+- **Budgets et bons de commande** : colonne *Proforma / Campagne* dans la liste des budgets, *Proforma / Budget* dans celle des bons de commande (pour un bon hors campagne, la proforma de son budget). Les deux listes ont une **recherche** (numéro, proforma, nom de campagne, client, prestataire…). La fiche du budget et celle du bon rappellent la proforma et sa campagne sous leur numéro.
+- **Recherche générale** : un nom de campagne ou un service retrouve la proforma, ses budgets et ses bons de commande.
+- **CampTrack** : le nom de campagne est envoyé avec la proforma ; à la création d'une campagne dans CampTrack, choisir la proforma remplit le nom de la campagne.
+- **Liste des services** : elle vient de **CampTrack**, seule source. Pour ajouter, renommer ou retirer un service, on le fait dans CampTrack ; Proforma reprend la liste tout seul (au plus tard 10 minutes après), ou tout de suite avec *Mettre à jour depuis CampTrack* dans Paramètres → Services de campagne (droit « Services de campagne »). Un service retiré de CampTrack n'est plus proposé, mais reste affiché sur les proformas qui l'ont déjà. Si CampTrack ne répond pas, la dernière liste reçue sert.
+- **Plusieurs services sur une proforma** (cas exceptionnel) : dans CampTrack, on crée **une campagne par service**, toutes rattachées à la même proforma. À la création d'une campagne, choisir la proforma présélectionne son service s'il n'y en a qu'un ; s'il y en a plusieurs, ils sont proposés en tête de liste, et CampTrack prévient si le service choisi n'est pas un de ceux de la proforma.
+
 ## Pièces de la proforma, relances clients et historique
 
 - **Une seule liste de pièces** sur la fiche de la proforma : bon de commande du client, **facture normalisée**, **attestation de bonne fin d'exécution**, autre document. On peut joindre plusieurs pièces de la même sorte (ex. une facture d'acompte puis une facture de solde). Ajouter ou retirer une pièce demande le droit *Joindre ou retirer des pièces* ; un retrait est noté dans l'historique (le fichier est conservé).
 - **Ajouter une pièce ne change jamais le statut** de la proforma : seuls les encaissements (Payée, Soldée) et les décisions des utilisateurs le font avancer.
 - **Facture normalisée** : on indique sa date d'émission, sa **date d'envoi au client** et le **délai de relance** (30 jours proposés, réglables dans Paramètres → Rôles, modifiable pour chaque facture), et au besoin son numéro et son montant. **Échéance = date d'envoi + délai.** Sans date d'envoi, pas de relance : la renseigner dès que la facture part.
 - **Alertes rouges** (fiche et liste des proformas, avec filtres) :
-  - *Facture normalisée manquante* : proforma validée, en cours de paiement ou soldée — ou recette déjà encaissée — sans facture normalisée. Juste après un encaissement, la plateforme propose de la joindre tout de suite.
+  - *Facture normalisée manquante* : proforma validée, en cours de paiement ou soldée — ou recette déjà encaissée — sans facture normalisée. Depuis le 2 décembre 2026, **chaque encaissement exige sa facture normalisée** : l'alerte ne concerne plus que les proformas plus anciennes.
   - *Paiement à réclamer* : l'échéance d'une facture envoyée est atteinte et la proforma n'est pas soldée (orange 2 jours avant). Les comptables et la direction sont prévenus **une fois**, le matin (jours ouvrés).
 - **Dossier complet** : facture normalisée + attestation de bonne fin + proforma soldée. La fiche affiche « Dossier complet » ou ce qui manque ; l'archivage reste manuel.
-- **Historique de la proforma** : toutes les actions la concernant (création, modifications, statuts, encaissements, dépenses — y compris celles du budget et de Camptrack —, annulations, pièces, justificatifs, e-mails, budget lié, relances), avec leur auteur. Pour les proformas existantes, l'historique a été reconstitué à partir des données (marqué « repris de l'existant »).
+- **Historique de la proforma** : toutes les actions la concernant (création, modifications, nom de campagne, statuts, encaissements, dépenses — y compris celles du budget et de Camptrack —, annulations, pièces, justificatifs, e-mails, budget lié, relances), avec leur auteur. Pour les proformas existantes, l'historique a été reconstitué à partir des données (marqué « repris de l'existant »).

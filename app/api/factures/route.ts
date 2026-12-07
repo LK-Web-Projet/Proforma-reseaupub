@@ -7,6 +7,7 @@ import { safeCreatedById, getDroits, requirePermission } from "@/lib/authz";
 import { filtrePorteeProformas } from "@/lib/proformaPortee";
 import { auteurDepuisUtilisateur, journaliserProforma } from "@/lib/proformaHistoriqueServeur";
 import { fcfa } from "@/lib/proformaHistorique";
+import { SELECT_CAMPAGNE_PROFORMA } from "@/lib/campagneProforma";
 
 export async function GET(request: Request) {
   // Liste partagée : les écrans Proforma et Clients reçoivent les proformas complètes ; tout autre
@@ -50,11 +51,14 @@ export async function GET(request: Request) {
     }
     // Si year est vide ET pas de dateMin/dateMax, on affiche TOUTES les factures
 
-    if (!listeComplete) {
+    // `?choix=1` : liste légère pour choisir une proforma (caisse, budget, bon de commande), même
+    // pour qui a la page Proforma — sans produits, pièces ni gestionnaires, bien plus rapide. Elle
+    // garde la portée de la liste complète pour qui l'a.
+    if (!listeComplete || searchParams.get("choix") === "1") {
       const choix = await prisma.invoice.findMany({
-        where,
+        where: portee ? { AND: [where, portee] } : where,
         orderBy: { dateCreation: "desc" },
-        select: { id: true, numero: true, objet: true, statut: true, client: { select: { nom: true } } },
+        select: { id: true, numero: true, objet: true, statut: true, client: { select: { nom: true } }, ...SELECT_CAMPAGNE_PROFORMA },
       });
       return NextResponse.json(choix);
     }
@@ -70,6 +74,7 @@ export async function GET(request: Request) {
             gestionnaire: true,
           },
         },
+        servicesCampagne: SELECT_CAMPAGNE_PROFORMA.servicesCampagne,
         // Alertes de la liste (facture normalisée manquante, paiement à réclamer) : pièces et recettes.
         documents: { select: { id: true, type: true, numeroFacture: true, precision: true, dateEnvoiClient: true, delaiRelanceJours: true } },
         _count: { select: { paiements: { where: { type: "PAIEMENT" } } } },

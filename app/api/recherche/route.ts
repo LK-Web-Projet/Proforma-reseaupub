@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { requireBudgetUser } from "@/lib/budgetAuth";
 import { filtreListeBudgets } from "@/lib/budgetPortee";
+import { libelleCampagneProforma, SELECT_CAMPAGNE_PROFORMA } from "@/lib/campagneProforma";
 
 /**
  * GET /api/recherche?q= — recherche par mot-clé dans les documents classés (procédure de paiement,
@@ -15,6 +16,11 @@ import { filtreListeBudgets } from "@/lib/budgetPortee";
  */
 const LIMITE = 20;
 const ci = (contains: string) => ({ contains, mode: "insensitive" as const });
+/** Proforma dont le nom de campagne ou un service contient le mot. */
+const campagneCi = (m: string): Prisma.InvoiceWhereInput[] => [
+  { nomCampagne: ci(m) },
+  { servicesCampagne: { some: { service: { nom: ci(m) } } } },
+];
 
 export interface ResultatRecherche {
   titre: string;
@@ -62,7 +68,7 @@ export async function GET(request: NextRequest) {
                 { requesterName: ci(m) },
                 { lignes: { some: { designation: ci(m) } } },
                 { lignes: { some: { departement: { OR: [{ nom: ci(m) }, { code: ci(m) }] } } } },
-                { proformas: { some: { invoice: { OR: [{ numero: ci(m) }, { client: { nom: ci(m) } }] } } } },
+                { proformas: { some: { invoice: { OR: [{ numero: ci(m) }, { client: { nom: ci(m) } }, ...campagneCi(m)] } } } },
               ],
             })),
           },
@@ -71,13 +77,28 @@ export async function GET(request: NextRequest) {
       },
       orderBy: { createdAt: "desc" },
       take: LIMITE,
-      select: { id: true, numero: true, statut: true, type: true, montantTotal: true, contexteMotivation: true, createdAt: true },
+      select: {
+        id: true,
+        numero: true,
+        statut: true,
+        type: true,
+        montantTotal: true,
+        contexteMotivation: true,
+        createdAt: true,
+        proformas: { take: 1, select: { invoice: { select: { numero: true, ...SELECT_CAMPAGNE_PROFORMA } } } },
+      },
     });
-    rubriques.budgets = budgets.map((b) => ({
-      titre: `${b.numero} — ${b.contexteMotivation.slice(0, 80)}`,
-      detail: `${b.type.toLowerCase()} · ${b.statut.toLowerCase().replace("_", " ")}${tousLesBudgets ? ` · ${fmt(b.montantTotal)}` : ""} · ${dateFr(b.createdAt)}`,
-      lien: `/budget/demandes/${b.id}`,
-    }));
+    rubriques.budgets = budgets.map((b) => {
+      const proforma = b.proformas[0]?.invoice;
+      const campagne = libelleCampagneProforma(proforma);
+      return {
+        titre: `${b.numero} — ${b.contexteMotivation.slice(0, 80)}`,
+        detail: `${b.type.toLowerCase()} · ${b.statut.toLowerCase().replace("_", " ")}${tousLesBudgets ? ` · ${fmt(b.montantTotal)}` : ""} · ${dateFr(b.createdAt)}${
+          proforma ? ` · proforma ${proforma.numero}${campagne ? ` (${campagne})` : ""}` : ""
+        }`,
+        lien: `/budget/demandes/${b.id}`,
+      };
+    });
 
     const piecesBudget = await prisma.demandeBudgetAttachment.findMany({
       where: { demandeBudget: visibiliteBudget, AND: mots.map((m) => ({ OR: [{ fileName: ci(m) }, { demandeBudget: { numero: ci(m) } }] })) },
@@ -119,13 +140,33 @@ export async function GET(request: NextRequest) {
         prisma.commandeFournisseur.findMany({
           where: {
             OR: [
-              { AND: mots.map((m) => ({ OR: [{ numero: ci(m) }, { fournisseur: { entreprise: ci(m) } }, { lignes: { some: { designation: ci(m) } } }] })) },
+              {
+                AND: mots.map((m) => ({
+                  OR: [
+                    { numero: ci(m) },
+                    { fournisseur: { entreprise: ci(m) } },
+                    { lignes: { some: { designation: ci(m) } } },
+                    // Proforma du bon, ou celle du budget qui le finance : numéro, nom de campagne, service.
+                    { proformas: { some: { invoice: { OR: [{ numero: ci(m) }, ...campagneCi(m)] } } } },
+                    { ligneBudget: { demandeBudget: { OR: [{ numero: ci(m) }, { proformas: { some: { invoice: { OR: [{ numero: ci(m) }, ...campagneCi(m)] } } } }] } } },
+                  ],
+                })),
+              },
               ...(montant ? [{ montantNet: montant }] : []),
             ],
           },
           orderBy: { dateCommande: "desc" },
           take: LIMITE,
-          select: { id: true, numero: true, statut: true, montantNet: true, fournisseurId: true, fournisseur: { select: { entreprise: true } } },
+          select: {
+            id: true,
+            numero: true,
+            statut: true,
+            montantNet: true,
+            fournisseurId: true,
+            fournisseur: { select: { entreprise: true } },
+            proformas: { take: 1, select: { invoice: { select: { numero: true, ...SELECT_CAMPAGNE_PROFORMA } } } },
+            ligneBudget: { select: { demandeBudget: { select: { numero: true, proformas: { take: 1, select: { invoice: { select: { numero: true, ...SELECT_CAMPAGNE_PROFORMA } } } } } } } },
+          },
         }),
         prisma.factureFournisseur.findMany({
           where: {
@@ -150,11 +191,18 @@ export async function GET(request: NextRequest) {
           select: { fileName: true, url: true, commande: { select: { id: true, numero: true, fournisseurId: true } } },
         }),
       ]);
-      rubriques.commandes = commandes.map((c) => ({
-        titre: `${c.numero} — ${c.fournisseur.entreprise}`,
-        detail: `${c.statut.toLowerCase()} · ${fmt(c.montantNet)}`,
-        lien: `/fournisseur/${c.fournisseurId}/commandes/${c.id}`,
-      }));
+      rubriques.commandes = commandes.map((c) => {
+        const budget = c.ligneBudget?.demandeBudget;
+        const proforma = c.proformas[0]?.invoice ?? budget?.proformas[0]?.invoice;
+        const campagne = libelleCampagneProforma(proforma);
+        return {
+          titre: `${c.numero} — ${c.fournisseur.entreprise}`,
+          detail: `${c.statut.toLowerCase()} · ${fmt(c.montantNet)}${proforma ? ` · proforma ${proforma.numero}${campagne ? ` (${campagne})` : ""}` : ""}${
+            budget ? ` · budget ${budget.numero}` : ""
+          }`,
+          lien: `/fournisseur/${c.fournisseurId}/commandes/${c.id}`,
+        };
+      });
       rubriques.piecesCommandes = piecesBc.map((p) => ({
         titre: p.fileName,
         detail: `Bon de commande ${p.commande.numero}`,
@@ -175,18 +223,21 @@ export async function GET(request: NextRequest) {
       const proformas = await prisma.invoice.findMany({
         where: {
           OR: [
-            { AND: mots.map((m) => ({ OR: [{ numero: ci(m) }, { objet: ci(m) }, { client: { nom: ci(m) } }] })) },
+            { AND: mots.map((m) => ({ OR: [{ numero: ci(m) }, { objet: ci(m) }, { client: { nom: ci(m) } }, ...campagneCi(m)] })) },
             ...(montant ? [{ totalTTC: montant }] : []),
           ],
         },
         take: LIMITE,
-        select: { id: true, numero: true, objet: true, statut: true, totalTTC: true, client: { select: { nom: true } } },
+        select: { id: true, numero: true, objet: true, statut: true, totalTTC: true, client: { select: { nom: true } }, ...SELECT_CAMPAGNE_PROFORMA },
       });
-      rubriques.proformas = proformas.map((p) => ({
-        titre: `${p.numero} — ${p.client.nom}`,
-        detail: `${p.objet} · ${p.statut} · ${fmt(p.totalTTC)}`,
-        lien: `/facture/${p.id}`,
-      }));
+      rubriques.proformas = proformas.map((p) => {
+        const campagne = libelleCampagneProforma(p);
+        return {
+          titre: `${p.numero} — ${p.client.nom}${campagne ? ` · ${campagne}` : ""}`,
+          detail: `${p.objet} · ${p.statut} · ${fmt(p.totalTTC)}`,
+          lien: `/facture/${p.id}`,
+        };
+      });
     }
 
     return NextResponse.json({ q, rubriques });

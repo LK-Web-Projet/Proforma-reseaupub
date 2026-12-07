@@ -25,6 +25,409 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-07 (suite) — Services de campagne : la liste vient de CampTrack
+
+**Demande / Contexte**
+Les services d'une proforma doivent être ceux de CampTrack (l'outil qui exécute les campagnes), récupérés par son API, et non une liste tenue à part dans Proforma. Choix de l'utilisateur : CampTrack seule source (pas de service « hors CampTrack »), pas d'exclusion de services, et présélection du service à la création d'une campagne dans CampTrack. Règle rappelée : un service par proforma en général, plusieurs pour des cas exceptionnels — dans CampTrack, une campagne n'a qu'un service, donc une campagne par service, toutes rattachées à la même proforma.
+
+**Modifications apportées**
+- Mise à jour de la base de l'étape 1 (pas encore appliquée, vérifié sur la base de test ; modifiée directement) : la table `ServiceCampagne` devient une copie des services de CampTrack — `id` = identifiant du service dans CampTrack, plus d'ordre ni d'auteur, nom non unique (CampTrack ne l'impose pas), `synchroniseLe` ; les 8 services de départ sont retirés (CampTrack remplit la liste).
+- `lib/camptrackClient.ts` : `getServicesCamptrack()` lit `GET /api/integration/services` de CampTrack (même clé que pour les campagnes, abandon au bout de 8 s, null en cas d'échec).
+- `lib/servicesCampagneServeur.ts` : `synchroniserServicesCampagne` (relue si la copie a plus de 10 minutes, ou tout de suite) et `appliquerServicesCamptrack` (ajoute, renomme, retire = actif à false, jamais supprimé ; liste vide reçue = rien retiré). Ajout / modification / suppression locales retirés.
+- `GET /api/services-campagne` met la copie à jour si besoin avant de répondre (CampTrack injoignable : la copie sert) ; `POST` = mise à jour immédiate (droit « Services de campagne ») ; route `[id]` supprimée.
+- Paramètres → Services de campagne : consultation de la liste de CampTrack, date de dernière mise à jour, bouton « Mettre à jour depuis CampTrack », mention « retiré de CampTrack ».
+- Services triés par nom partout (`trierServices`) ; messages de la fenêtre de validation adaptés. L'intégration envoie déjà `servicesCampagne [{id, nom}]` : `id` est désormais l'identifiant CampTrack.
+- `prisma/schema.prisma` : le commentaire de l'historique des proformas, déplacé par erreur à l'étape 1, est remis au-dessus de son modèle.
+- Côté CampTrack : voir son HISTORIQUE.md (services avec description dans l'API ; présélection et avertissement à la création d'une campagne).
+
+**Erreurs rencontrées & solutions**
+- Le type de l'e-mail « Commande validée » réclamait encore l'ordre des services : corrigé.
+
+**À tester / points d'attention**
+- Si la mise à jour de la base de l'étape 1 avait déjà été appliquée quelque part (production), ne pas l'utiliser telle quelle : prévenir, il faudra une mise à jour séparée.
+- Appliquer la mise à jour (`pnpm prisma migrate deploy`), CampTrack lancé, puis Paramètres → Services de campagne → « Mettre à jour depuis CampTrack » : la liste de CampTrack apparaît.
+- Valider une proforma : services de CampTrack proposés. Renommer un service dans CampTrack, remettre à jour : le nom change aussi sur les proformas.
+- CampTrack, nouvelle campagne : proforma à 1 service → service présélectionné ; à 2 services → proposés en tête, message « une campagne par service ».
+- Vérifié sur la base de test dans une transaction annulée : 14 contrôles (ajout, renommage, retrait sans suppression, retour, refus d'un service retiré, rien laissé en base). La vraie liste de CampTrack n'a pas pu être lue (CampTrack local pas lancé).
+
+## 2026-12-07 (suite) — Nom de campagne sur la proforma (étape 2) : budgets, bons de commande, recherche, CampTrack
+
+**Demande / Contexte**
+Suite de l'étape 1 : faire apparaître le nom de campagne là où l'on travaille sur la campagne (budgets, bons de commande), le rendre cherchable, et l'envoyer à CampTrack. L'utilisateur a aussi donné sa propre liste de services, à mettre à la place de celle proposée.
+
+**Modifications apportées**
+- Services de départ remplacés dans la mise à jour de la base de l'étape 1 (pas encore appliquée, vérifié sur la base de test) : Distribution flyers, Animation commerciale, Vélo publicitaire, Affichage publicitaire, Panneaux indoor, Tricycle publicitaire, Bus et taxi publicitaires, Sac à dos publicitaire. Orthographe corrigée (« Tricycle », « commerciale »).
+- Liste des budgets : colonne « Proforma / Campagne » (numéro cliquable, nom de campagne dessous, « +N » s'il y a plusieurs proformas) et recherche à l'écran (numéro, nom du budget, proforma, campagne, client, demandeur, départements ; sans accents, tous les mots). `GET /api/demandes-budget` renvoie les services de campagne.
+- Fiche du budget : proforma(s) et nom de campagne sous le numéro, et dans « Proforma(s) associée(s) ».
+- Liste des bons de commande : colonne « Proforma / Budget » (la proforma du bon, sinon celle du budget qui le finance ; numéro du budget cliquable) et recherche à l'écran. `GET /api/fournisseurs/commandes` renvoie la proforma du budget et l'ancien rattachement d'un budget entier.
+- Fiche du bon de commande : proforma, campagne et budget sous le numéro ; campagne dans « Proforma(s) associée(s) ».
+- Création / modification / rattachement d'un bon de commande (`RattachementCommandeField`, campagne) : nom de campagne de la proforma choisie, ou « Lui donner un nom » si elle n'en a pas (droit Valider ou Modifier la proforma).
+- Recherche générale (`/api/recherche`) : nom de campagne et services cherchés dans les proformas, les budgets (via leur proforma) et les bons de commande (leur proforma ou celle de leur budget) ; la campagne s'affiche dans les résultats.
+- Intégration CampTrack (`/api/integration/proformas` et `/[id]`) : champs `nomCampagne`, `servicesCampagne` (`[{id, nom}]`) et `campagne` (libellé « Nom (Services) »). Côté CampTrack : voir son HISTORIQUE.md.
+- `components/proforma/NomCampagne.tsx` : cellule commune `ProformaEtCampagne` ; `lib/campagneProforma.ts` : `texteRecherche`, `correspondRecherche`, `campagnePourIntegration`.
+- Guide de l'équipe mis à jour.
+
+**Erreurs rencontrées & solutions**
+- La fenêtre du nom de campagne s'ouvre à l'intérieur du formulaire d'un budget ou d'un bon de commande : sa validation aurait aussi envoyé ce formulaire (l'envoi remonte d'une fenêtre à son formulaire parent). Corrigé : l'envoi de la fenêtre s'arrête à elle. Le formulaire de budget de l'étape 1 avait le même risque, corrigé du même coup.
+
+**À tester / points d'attention**
+- Appliquer la mise à jour de la base (`pnpm prisma migrate deploy`) : la liste des services sera celle de l'utilisateur.
+- Listes des budgets et des bons de commande : nouvelle colonne, recherche par nom de campagne.
+- Nouveau bon de commande de campagne sur une proforma sans nom : « Lui donner un nom », puis vérifier que le bon n'est PAS enregistré en même temps.
+- Recherche générale : taper un mot du nom de campagne ou un service.
+- CampTrack : nouvelle campagne → choisir une proforma nommée → le nom se remplit (CampTrack doit pointer sur ce Proforma à jour).
+
+## 2026-12-07 (suite) — Nom de campagne sur la proforma (étape 1)
+
+**Demande / Contexte**
+Les objets des proformas sont souvent vagues (« Devis », « Campagne Publicitaire »). Il faut un nom de campagne, demandé dans une fenêtre obligatoire à la validation, affiché en petit sous le numéro de la proforma partout. Choix validés : un seul champ pour le nom ; des services pris dans une liste fixe gérée dans les Paramètres (un par défaut, plusieurs possibles) ; anciennes proformas sans nom, avec un bouton pour l'ajouter et une demande à la création d'un budget ; correction par qui peut valider ou modifier, notée dans l'historique ; travail en deux étapes (étape 2 : colonnes des budgets et des bons de commande, recherche générale, CampTrack).
+
+**Modifications apportées**
+- Base (`prisma/migrations/20261207100000_campagne_proforma`, ajouts seulement) :
+  - `Invoice.nomCampagne` ;
+  - tables `ServiceCampagne` (liste, ordre, actif) et `InvoiceServiceCampagne` (services d'une proforma) ;
+  - 8 services de départ, donnés par l'utilisateur (remplacent une première liste de 11 proposée, la mise à jour n'ayant pas encore été appliquée) : Distribution flyers, Animation commerciale, Vélo publicitaire, Affichage publicitaire, Panneaux indoor, Tricycle publicitaire, Bus et taxi publicitaires, Sac à dos publicitaire ; modifiables ;
+  - droit `parametres.servicesCampagne` donné aux rôles qui gèrent les utilisateurs ou les réglages ;
+  - reprise : le nom de campagne saisi sur un budget de campagne est recopié sur sa proforma (sans service).
+- `lib/campagneProforma.ts` (affichage « Nom (Services) », suggestion « Campagne + sujet + client » tirée de l'objet, recherche sans accents) et `lib/servicesCampagneServeur.ts` (contrôles).
+- `PATCH /api/factures/[id]` : refuse le passage à « Validée » sans nom (3 caractères au moins) ni service ; refuse un service inconnu ou désactivé (sauf s'il est déjà sur la proforma) et un nom vidé ; correction réservée aux droits « Valider » ou « Modifier le contenu » ; historique « Nom de campagne » (avant → après). L'e-mail « Commande validée » affiche la campagne.
+- `GET /api/factures` (liste complète et liste de choix) et `GET /api/factures/[id]` renvoient le nom et les services.
+- Nouvelle API `/api/services-campagne` (liste ouverte à tous ; ajout, modification, ordre, activation, suppression d'un service jamais utilisé avec le droit) et page **Paramètres → Services de campagne** (carte dans les Paramètres).
+- `components/proforma/CampagneProformaDialog.tsx` : fenêtre obligatoire (validation) ou de correction : nom, suggestion, services (+ « Ajouter un service »), aperçu.
+- Liste des proformas : le menu « … » → « Valider la proforma » ouvre cette fenêtre ; « Ajouter / Corriger le nom de campagne » pour une proforma validée ; nom sous le numéro, recherche et export Excel (colonne Campagne ; largeurs des colonnes réalignées).
+- Fiche de la proforma : nom sous le numéro avec crayon de correction, ou bouton « Ajouter le nom de campagne » ; l'enregistrement du statut « Validée » ouvre la fenêtre.
+- Liste de choix d'une proforma (`InvoiceCombobox` : budget, bon de commande, caisse) : nom de campagne affiché et cherchable.
+- Formulaire de budget (campagne) : le nom de campagne de la proforma remplit le champ ; sans nom, « Lui donner un nom ».
+- Guide de l'équipe : « Nom de campagne d'une proforma ».
+
+**Erreurs rencontrées & solutions**
+- Des barres obliques inverses ont été perdues en écrivant une expression de recherche par une commande : réécrite par un script en fichier, vérifiée sur des exemples.
+
+**À tester / points d'attention**
+- **Appliquer la mise à jour de la base** : `pnpm prisma migrate deploy`.
+- Valider une proforma depuis la liste puis depuis sa fiche : fenêtre obligatoire, suggestion, plusieurs services ; nom affiché sous le numéro.
+- Corriger le nom (fiche et menu « … ») : ligne dans l'historique.
+- Paramètres → Services de campagne : ajouter, renommer, monter/descendre, désactiver (n'est plus proposé), supprimer (seulement s'il n'est pas utilisé).
+- Budget → nouvelle demande de campagne : le nom vient de la proforma ; proforma sans nom → « Lui donner un nom ».
+- Vérifié sur la base de test dans une transaction annulée : mise à jour de la base et 24 contrôles (refus, nettoyage, ordre, libellé, service utilisé non supprimable).
+
+## 2026-12-07 — Ajout d'une facture de prestataire : choix explicite du rattachement
+
+**Demande / Contexte**
+À l'ajout d'une facture (Prestataires), la fenêtre ne demandait pas à quoi la rattacher : le bon de commande n'apparaissait qu'après le prestataire, et le budget seulement sans bon. Il faut un choix clair : à un bon, à un budget, ou à rien (ancienne facture, juste à appliquer).
+
+**Modifications apportées**
+- `components/FactureFournisseurModal.tsx` :
+  - après le prestataire, trois choix obligatoires « Cette facture est rattachée… » : **à un bon de commande**, **à un budget**, **à rien** ;
+  - « Fournisseur » : seul le bon est possible (choisi d'office, les deux autres grisés avec l'explication) ;
+  - bon : liste des bons validés du prestataire avec ce qui finance chacun, message si aucun bon validé ;
+  - budget : budget puis ligne accordée, tous deux obligatoires ;
+  - rien : rappel des deux façons de la régler (Appliquer le paiement, ou « Payée (réglée hors plateforme) ») ;
+  - changer de prestataire efface le rattachement ; l'envoi est bloqué tant que le choix n'est pas complet.
+- `components/fournisseurs/LigneBudgetFactureField.tsx` : plus d'option « Aucun » (c'est le choix « à rien ») ; budget obligatoire.
+- Guide de l'équipe : « La facture du fournisseur ».
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Prestataires → Factures → Ajouter une facture : les trois choix avec un prestataire interne ; un « Fournisseur » (seul le bon) ; un prestataire sans bon validé.
+- La modification d'une facture existante ne change pas son rattachement (inchangé).
+
+## 2026-12-06 (suite 5) — Factures de prestataires : règles fixées dès l'enregistrement (bon validé, ligne accordée, reste disponible)
+
+**Demande / Contexte**
+Revoir les règles de la facture fournisseur avant même son enregistrement : facture d'un bon de commande (campagne ou autre budget lié au bon) d'un côté, facture directement liée à un budget (surtout mensuel ou ponctuel, mais tous les budgets) de l'autre. Pouvoir associer les budgets validés partiellement, en ne proposant que leurs lignes validées.
+
+**Constat**
+- L'écran ne proposait que les lignes accordées des budgets validés, mais en liste plate, sans type de budget ni reste, chargée depuis la liste complète des budgets.
+- Le serveur acceptait une ligne non accordée, un budget soumis (pas encore validé), et une facture pour un bon en brouillon ; aucun contrôle du montant face à ce qui reste sur la ligne.
+
+**Modifications apportées**
+- `lib/commandeFournisseurSuivi.ts` :
+  - `refusLigneBudgetFacture` (remplace `refusLigneBudgetCommande`) : ligne ACCORDÉE, budget validé / validé partiellement / en cours et non clôturé, montant ≤ reste à engager ;
+  - `refusCommandeFacture` : bon validé, livré ou payé (brouillon et annulé refusés), appartenant au prestataire ;
+  - `engagementLigne` compte aussi les factures de prestataires en attente rattachées directement à la ligne (reste à payer de chacune), avec `factureIdExclu` ; détail `engageBons` / `engageFactures` ;
+  - `budgetsPourFacture` : budgets ouverts de tous types avec leurs seules lignes accordées, reste de chacune, proforma, et signal « budget signé attendu ».
+- `POST /api/factures-fournisseurs` : nouvelles règles (bon validé ; ligne accordée d'un budget ouvert ; montant ≤ reste). `PATCH /api/factures-fournisseurs/[id]` : une hausse du montant d'une facture rattachée à une ligne est contrôlée de même.
+- `GET /api/factures-fournisseurs/lignes-budget` (nouveau, droit d'enregistrer les factures).
+- `GET /api/fournisseurs/commandes` : renvoie aussi la ligne de budget qui finance chaque bon.
+- `components/fournisseurs/LigneBudgetFactureField.tsx` (nouveau) : choix du budget (numéro, type, mois, statut « validé partiellement »), rappel du sujet et de la campagne, avertissement si le budget signé manque, puis choix de la ligne (département, catégorie, reste) ; ligne trop juste désactivée.
+- `components/FactureFournisseurModal.tsx` : utilise ce choix (ligne obligatoire si un budget est choisi) ; chaque bon de commande proposé affiche ce qui le finance.
+- Fenêtres des bons de commande : « autres bons et factures en attente ».
+- Guide de l'équipe : « La facture du fournisseur ».
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Test en base (transaction annulée) : 13/13 (budget partiel, ligne en attente, budget soumis ou clôturé, dépassement, facture en attente comptée, modification, bon brouillon / validé).
+- Les factures déjà enregistrées ne sont pas reprises ; elles comptent maintenant dans ce qui reste à engager de leur ligne (bons de commande compris).
+- Dans le navigateur : Prestataires → Factures → Ajouter, avec un prestataire interne (budget mensuel DB-2026-0012 de test) et avec un fournisseur (bon BCF-2026-0009).
+
+## 2026-12-06 (suite 4) — Données de test pour le parcours dépenses / recettes (base de test)
+
+**Demande / Contexte**
+Préparer dans la base de TEST tout le nécessaire pour essayer le journal de caisse de bout en bout : proforma avec budget de campagne validé et signé, bon de commande validé avec ses pièces et sa facture, factures de prestataires, budget mensuel avec facture de prestataire interne, et des cas de recettes.
+
+**Modifications apportées** (base de test uniquement, aucun fichier du projet modifié)
+- Caisse « [TEST] Caisse de test » (apport de 5 000 000 FCFA ; espèces, mobile money, virement, chèque).
+- Client « [TEST] Client Démo » ; proformas validées RP-PRO-26/12-0189 (avec budget, 2 360 000 TTC, bon de commande client et facture normalisée TEST-FN-0001 d'acompte jointe) et RP-PRO-26/12-0190 (sans budget, 944 000 TTC).
+- Budget de campagne DB-2026-0011 (proforma 0189) validé, budget signé joint : Impression bâches 600 000, Hôtesses 300 000, Carburant 100 000, Transport 60 000.
+- Bon de commande BCF-2026-0009 validé ([TEST] Imprimerie Démo, ligne Impression, 600 000) avec BC signé, proforma fournisseur, bordereau de livraison, et sa facture TEST-IMP-0001.
+- [TEST] Agence Hôtesses Démo (prestataire externe) : facture TEST-HOT-0001 (300 000, ligne Hôtesses) et TEST-HOT-0002 (40 000, sans budget).
+- Budget mensuel DB-2026-0012 (janvier 2027) validé et signé : Maintenance informatique 250 000, Abonnement internet 75 000, Fournitures 50 000, Carburant 120 000 ; [TEST] Technicien interne Démo (prestataire interne) : facture TEST-INT-0001 (250 000, ligne Maintenance).
+- Pièces jointes : le PDF de test déjà présent dans le dépôt.
+- Script de création conservé hors du projet (dossier de travail de la session).
+
+**Erreurs rencontrées & solutions**
+- La 2e proforma avait reçu le numéro 0191 (trou dans la numérotation) → renumérotée 0190, historique corrigé.
+
+**À tester / points d'attention**
+- Le budget mensuel de test occupe janvier 2027 (un seul budget mensuel par mois).
+- La liste « Payer un prestataire » contient aussi les factures en attente déjà présentes dans la base : repérer celles qui commencent par TEST-.
+
+## 2026-12-06 (suite 3) — Journal de caisse : retrait de la carte « À payer aux prestataires », recherche dans le tableau
+
+**Demande / Contexte**
+Alléger l'affichage du journal de caisse en retirant la section des factures à payer, et pouvoir rechercher une écriture, par exemple sur sa désignation.
+
+**Modifications apportées**
+- `app/(main)/journal-caisse/page.tsx` :
+  - retrait de la carte « À payer aux prestataires » ; les factures et avances restent accessibles par *Nouvelle opération → Payer une facture ou verser une avance* (et depuis les pages Prestataires) ;
+  - champ de recherche au-dessus du tableau : tous les mots tapés doivent se trouver dans le libellé (les transferts sont aussi cherchés sur le nom des caisses), la caisse, la nature ou catégorie, le montant, le numéro ou le nom d'une pièce jointe ; sans accents ni majuscules ; sur toute l'année chargée et la caisse choisie (pas seulement les 100 lignes affichées) ; nombre de résultats, croix pour effacer, message si rien ne correspond ; l'affichage repart à 100 lignes à chaque recherche.
+- `components/caisse/APayer.tsx` : composant de la carte supprimé (plus utilisé) ; la liste et son chargement restent pour « Nouvelle opération ».
+- Guide de l'équipe : « Qui saisit quoi », « Appliquer le paiement », section 7.
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Dans le navigateur : recherche par mot du libellé, par montant, par catégorie, combinée avec le choix d'une caisse.
+
+## 2026-12-06 (suite 2) — Lenteurs du journal de caisse et des fenêtres de saisie
+
+**Demande / Contexte**
+Attente sensible à l'ouverture de « Nouvelle opération » ou « Dépense hors budget » (essai sur un déploiement Vercel de prévisualisation). Est-ce Vercel, ou peut-on optimiser ?
+
+**Constat**
+- Le journal dessinait toutes les écritures de l'année d'un coup : 1 495 pour 2026 sur la base de test (≈ 550 Ko), chacune avec deux bulles d'aide et sa propre fenêtre d'envoi de pièce. Chaque clic qui change l'état de la page (ouvrir une fenêtre) redessinait tout.
+- La base est à Paris (Supabase eu-west-3) ; sans réglage, les fonctions Vercel tournent aux États-Unis (Washington) : chaque requête à la base traverse l'Atlantique, plusieurs fois par appel.
+- L'étape « quelle campagne ? » chargeait toutes les proformas avec produits, pièces et gestionnaires, pour n'afficher que numéro, objet et client.
+- Le journal lisait caisses puis écritures l'une après l'autre.
+
+**Modifications apportées**
+- `app/(main)/journal-caisse/page.tsx` : tableau affiché par tranches de 100 écritures (« Afficher 100 de plus », « Tout afficher ») ; retour à 100 au changement d'année, de caisse ou de tri. Soldes et totaux restent calculés sur toute l'année.
+- `GET /api/factures?choix=1` : liste légère (numéro, objet, statut, client) même pour qui a la page Proforma, avec la même portée que sa liste complète. Utilisée par la caisse (« Nouvelle opération »), la demande de budget et les bons de commande (création, modification, rattachement, fenêtre fournisseur).
+- `GET /api/cash-journal` : caisses et écritures lues en parallèle.
+- `vercel.json` (nouveau) : fonctions exécutées à Paris (`cdg1`), au plus près de la base.
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- `vercel.json` ne prend effet qu'au prochain déploiement ; vérifier dans Vercel (Settings → Functions) que la région affichée est bien Paris, pour la prévisualisation comme pour la production.
+- Le premier appel après une période d'inactivité reste plus lent (démarrage à froid de Vercel), surtout en prévisualisation.
+- Dans le navigateur : ouverture des fenêtres, « Afficher plus », choix d'une proforma dans la caisse, le budget et les bons de commande.
+
+## 2026-12-06 (suite) — Journal de caisse : la carte « Dépense hors budget » devient un bouton en haut
+
+**Demande / Contexte**
+La carte placée sous les soldes n'était pas au bon endroit : l'accès direct doit être un simple bouton en haut, à côté de « Nouvelle opération », comme les autres actions.
+
+**Modifications apportées**
+- `app/(main)/journal-caisse/page.tsx` : bouton « Dépense hors budget » (contour, même style que « Dépenses par catégorie ») juste avant « Nouvelle opération », pour le droit « Saisir au journal de caisse » ; il ouvre la même fenêtre de dépense libre. Retrait de la carte et du calcul du total du mois.
+- `components/caisse/DepenseHorsBudgetCard.tsx` supprimé.
+- `GET /api/cash-journal` : retrait des rattachements ajoutés pour le total du mois (plus utilisés).
+- Le bouton « Enregistrer et saisir une autre » de la fenêtre est conservé.
+- Guide de l'équipe, section 7.
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Dans le navigateur : place du bouton à côté des autres sur petit écran, ouverture de la fenêtre, enchaînement de deux dépenses.
+
+## 2026-12-06 — Journal de caisse : carte « Dépense hors budget » (accès en un clic)
+
+**Demande / Contexte**
+Faciliter l'enregistrement des dépenses hors budget : jusqu'ici il fallait passer par « Nouvelle opération → Dépense → pas pour une campagne → pas sur un budget ». Une carte doit y donner accès directement.
+
+**Modifications apportées**
+- `components/caisse/DepenseHorsBudgetCard.tsx` (nouveau) : carte cliquable (souris ou clavier) « Dépense hors budget », avec le nombre et le total des dépenses hors budget du mois en cours.
+- `app/(main)/journal-caisse/page.tsx` : la carte s'affiche sous les soldes pour le droit « Saisir au journal de caisse » et ouvre directement la fenêtre de dépense libre (caisse sélectionnée proposée par défaut). Calcul du mois : sorties sans budget, facture de prestataire, proforma ni CampTrack, hors transferts, sur les caisses visibles, seulement quand l'année affichée est l'année en cours.
+- `GET /api/cash-journal` : renvoie aussi si la sortie paie une facture de prestataire, une proforma ou un paiement CampTrack (identifiants seulement).
+- `components/caisse/OperationLibreDialog.tsx` :
+  - bouton « Enregistrer et saisir une autre » (dépense hors budget) : la fenêtre reste ouverte, libellé, montant et pièces sont vidés, caisse, date et catégorie gardées ;
+  - le formulaire n'est vidé qu'à l'ouverture (avant, le rechargement des caisses après un enregistrement l'aurait remis à zéro) ;
+  - curseur placé dans le libellé à l'ouverture.
+- Guide de l'équipe, section 7.
+
+**Erreurs rencontrées & solutions**
+- Le formulaire se vidait à chaque rechargement des soldes de caisse → il ne se vide plus qu'à l'ouverture de la fenêtre.
+
+**À tester / points d'attention**
+- Nécessite toujours les migrations en attente (`pnpm prisma migrate deploy`).
+- Dans le navigateur : clic sur la carte, enchaînement de deux dépenses, mise à jour du total du mois et du solde.
+
+## 2026-12-03 — Journal de caisse, étape 3 : rapport « Dépenses par catégorie »
+
+**Demande / Contexte**
+Dernière étape du point d'entrée unique au journal de caisse : maintenant que toutes les sorties ont une catégorie (celle de la ligne de budget, ou choisie à la saisie), pouvoir analyser **toutes** les dépenses de caisse par catégorie, pas seulement celles des budgets.
+
+**Modifications apportées**
+- `lib/depensesCategorie.ts` (nouveau, sans accès à la base) : types, origines (ligne de budget, facture de prestataire, dépense de campagne, paiement CampTrack, dépense libre), `syntheseCategories` (totaux par catégorie, par mois et par origine ; « Non catégorisée » toujours en dernier), `seriesCategories` (7 plus grosses catégories en couleur, « Autres catégories », « Non catégorisée » en gris).
+- `lib/depensesCategorieServeur.ts` (nouveau) : `chargerRapportDepensesCategorie` lit les sorties du journal de caisse de la période (une caisse ou toutes). Catégorie = celle de la ligne de budget, sinon celle de l'écriture. Exclus : transferts entre caisses, apports, dépenses de budget annulées. Chaque sortie porte son origine et un lien (budget, fournisseur, proforma).
+- `GET /api/rapports/depenses-categorie` (nouveau) : période comme les autres rapports (6 mois par défaut, 24 au plus), `cashRegisterId` facultatif ; ouvert au circuit budget et au droit « Saisir au journal de caisse » ; indique si l'utilisateur peut classer les sorties.
+- Page `dashboard/rapports/depenses-categorie` (nouvelle) : 4 indicateurs (total, première catégorie, hors ligne de budget, non catégorisé avec lien « voir »), répartition par catégorie (clic = filtre du détail), par origine, graphique et tableau mois par mois, détail filtrable (100 lignes, puis « afficher plus ») où la catégorie se corrige avec la même pastille que le journal, export Excel (3 feuilles).
+- Carte ajoutée dans *Dashboard → Rapports* ; bouton « Dépenses par catégorie » en haut du journal de caisse (comptable, accueil, saisie caisse).
+- Guide de l'équipe : section 7 et section 9 (rapports).
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Nécessite les migrations en attente (`pnpm prisma migrate deploy`), dont celle de l'étape 1 (colonne catégorie des écritures).
+- Test en base dans une transaction annulée : facture sans budget, ligne de budget catégorisée (prime sur la catégorie saisie), dépense annulée exclue, transfert exclu, dépense libre non catégorisée puis classée, filtre par caisse.
+- À essayer dans le navigateur : graphique, filtres du détail, correction d'une catégorie depuis le rapport, export.
+
+## 2026-12-02 (suite 2) — Journal de caisse, étape 2 : payer les prestataires depuis la caisse, catégorie au paiement des factures
+
+**Demande / Contexte**
+Suite du point d'entrée unique (étape 1, entrée précédente). Pouvoir payer les factures en attente et verser les avances sur bon de commande directement depuis le journal de caisse, avec la même logique qu'ailleurs (le budget découle du rattachement, la caisse, le budget, la proforma et le statut de la facture et du bon sont mis à jour ensemble), et donner une catégorie aux factures payées sans budget.
+
+**Modifications apportées**
+- `GET /api/cash-journal/a-payer` (nouveau, comptable) :
+  - factures en attente, en retard d'abord, avec le reste (avances déduites), l'échéance et le rattachement (budget et ligne, campagne sans budget, ou caisse seule) ;
+  - bons de commande validés, financés par une ligne de budget, avec un reste à payer (avance possible ; scan signé signalé).
+- `POST /api/factures-fournisseurs/[id]/payer` :
+  - **catégorie obligatoire quand la facture n'est sur aucune ligne de budget** (caisse seule, campagne sans budget) ; sur une ligne, celle de la ligne prime, et celle saisie ne sert qu'à une ligne sans catégorie ;
+  - `depuisCaisse` → origine « journal de caisse » ;
+  - le `GET` renvoie la catégorie de la ligne.
+- `POST /api/fournisseurs/commandes/[commandeId]/avance` : `depuisCaisse` (la catégorie vient toujours de la ligne du bon).
+- `components/fournisseurs/PayerFactureDialog.tsx` :
+  - choix de la catégorie (obligatoire sans budget, facultatif si la ligne n'en a pas) ;
+  - rappel de la catégorie de la ligne ;
+  - option `depuisCaisse`.
+  - Utilisé partout (liste des factures, fiche du prestataire, fiche du bon, caisse) : la catégorie est donc demandée partout.
+- `components/caisse/APayer.tsx` (nouveau) :
+  - `useAPayer` ;
+  - `ListeAPayer` (factures avec ligne rouge et bouton clignotant en cas de retard, avances) ;
+  - `APayerCard`, la carte « À payer aux prestataires » du journal (nombre, total, nombre en retard, dépliée d'office s'il y a des retards ; rechargée après chaque opération).
+- `NouvelleOperationCaisse` : le choix « Payer une facture ou verser une avance » ouvre la liste dans la fenêtre, puis la fenêtre de paiement (remplace le lien vers la liste des factures).
+- Journal de caisse : carte « À payer aux prestataires » pour le comptable.
+- Guide des équipes : « Appliquer le paiement » (où, catégorie), « Qui saisit quoi », section 7.
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**Vérifications**
+- Base de test (les 4 mises à jour jouées, puis transaction annulée) : **8 / 8**. Le test couvre :
+  - une facture payée par la caisse seule : catégorie choisie, facture payée et liée à son écriture, aucune dépense de budget ;
+  - une facture sur une ligne sans catégorie : la catégorie choisie s'applique ;
+  - une facture sur une ligne catégorisée : la catégorie de la ligne prime ;
+  - plus rien à payer sur ces factures ;
+  - le solde de la caisse.
+- Vérification des types et du style : aucune erreur.
+- **Pas encore essayé dans le navigateur.**
+
+**À tester / points d'attention**
+- Toujours appliquer d'abord les mises à jour de la base (`pnpm prisma migrate deploy`, 4 en attente sur la base de test).
+- À l'écran :
+  - la carte « À payer aux prestataires » (retards en rouge) ;
+  - payer une facture de chaque sorte (sur budget, campagne sans budget, caisse seule) et vérifier la caisse, le budget, la proforma et le statut ;
+  - verser une avance ;
+  - la catégorie demandée dans la liste des factures.
+- Étape suivante : le rapport « Dépenses par catégorie ».
+
+---
+
+## 2026-12-02 (suite) — Journal de caisse, point d'entrée unique (étape 1) : « Nouvelle opération » guidée, encaissement avec facture obligatoire, catégorie sur toutes les dépenses
+
+**Demande / Contexte**
+Centraliser la saisie des recettes et des dépenses dans le journal de caisse, en réutilisant les catégories des budgets pour l'analyse. Analyse faite puis validée avec l'utilisateur. Décisions :
+1. les autres écrans gardent leurs boutons, mais ouvrent les mêmes fenêtres que la caisse ;
+2. la facture normalisée est **exigée** à chaque encaissement ;
+3. les dépenses hors budget libres restent possibles, avec catégorie obligatoire ;
+4. la nature d'un encaissement est : paiement total, acompte, 1re, 2e ou 3e tranche, solde ; chacune demande sa facture ;
+5. une catégorie peut être donnée après coup aux anciennes écritures.
+
+Découpage : étape 1 (ici) la fenêtre guidée ; étape 2 « Factures à payer » et avances dans la caisse ; étape 3 rapport par catégorie ; étape 4 cohérence des autres écrans (faite ici pour la fiche proforma).
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20261202120000_caisse_point_entree_unique` (ajouts seulement) :
+  - `CashJournal.categorie` (mêmes catégories que les lignes de budget) ;
+  - énumération `NatureEncaissement` ;
+  - `Paiement.natureEncaissement` et `Paiement.factureDocumentId` (lien vers la facture normalisée, `DocumentProforma.encaissements`) ;
+  - valeur `CAISSE` dans `SourceDepense`.
+  - **Reprises** : les dépenses de budget existantes prennent la catégorie de leur ligne ; la nature des anciens encaissements est déduite de l'ancienne « référence » choisie dans la liste (Paiement Total, Avance, 1ère tranche, 2eme Tranche).
+- `lib/encaissement.ts` (nouveau) : libellés des natures, contrôle commun écran / serveur (« Paiement total » et « Solde » = tout le reste ; « Paiement total » seulement pour un premier encaissement ; jamais plus que le reste).
+- Catégorie portée par l'écriture : `lib/cashJournal.ts`, `lib/paiements.ts`, `lib/depenses/enregistrerDepense.ts`. La catégorie de la ligne de budget prime ; sinon celle saisie ; « saisie depuis le journal de caisse » dans l'historique du budget.
+- `lib/depenses/budgetsDepensables.ts` (nouveau) : budgets, lignes accordées et reste de chacune (sorti de la route `lignes-depense` de la proforma, qui l'utilise désormais).
+- Routes :
+  - `POST /api/factures/[id]/paiements` :
+    - encaissement : nature et facture normalisée obligatoires (une facture de la proforma, ou une nouvelle jointe sur place, rangée dans les pièces et notée dans l'historique) ;
+    - dépense d'une campagne sans budget : catégorie obligatoire ;
+    - origine caisse.
+  - `GET /api/factures/a-encaisser` (nouveau) : proformas avec un reste à payer, avec leurs factures normalisées et le déjà encaissé sur chacune.
+  - `GET /api/cash-journal/budgets-depense` (nouveau) : budgets validés hors campagne.
+  - `PATCH /api/cash-journal/[id]/categorie` (nouveau) : classer une sortie ; refusé si la catégorie vient de la ligne de budget.
+  - `POST /api/cash-journal` : dépense libre avec catégorie obligatoire.
+  - `POST /api/demandes-budget/[id]/depenses` : `depuisCaisse`.
+  - `DELETE` d'une pièce de proforma : une facture liée à un encaissement ne se retire plus.
+  - `GET /api/factures/[id]` : la facture de chaque encaissement.
+- Écrans (`components/caisse/`, nouveau) :
+  - `NouvelleOperationCaisse` (fenêtre guidée : Recette — encaissement client, apport, autre ; Dépense — campagne ? → proforma → ligne de budget ou dépense directe ; sinon budget ? → budget → ligne ; sinon hors budget ; Payer une facture → liste des factures ; Transfert), qui ne propose que ce que les droits permettent ;
+  - `EncaissementClientDialog` ;
+  - `DepenseCampagneDialog` (sorti de la fiche proforma, catégorie en plus) ;
+  - `OperationLibreDialog` (remplace `components/AddEntryModal.tsx`, supprimé) ;
+  - `CategorieEcriture` (pastille dans le journal, cliquable pour classer).
+- `components/depenses/CategorieDepenseSelect.tsx` (nouveau).
+- `ChoixLigneBudgetDialog` : texte réglable, type et objet du budget, catégorie de chaque ligne.
+- `BudgetDepenseDialog` : option `depuisCaisse`.
+- Journal de caisse :
+  - bouton « Nouvelle opération » visible dès qu'un des droits existe (caisse, dépenses de budget, petites dépenses, encaissement) ;
+  - colonne « Type / Catégorie ».
+- Fiche proforma :
+  - « Paiement » et « Dépense » (campagne sans budget) ouvrent les fenêtres communes ; l'ancienne fenêtre et son code sont retirés ;
+  - pastilles nature et facture sur chaque encaissement.
+- Fiche budget et rapport « Dépenses par département » : origine « Journal de caisse ».
+- Guide des équipes : « Qui saisit quoi, et où », section 7 (Nouvelle opération, catégories), alerte « facture manquante ».
+
+**Erreurs rencontrées & solutions**
+- Python absent de la machine → remplacements faits par un petit script Node qui garde les fins de ligne Windows.
+- Premier test : la base de test n'avait pas reçu les trois mises à jour précédentes (30/11, 01/12, 02/12) → elles sont jouées aussi dans la transaction annulée.
+- Relecture : la fenêtre de dépense de campagne et la dépense de budget ouverte depuis la caisse se remettaient à zéro à chaque nouvel affichage de la page → remise à zéro seulement à l'ouverture.
+
+**Vérifications**
+- Base de test (les 4 mises à jour jouées, puis transaction annulée, base inchangée) : **27 / 27**. Le test couvre :
+  - les règles des natures ;
+  - les deux reprises ;
+  - pas de catégorie sur une recette ;
+  - une dépense libre catégorisée ;
+  - les budgets hors campagne avec leurs lignes et leur catégorie ;
+  - la catégorie de la ligne qui prime ;
+  - l'ancienne ligne non catégorisée ;
+  - une campagne sans budget (catégorie, dépense sur la proforma) ;
+  - un encaissement lié à sa facture (déjà encaissé, retrait bloqué) ;
+  - le classement après coup ;
+  - le solde de la caisse.
+- Vérification des types et du style : aucune erreur.
+- **Pas encore essayé dans le navigateur.**
+
+**À tester / points d'attention**
+- **Mises à jour de la base à appliquer** : `pnpm prisma migrate deploy`, 4 en attente sur la base de test (jamais de `reset`), puis redémarrer le serveur. **Sans elles, le journal et les proformas affichent une erreur.**
+- À l'écran :
+  - chaque chemin de « Nouvelle opération » ;
+  - un encaissement avec une nouvelle facture, puis avec une facture déjà jointe ;
+  - « Paiement total » refusé après un premier encaissement ;
+  - le classement d'une ancienne écriture ;
+  - les boutons de la fiche proforma.
+- L'origine CAISSE n'a pas pu être testée en base (une valeur ajoutée à une liste n'est utilisable qu'une fois la mise à jour validée) : elle n'est que transmise par les routes.
+- Étapes suivantes : « Factures à payer » et avances dans la caisse (la fenêtre envoie pour l'instant vers la liste des factures), puis le rapport « Dépenses par catégorie ». Les factures payées par la caisse seule restent sans catégorie (à classer) jusqu'à l'étape 2.
+
+---
+
 ## 2026-12-02 — Budget : discussions des lignes repliées dans une fenêtre, messages non lus signalés en rouge
 
 **Demande / Contexte**

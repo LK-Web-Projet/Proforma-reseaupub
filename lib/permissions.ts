@@ -341,6 +341,11 @@ export const MODULES_DROITS: ModuleDroits[] = [
       { key: "canManageUsers", flag: "canManageUsers", label: "Gérer les rôles et les utilisateurs" },
       { key: "parametres.reglages", label: "Délais et plafonds", description: "Plafonds de validation et des petites dépenses, délais de paiement, budget signé, liasse." },
       { key: "parametres.notifications", label: "Notifications", description: "Qui reçoit quoi, et par quel canal." },
+      {
+        key: "parametres.servicesCampagne",
+        label: "Services de campagne",
+        description: "Liste des services choisis à la validation d'une proforma (elle vient de CampTrack) : la mettre à jour tout de suite.",
+      },
     ],
   },
 ];
@@ -417,6 +422,7 @@ export function permissionsAvantGrille(pages: string[], flags: Record<RoleFlag, 
           break;
         case "parametres.reglages":
         case "parametres.notifications":
+        case "parametres.servicesCampagne":
           if (flags.canManageUsers) cles.push(a.key);
           break;
         case "budget.exporter":

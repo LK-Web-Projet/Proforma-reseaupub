@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { Prisma, StatutFactureFournisseur } from "@prisma/client";
 import { saveFactureFournisseurPieceJointe, describeFsError } from "@/lib/uploadFactureFournisseur";
-import { refusMontantFactureCommande } from "@/lib/commandeFournisseurSuivi";
+import { refusLigneBudgetFacture, refusMontantFactureCommande } from "@/lib/commandeFournisseurSuivi";
 
 // PATCH /api/factures-fournisseurs/[id]
 // - Corps JSON { status } : changement de statut sans pièce (mêmes règles et même historique que
@@ -131,6 +131,11 @@ export async function PATCH(
     if (existing.commandeId && Math.abs(montantNumber - Number(existing.montant)) > 0.005) {
       const refusMontant = await refusMontantFactureCommande(prisma, { commandeId: existing.commandeId, montant: montantNumber, factureIdExclu: existing.id });
       if (refusMontant) return NextResponse.json({ message: refusMontant }, { status: 400 });
+    }
+    // Facture rattachée à une ligne de budget : un nouveau montant doit tenir dans ce qui reste à engager.
+    if (existing.ligneBudgetId && !existing.commandeId && montantNumber > Number(existing.montant) + 0.005) {
+      const refusLigne = await refusLigneBudgetFacture(prisma, { ligneBudgetId: existing.ligneBudgetId, montant: montantNumber, factureIdExclu: existing.id });
+      if (refusLigne) return NextResponse.json({ message: refusLigne }, { status: 400 });
     }
 
     const dateValue = new Date(date);

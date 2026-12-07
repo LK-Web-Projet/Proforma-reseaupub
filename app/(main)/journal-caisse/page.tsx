@@ -3,9 +3,15 @@
 import { useState, useEffect, useMemo, useTransition } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { AddEntryModal } from '@/components/AddEntryModal';
+import { NouvelleOperationCaisse, peutAjouterOperation, type DroitsCaisse } from '@/components/caisse/NouvelleOperationCaisse';
+import { CategorieEcriture } from '@/components/caisse/CategorieEcriture';
+import { Input } from '@/components/ui/input';
+import { categorieLabel } from '@/lib/budgetTypes';
+
+import { OperationLibreDialog } from '@/components/caisse/OperationLibreDialog';
 import { Button } from '@/components/ui/button';
-import { ArrowUpDown, Wallet, Plus, RefreshCcw, Eye, EyeOff } from 'lucide-react';
+import Link from 'next/link';
+import { ArrowUpDown, Wallet, Plus, RefreshCcw, Eye, EyeOff, Tags, MinusCircle, Search, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { CashRegisterCard } from '@/components/CashRegisterCard';
 import { AddCashRegisterModal } from '@/components/AddCashRegisterModal';
@@ -28,6 +34,10 @@ interface CashJournalEntry {
   cashRegisterId: number;
   cashRegister: { name: string };
   isApportDeCaisse?: boolean; // New field
+  // Catégorie de la sortie ; celle d'une dépense de budget vient de sa ligne.
+  categorie?: string | null;
+  budgetDepense?: { ligne: { categorie: string | null } } | null;
+
   attachments: {
     id: string;
     url: string;
@@ -42,6 +52,12 @@ interface CashJournalEntry {
     detail: { numero?: number; beneficiaire: string; numeroMomo?: string; typePaiement?: string; libelle?: string; reference?: string; montant: number }[];
   } | null;
 }
+
+/** Texte comparable pour la recherche : minuscules, sans accents. */
+const normaliser = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/** Écritures dessinées d'un coup dans le tableau ; « Afficher plus » ajoute une tranche. */
+const LIGNES_PAR_TRANCHE = 100;
 
 interface CashRegister {
   id: number;
@@ -63,15 +79,34 @@ export default function CashJournalPage() {
   const [addRegisterModalOpen, setAddRegisterModalOpen] = useState(false);
   const [isRecalculating, setIsRecalculating] = useState(false);
   const [isPending, startTransition] = useTransition();
-  // Droit « Saisir au journal de caisse » (Paramètres > Rôles) : sans lui, consultation seule.
-  // Le serveur reste juge (403) ; ceci ne fait que masquer les boutons inutilisables.
-  const [peutSaisir, setPeutSaisir] = useState(false);
+  // Droits de saisie (Paramètres > Rôles) : « Saisir au journal de caisse », « Enregistrer les
+  // dépenses de budget », petites dépenses, « Enregistrer un encaissement ». Le serveur reste juge
+  // (403) ; ceci ne fait que proposer les bons choix dans « Nouvelle opération ».
+  const [droitsBudget, setDroitsBudget] = useState<Omit<DroitsCaisse, 'peutEncaisser'>>({
+    canSaisirCaisse: false,
+    canPay: false,
+    canPetiteDepense: false,
+    plafondPetiteDepense: 0,
+  });
+  const peutSaisir = droitsBudget.canSaisirCaisse;
+  // Recherche dans le tableau (libellé, caisse, catégorie, montant, numéro), sur toute l'année chargée.
+  const [recherche, setRecherche] = useState('');
+  // Bouton « Dépense hors budget » : ouvre directement la saisie, sans la fenêtre guidée.
+  const [depenseHorsBudget, setDepenseHorsBudget] = useState(false);
+  const droitsCaisse: DroitsCaisse = { ...droitsBudget, peutEncaisser: peut('proforma.encaisser') };
 
   useEffect(() => {
     fetch('/api/demandes-budget/me-role')
       .then((res) => (res.ok ? res.json() : null))
-      .then((data) => setPeutSaisir(!!data?.canSaisirCaisse))
-      .catch(() => setPeutSaisir(false));
+      .then((data) =>
+        setDroitsBudget({
+          canSaisirCaisse: !!data?.canSaisirCaisse,
+          canPay: !!data?.canPay,
+          canPetiteDepense: !!data?.canPetiteDepense,
+          plafondPetiteDepense: Number(data?.plafondPetiteDepense ?? 0),
+        })
+      )
+      .catch(() => undefined);
   }, []);
 
 
@@ -121,11 +156,24 @@ export default function CashJournalPage() {
   }, [year]);
 
   const filteredEntries = useMemo(() => {
-    if (selectedCashRegisterId === null) {
-      return allEntries;
-    }
-    return allEntries.filter(entry => entry.cashRegisterId === selectedCashRegisterId);
-  }, [allEntries, selectedCashRegisterId]);
+    const parCaisse = selectedCashRegisterId === null ? allEntries : allEntries.filter((entry) => entry.cashRegisterId === selectedCashRegisterId);
+    const mots = normaliser(recherche).split(/\s+/).filter(Boolean);
+    if (mots.length === 0) return parCaisse;
+    // Les transferts citent les caisses par numéro : on cherche aussi sur leur nom.
+    const noms = new Map(cashRegisters.map((r) => [r.id, r.name]));
+    return parCaisse.filter((e) => {
+      const libelle = e.libelle.replace(/caisse ID (\d+)/gi, (m, id) => `${m} ${noms.get(Number(id)) ?? ''}`);
+      const nature =
+        e.type === 'RECETTE' ? (e.isApportDeCaisse ? 'apport de caisse' : 'recette') : `depense ${categorieLabel(e.budgetDepense?.ligne.categorie ?? e.categorie)}`;
+      const texte = normaliser(`${e.id} ${libelle} ${e.cashRegister.name} ${nature} ${e.montant} ${e.attachments.map((a) => a.fileName).join(' ')}`);
+      return mots.every((m) => texte.includes(m));
+    });
+  }, [allEntries, selectedCashRegisterId, recherche, cashRegisters]);
+
+  // Affichage par tranches : dessiner toute l'année d'un coup (plus de 1 000 lignes, chacune avec
+  // ses bulles d'aide et sa fenêtre d'envoi de pièce) ralentissait chaque clic de la page.
+  const [nbAffiche, setNbAffiche] = useState(LIGNES_PAR_TRANCHE);
+  useEffect(() => setNbAffiche(LIGNES_PAR_TRANCHE), [year, selectedCashRegisterId, sortOrder, recherche]);
 
   const sortedEntries = useMemo(() => {
     return [...filteredEntries].sort((a, b) => {
@@ -204,6 +252,7 @@ export default function CashJournalPage() {
   const visibleRegisters = useMemo(() => {
     return cashRegisters.filter(r => r.view);
   }, [cashRegisters]);
+
 
   // Replace transfer libelle IDs with register names for display
   const getReadableLibelle = (libelle: string) => {
@@ -298,11 +347,24 @@ export default function CashJournalPage() {
             {isRecalculating ? "Recalcul en cours..." : "Recalculer les soldes"}
           </Button>
           )}
-          {peutSaisir ? (
-            <AddEntryModal
-              onEntryAdded={() => fetchData(year)}
-              cashRegisters={cashRegisters}
+          {(droitsCaisse.canSaisirCaisse || droitsCaisse.canPay || droitsCaisse.canPetiteDepense) && (
+            <Button variant="outline" asChild title="Toutes les sorties de caisse rangées par catégorie">
+              <Link href="/dashboard/rapports/depenses-categorie">
+                <Tags className="mr-2 h-4 w-4" /> Dépenses par catégorie
+              </Link>
+            </Button>
+          )}
+          {peutSaisir && (
+            <Button variant="outline" onClick={() => setDepenseHorsBudget(true)} title="Sortie de caisse sans campagne ni budget, saisie directe">
+              <MinusCircle className="mr-2 h-4 w-4" /> Dépense hors budget
+            </Button>
+          )}
+          {peutAjouterOperation(droitsCaisse) ? (
+            <NouvelleOperationCaisse
+              droits={droitsCaisse}
+              cashRegisters={visibleRegisters}
               selectedCashRegisterId={selectedCashRegisterId}
+              onSuccess={() => fetchData(year)}
             />
           ) : (
             <p className="text-xs text-muted-foreground self-center max-w-[260px]">
@@ -357,8 +419,16 @@ export default function CashJournalPage() {
         )}
       </div>
 
+      <OperationLibreDialog
+        mode={depenseHorsBudget ? 'DEPENSE' : null}
+        cashRegisters={visibleRegisters}
+        selectedCashRegisterId={selectedCashRegisterId}
+        onClose={() => setDepenseHorsBudget(false)}
+        onSuccess={() => fetchData(year)}
+      />
+
       <Card>
-        <div className="px-4 py-2 flex items-center gap-4 text-sm">
+        <div className="px-4 py-2 flex flex-wrap items-center gap-4 text-sm">
             <div className="flex items-center gap-2">
               <span className="inline-block w-3 h-3 bg-green-600 rounded-sm"></span>
               <span>Recette (vert)</span>
@@ -370,6 +440,31 @@ export default function CashJournalPage() {
             <div className="flex items-center gap-2">
               <span className="inline-block w-3 h-3 bg-blue-600 rounded-sm"></span>
               <span>Approvisionnement (bleu)</span>
+            </div>
+            <div className="ml-auto flex w-full items-center gap-2 sm:w-auto">
+              {recherche.trim() && (
+                <span className="whitespace-nowrap text-xs text-muted-foreground">{sortedEntries.length} résultat(s)</span>
+              )}
+              <div className="relative w-full sm:w-72">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={recherche}
+                  onChange={(e) => setRecherche(e.target.value)}
+                  placeholder="Rechercher : libellé, caisse, catégorie, montant…"
+                  className="h-9 pl-8 pr-8"
+                  aria-label="Rechercher dans le journal de caisse"
+                />
+                {recherche && (
+                  <button
+                    type="button"
+                    onClick={() => setRecherche('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    title="Effacer la recherche"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         <div className="relative">
@@ -396,7 +491,7 @@ export default function CashJournalPage() {
                 <TableHead>Date Opé. / Saisie</TableHead>
                 <TableHead>Caisse</TableHead>
                 <TableHead>Libellé</TableHead>
-                <TableHead>Type d&apos;Entrée</TableHead>
+                <TableHead>Type / Catégorie</TableHead>
                 <TableHead className="text-right">Montant</TableHead>
                 <TableHead className="text-right">Solde</TableHead>
                 <TableHead className="hidden md:table-cell">Fichier📄</TableHead>
@@ -410,7 +505,7 @@ export default function CashJournalPage() {
                   </TableCell>
                 </TableRow>
               ) : (
-                sortedEntries.map((entry) => (
+                sortedEntries.slice(0, nbAffiche).map((entry) => (
                   <TableRow key={entry.id}>
                     <TableCell>{entry.id}</TableCell>
                     <TableCell className="whitespace-nowrap">
@@ -454,11 +549,17 @@ export default function CashJournalPage() {
                       {entry.lotPaiement && <LotPaiementDetail lot={entry.lotPaiement} className="max-w-[420px]" />}
                     </TableCell>
                     <TableCell className="hidden sm:table-cell">
-                      {entry.type === "RECETTE"
-                        ? entry.isApportDeCaisse
-                          ? "Apport de Caisse"
-                          : "Recette"
-                        : ""}
+                      {entry.type === "RECETTE" ? (
+                        entry.isApportDeCaisse ? "Apport de Caisse" : "Recette"
+                      ) : (
+                        <CategorieEcriture
+                          ecriture={entry}
+                          peutModifier={peutSaisir || droitsBudget.canPay}
+                          onModifiee={(categorie) =>
+                            setAllEntries((prev) => prev.map((e) => (e.id === entry.id ? { ...e, categorie } : e)))
+                          }
+                        />
+                      )}
                     </TableCell>
                     <TableCell className="text-right">
                       {entry.type === "RECETTE" ? (
@@ -503,6 +604,30 @@ export default function CashJournalPage() {
                     </TableCell>
                   </TableRow>
                 ))
+              )}
+              {!loading && recherche.trim() && sortedEntries.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={8} className="py-6 text-center text-sm text-muted-foreground">
+                    Aucune écriture ne correspond à « {recherche.trim()} » sur {year}.
+                  </TableCell>
+                </TableRow>
+              )}
+              {!loading && sortedEntries.length > nbAffiche && (
+                <TableRow>
+                  <TableCell colSpan={8} className="text-center">
+                    <div className="flex flex-wrap items-center justify-center gap-2 py-2 text-sm text-muted-foreground">
+                      <span>
+                        {nbAffiche} écritures affichées sur {sortedEntries.length}
+                      </span>
+                      <Button variant="outline" size="sm" onClick={() => setNbAffiche((n) => n + LIGNES_PAR_TRANCHE)}>
+                        Afficher {Math.min(LIGNES_PAR_TRANCHE, sortedEntries.length - nbAffiche)} de plus
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={() => setNbAffiche(sortedEntries.length)}>
+                        Tout afficher
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
               )}
             </TableBody>
           </Table>

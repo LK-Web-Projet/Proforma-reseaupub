@@ -16,12 +16,13 @@
 
 export const SANS_DEPARTEMENT = "Sans département";
 
-export type SourceDepenseRapport = "MANUEL" | "PROFORMA" | "CAMPTRACK" | "ANCIEN";
+export type SourceDepenseRapport = "MANUEL" | "PROFORMA" | "CAMPTRACK" | "CAISSE" | "ANCIEN";
 
 export const LIBELLES_SOURCE_DEPENSE: Record<SourceDepenseRapport, string> = {
   MANUEL: "Fiche budget",
   PROFORMA: "Fiche proforma",
   CAMPTRACK: "CampTrack",
+  CAISSE: "Journal de caisse",
   ANCIEN: "Budget payé avant le suivi des dépenses",
 };
 

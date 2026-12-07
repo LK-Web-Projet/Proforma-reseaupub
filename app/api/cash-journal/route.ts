@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { PrismaClient, OperationType } from '@prisma/client';
+import { PrismaClient, OperationType, CategorieDepense } from '@prisma/client';
 import { assertSoldeSuffisant, isSoldeInsuffisantError, lockCashRegister, recordCashMovement } from '@/lib/cashJournal';
 import { requireCaisseUser } from '@/lib/budgetAuth';
 import { safeCreatedById } from '@/lib/authz';
@@ -11,12 +11,6 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const cashRegisterId = searchParams.get('cashRegisterId');
     const year = searchParams.get('year');
-
-    const cashRegisters = await prisma.cashRegister.findMany({
-      orderBy: {
-        name: 'asc',
-      },
-    });
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const where: any = {};
@@ -33,7 +27,10 @@ export async function GET(request: Request) {
       };
     }
 
-    const cashJournalEntries = await prisma.cashJournal.findMany({
+    // Caisses et écritures lues en même temps (la base est distante : chaque attente compte).
+    const [cashRegisters, cashJournalEntries] = await Promise.all([
+      prisma.cashRegister.findMany({ orderBy: { name: 'asc' } }),
+      prisma.cashJournal.findMany({
       where,
       orderBy: {
         id: 'asc',
@@ -43,8 +40,11 @@ export async function GET(request: Request) {
         attachments: true,
         // Lot de paiement des prestataires reçu de CampTrack : détail consultable depuis l'écriture.
         lotPaiement: { select: { reference: true, referenceOperateur: true, campagneNom: true, nbBeneficiaires: true, detail: true } },
+        // Catégorie : une dépense de budget dont la ligne est catégorisée garde celle de sa ligne.
+        budgetDepense: { select: { ligne: { select: { categorie: true } } } },
       },
-    });
+      }),
+    ]);
 
     return NextResponse.json({ cashRegisters, cashJournalEntries });
   } catch (error) {
@@ -61,10 +61,15 @@ export async function POST(request: Request) {
   const userId = caps.userId;
   try {
     const body = await request.json();
-    const { libelle, type, montant, date_operation, cashRegisterId, destinationCashRegisterId, isApportDeCaisse: isApportDeCaisseFromFrontend } = body;
+    const { libelle, type, montant, date_operation, cashRegisterId, destinationCashRegisterId, isApportDeCaisse: isApportDeCaisseFromFrontend, categorie } = body;
 
     if (!libelle || !type || !montant || !date_operation || !cashRegisterId) {
       return NextResponse.json({ error: 'Missing required fields.' }, { status: 400 });
+    }
+
+    // Dépense hors budget : la catégorie est obligatoire (analyse des dépenses par catégorie).
+    if (type === OperationType.DEPENSE && !Object.values(CategorieDepense).includes(categorie)) {
+      return NextResponse.json({ error: 'Choisissez la catégorie de la dépense.' }, { status: 400 });
     }
 
     const parsedCashRegisterId = parseInt(cashRegisterId);
@@ -147,6 +152,7 @@ export async function POST(request: Request) {
           date_operation: parsedDateOperation,
           isApportDeCaisse: isApportDeCaisseFromFrontend,
           createdById,
+          categorie: type === OperationType.DEPENSE ? (categorie as CategorieDepense) : null,
         });
       } else {
         throw new Error('Invalid operation type.');

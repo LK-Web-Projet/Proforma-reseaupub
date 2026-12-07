@@ -10,6 +10,11 @@ import { InvoiceCombobox, type InvoiceOption } from '@/components/InvoiceCombobo
 import type { LigneBudgetCommandeOption } from '@/components/fournisseurs/LigneBudgetCommandeField';
 import { typeBudgetLabel } from '@/lib/budgetTypes';
 import { cn } from '@/lib/utils';
+import { toast } from 'sonner';
+import { useDroits } from '@/components/DroitsProvider';
+import { CampagneProformaDialog } from '@/components/proforma/CampagneProformaDialog';
+import { enregistrerCampagneProforma } from '@/components/proforma/NomCampagne';
+import { libelleCampagneProforma, type CampagneDeProforma } from '@/lib/campagneProforma';
 
 export interface RattachementCommande {
   /** null = pas encore choisi. */
@@ -65,6 +70,18 @@ export function RattachementCommandeField({
   const [budgetChoisi, setBudgetChoisi] = useState('');
   // Ligne d'un bon existant, conservée tant que son rattachement ne change pas (elle peut ne plus être proposée).
   const initial = useRef({ proformaId, ligneBudgetId });
+
+  // Nom de campagne de la proforma choisie : à donner sur place s'il manque (anciennes proformas).
+  const { peut } = useDroits();
+  const [nommees, setNommees] = useState<Record<string, CampagneDeProforma>>({});
+  const [nommerProforma, setNommerProforma] = useState(false);
+  const listeProformas = useMemo(
+    () => invoices.map((inv) => (nommees[inv.id] ? { ...inv, ...nommees[inv.id] } : inv)),
+    [invoices, nommees]
+  );
+  const proformaChoisie = campagne === true && proformaId ? listeProformas.find((inv) => inv.id === proformaId) : undefined;
+  const peutNommerProforma =
+    (peut('proforma.valider') || peut('proforma.modifier')) && ['Valider', 'Payer', 'Solde'].includes(proformaChoisie?.statut ?? '');
 
   // Lignes proposées : celles du budget de la proforma (campagne) ou des budgets hors campagne.
   const doitCharger = campagne === false || (campagne === true && !!proformaId);
@@ -179,12 +196,45 @@ export function RattachementCommandeField({
         <div className="space-y-1.5">
           <Label>Proforma de la campagne *</Label>
           <InvoiceCombobox
-            invoices={invoices}
+            invoices={listeProformas}
             value={proformaId}
             placeholder="Choisir la proforma de la campagne"
             onChange={(id) => onChange({ ...valeur, proformaId: id, ligneBudgetId: '' })}
           />
+          {proformaChoisie && !proformaChoisie.nomCampagne && (
+            <p className="rounded-md border border-dashed border-fuchsia-300 bg-fuchsia-50/60 px-3 py-2 text-xs text-fuchsia-900">
+              Cette proforma n&apos;a pas encore de nom de campagne.{' '}
+              {peutNommerProforma ? (
+                <button type="button" className="font-medium underline" onClick={() => setNommerProforma(true)}>
+                  Lui donner un nom
+                </button>
+              ) : (
+                'Demandez à la personne qui l’a validée de le lui donner depuis sa fiche.'
+              )}
+            </p>
+          )}
+          {proformaChoisie?.nomCampagne && (
+            <p className="truncate text-xs text-fuchsia-700" title={libelleCampagneProforma(proformaChoisie)}>
+              Campagne : <span className="font-medium">{libelleCampagneProforma(proformaChoisie)}</span>
+            </p>
+          )}
           <p className="text-[11px] text-muted-foreground">Une seule proforma par bon de commande : validée, payée ou soldée.</p>
+          <CampagneProformaDialog
+            open={nommerProforma}
+            onOpenChange={setNommerProforma}
+            proforma={proformaChoisie ?? null}
+            mode="CORRECTION"
+            onConfirmer={async (saisie) => {
+              if (!proformaChoisie) return;
+              const maj = await enregistrerCampagneProforma<CampagneDeProforma>(proformaChoisie.id, saisie);
+              setNommees((prev) => ({
+                ...prev,
+                [proformaChoisie.id]: { nomCampagne: maj.nomCampagne, servicesCampagne: maj.servicesCampagne },
+              }));
+              toast.success('Nom de campagne enregistré sur la proforma.');
+              setNommerProforma(false);
+            }}
+          />
         </div>
       )}
 
@@ -265,7 +315,7 @@ export function RattachementCommandeField({
               </p>
             ) : (
               <p className="text-xs text-muted-foreground">
-                Plafond {fcfa(choisie.plafond)} · dépensé {fcfa(choisie.consomme)} · autres bons en cours {fcfa(choisie.engage)}. Le bon sera{' '}
+                Plafond {fcfa(choisie.plafond)} · dépensé {fcfa(choisie.consomme)} · autres bons et factures en attente {fcfa(choisie.engage)}. Le bon sera{' '}
                 <strong>validé dès son enregistrement</strong> ; joignez ensuite le scan du bon signé (aucun paiement sans lui).
               </p>
             ))}

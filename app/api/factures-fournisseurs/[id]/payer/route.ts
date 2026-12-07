@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { mkdir, writeFile } from "fs/promises";
 import { join } from "path";
 import { z } from "zod";
-import { NatureDepense, Prisma, SourceDepense, StatutFactureFournisseur } from "@prisma/client";
+import { CategorieDepense, NatureDepense, Prisma, SourceDepense, StatutFactureFournisseur } from "@prisma/client";
 import { codeMoyenSchema } from "@/lib/moyensPaiement";
 import prisma from "@/lib/prisma";
 import { requireBudgetUser } from "@/lib/budgetAuth";
@@ -134,6 +134,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     ligne = {
       id: l.id,
       designation: l.designation,
+      categorie: l.categorie,
       budgetId: l.demandeBudget.id,
       budgetNumero: l.demandeBudget.numero,
       reste: d.reste,
@@ -160,6 +161,11 @@ const schema = z.object({
   reference: z.string().trim().optional(),
   invoiceId: z.string().optional(),
   notes: z.string().optional(),
+  // Catégorie de la dépense : obligatoire sans budget (caisse seule, campagne sans budget) ; avec une
+  // ligne de budget, c'est la catégorie de la ligne qui compte (celle-ci ne sert qu'à une ligne qui n'en a pas).
+  categorie: z.nativeEnum(CategorieDepense).optional(),
+  // Paiement lancé depuis le journal de caisse.
+  depuisCaisse: z.boolean().optional(),
 });
 
 /**
@@ -197,6 +203,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       reference: (formData.get("reference") as string) || undefined,
       invoiceId: (formData.get("invoiceId") as string) || undefined,
       notes: (formData.get("notes") as string) || undefined,
+      categorie: (formData.get("categorie") as string) || undefined,
+      depuisCaisse: formData.get("depuisCaisse") === "true",
     });
     if (!validation.success) {
       return NextResponse.json({ error: validation.error.issues[0]?.message ?? "Données invalides." }, { status: 400 });
@@ -210,6 +218,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (!facture) return NextResponse.json({ error: "Facture introuvable." }, { status: 404 });
     const a = await analyser(facture);
     if (a.blocages.length > 0) return NextResponse.json({ error: a.blocages[0] }, { status: 400 });
+    if (a.mode !== "BUDGET" && !data.categorie) {
+      return NextResponse.json({ error: "Choisissez la catégorie de la dépense (aucune ligne de budget ne la donne)." }, { status: 400 });
+    }
 
     const datePaiement = new Date(data.datePaiement);
     const auteur = { userId: caps.userId, email: caps.email, name: caps.name };
@@ -226,6 +237,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       nature: facture.commande ? NatureDepense.SOLDE : NatureDepense.NORMALE,
       factureFournisseurId: facture.id,
       reference: data.reference,
+      categorie: data.categorie ?? null,
+      source: data.depuisCaisse ? SourceDepense.CAISSE : SourceDepense.MANUEL,
     };
 
     // ── Sans budget : caisse seule, ou dépense sur la proforma d'une campagne sans budget ──────────
@@ -234,7 +247,6 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       const resultat = await prisma.$transaction(async (tx) => {
         const r = await enregistrerDepense(tx, {
           ...communs,
-          source: SourceDepense.MANUEL,
           ligneBudgetId: null,
           invoiceId: a.mode === "PROFORMA" ? a.proforma!.id : null,
           sansBudget: true,
@@ -292,7 +304,6 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const resultat = await prisma.$transaction(async (tx) =>
       enregistrerDepense(tx, {
         ...communs,
-        source: SourceDepense.MANUEL,
         ligneBudgetId: ligne.id,
         demandeBudgetId: ligne.demandeBudgetId,
         invoiceId,

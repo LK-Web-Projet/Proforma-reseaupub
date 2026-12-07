@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { verifyIntegrationKey } from "@/lib/integrationAuth";
+import { campagnePourIntegration, SELECT_CAMPAGNE_PROFORMA } from "@/lib/campagneProforma";
 
 // GET /api/integration/proformas/:id
 // Détail d'une proforma précise, pour l'app campagnes (ex: après association à une campagne).
@@ -20,6 +21,7 @@ export async function GET(
         client: true,
         produits: true,
         gestionnaires: { include: { gestionnaire: true } },
+        servicesCampagne: SELECT_CAMPAGNE_PROFORMA.servicesCampagne,
       },
     });
 
@@ -34,6 +36,8 @@ export async function GET(
       id: proforma.id,
       numero: proforma.numero,
       objet: proforma.objet,
+      // Nom de campagne donné à la validation (nomCampagne, servicesCampagne [{id, nom}], campagne = libellé).
+      ...campagnePourIntegration(proforma),
       statut: proforma.statut,
       dateCreation: proforma.dateCreation,
       devise: proforma.devise,

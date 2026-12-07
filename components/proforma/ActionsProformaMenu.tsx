@@ -3,10 +3,9 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next-nprogress-bar';
-import { CheckCircle, Eye, MoreHorizontal, Pencil } from 'lucide-react';
+import { CheckCircle, Eye, Megaphone, MoreHorizontal, Pencil } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,17 +15,23 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useDroits } from '@/components/DroitsProvider';
+import { CampagneProformaDialog, type ProformaPourCampagne } from '@/components/proforma/CampagneProformaDialog';
+import { enregistrerCampagneProforma } from '@/components/proforma/NomCampagne';
+import type { CampagneDeProforma } from '@/lib/campagneProforma';
 
 /** Statuts depuis lesquels une proforma peut être validée depuis la liste. */
 const STATUTS_VALIDABLES = ['Brouillon', 'Envoyer'];
 
-export interface ProformaPourActions {
-  id: string;
-  numero: string;
-  objet?: string | null;
+export interface ProformaPourActions extends ProformaPourCampagne {
   statut: string;
   documents?: { type: string }[];
 }
+
+/** Ce qui change sur la ligne après validation ou correction du nom de campagne. */
+export type MajProformaListe = CampagneDeProforma & { statut?: string; dateValidation?: string | null };
+
+/** Statuts où le nom de campagne se donne ou se corrige depuis la liste (proforma déjà validée). */
+const STATUTS_CAMPAGNE = ['Valider', 'Payer', 'Solde'];
 
 /**
  * Pourquoi la proforma ne se modifie plus (mêmes règles que le bouton « Modifier » de la fiche), ou
@@ -40,36 +45,36 @@ export function raisonNonModifiable(f: ProformaPourActions, peut: (cle: string) 
 }
 
 /**
- * Menu « … » d'une ligne de la liste des proformas : ouvrir, valider (droit « Valider »), modifier
- * (ouvre la fiche directement en mode modification). Le serveur refait tous les contrôles.
+ * Menu « … » d'une ligne de la liste des proformas : ouvrir, valider (droit « Valider » ; fenêtre
+ * obligatoire du nom de campagne), donner ou corriger le nom de campagne, modifier (ouvre la fiche
+ * directement en mode modification). Le serveur refait tous les contrôles.
  */
-export function ActionsProformaMenu({ facture, onValidee }: { facture: ProformaPourActions; onValidee: (id: string) => void }) {
+export function ActionsProformaMenu({
+  facture,
+  onMaj,
+}: {
+  facture: ProformaPourActions;
+  onMaj: (id: string, maj: MajProformaListe) => void;
+}) {
   const { peut } = useDroits();
   const router = useRouter();
-  const [confirmation, setConfirmation] = useState(false);
-  const [envoi, setEnvoi] = useState(false);
+  const [fenetre, setFenetre] = useState<'VALIDATION' | 'CORRECTION' | null>(null);
 
   const validable = peut('proforma.valider') && STATUTS_VALIDABLES.includes(facture.statut);
+  const campagneModifiable =
+    (peut('proforma.valider') || peut('proforma.modifier')) && STATUTS_CAMPAGNE.includes(facture.statut);
   const raisonModif = raisonNonModifiable(facture, peut);
 
-  const valider = async () => {
-    setEnvoi(true);
-    try {
-      const res = await fetch(`/api/factures/${facture.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ statut: 'Valider' }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(typeof data.error === 'string' ? data.error : 'Validation impossible.');
-      toast.success(`Proforma ${facture.numero} validée.`);
-      setConfirmation(false);
-      onValidee(facture.id);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Erreur.');
-    } finally {
-      setEnvoi(false);
-    }
+  const confirmer = async (saisie: { nomCampagne: string; servicesCampagneIds: string[] }) => {
+    const validation = fenetre === 'VALIDATION';
+    const maj = await enregistrerCampagneProforma<MajProformaListe>(facture.id, saisie, validation ? { statut: 'Valider' } : {});
+    toast.success(validation ? `Proforma ${facture.numero} validée.` : `Nom de campagne enregistré pour ${facture.numero}.`);
+    setFenetre(null);
+    onMaj(facture.id, {
+      nomCampagne: maj.nomCampagne,
+      servicesCampagne: maj.servicesCampagne,
+      ...(validation ? { statut: maj.statut, dateValidation: maj.dateValidation } : {}),
+    });
   };
 
   return (
@@ -89,8 +94,14 @@ export function ActionsProformaMenu({ facture, onValidee }: { facture: ProformaP
             </Link>
           </DropdownMenuItem>
           {validable && (
-            <DropdownMenuItem onSelect={() => setConfirmation(true)}>
+            <DropdownMenuItem onSelect={() => setFenetre('VALIDATION')}>
               <CheckCircle className="h-4 w-4 text-green-600" /> Valider la proforma
+            </DropdownMenuItem>
+          )}
+          {campagneModifiable && (
+            <DropdownMenuItem onSelect={() => setFenetre('CORRECTION')}>
+              <Megaphone className="h-4 w-4 text-fuchsia-600" />
+              {facture.nomCampagne ? 'Corriger le nom de campagne' : 'Ajouter le nom de campagne'}
             </DropdownMenuItem>
           )}
           <DropdownMenuItem disabled={!!raisonModif} onSelect={() => router.push(`/facture/${facture.id}?modifier=1`)}>
@@ -100,23 +111,13 @@ export function ActionsProformaMenu({ facture, onValidee }: { facture: ProformaP
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <Dialog open={confirmation} onOpenChange={(o) => !o && !envoi && setConfirmation(false)}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Valider la proforma {facture.numero} ?</DialogTitle>
-            <DialogDescription>
-              {facture.objet ? `${facture.objet}. ` : ''}La validation est notée dans l&apos;historique et l&apos;équipe est prévenue. Une
-              proforma validée attend ensuite sa facture normalisée.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirmation(false)} disabled={envoi}>Annuler</Button>
-            <Button onClick={valider} loading={envoi} disabled={envoi} className="bg-green-600 hover:bg-green-700">
-              Valider
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <CampagneProformaDialog
+        open={fenetre !== null}
+        onOpenChange={(o) => !o && setFenetre(null)}
+        proforma={facture}
+        mode={fenetre ?? 'VALIDATION'}
+        onConfirmer={confirmer}
+      />
     </>
   );
 }

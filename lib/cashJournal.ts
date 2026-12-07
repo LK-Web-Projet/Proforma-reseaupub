@@ -1,4 +1,4 @@
-import { OperationType, Prisma } from "@prisma/client";
+import { CategorieDepense, OperationType, Prisma } from "@prisma/client";
 import { safeCreatedById } from "@/lib/authz";
 
 /**
@@ -21,6 +21,8 @@ interface RecordCashMovementInput {
   date_operation: Date;
   isApportDeCaisse?: boolean;
   createdById?: string | null;
+  /** Catégorie d'une sortie (ligne de budget payée, ou choisie à la saisie). */
+  categorie?: CategorieDepense | null;
 }
 
 /** Message (et préfixe reconnu par les routes, pour répondre 400) d'une sortie non couverte par le solde. */
@@ -55,7 +57,7 @@ export async function assertSoldeSuffisant(tx: Prisma.TransactionClient, cashReg
  */
 export async function recordCashMovement(
   tx: Prisma.TransactionClient,
-  { cashRegisterId, type, montant, libelle, date_operation, isApportDeCaisse, createdById }: RecordCashMovementInput
+  { cashRegisterId, type, montant, libelle, date_operation, isApportDeCaisse, createdById, categorie }: RecordCashMovementInput
 ) {
   await lockCashRegister(tx, cashRegisterId);
   if (type === OperationType.DEPENSE) {
@@ -79,6 +81,7 @@ export async function recordCashMovement(
       solde: newBalance,
       cashRegisterId,
       isApportDeCaisse: type === OperationType.RECETTE ? (isApportDeCaisse || false) : false,
+      categorie: type === OperationType.DEPENSE ? (categorie ?? null) : null,
       createdById: safeCreatorId,
     },
   });

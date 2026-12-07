@@ -17,6 +17,7 @@ export const ACTIONS_PROFORMA = {
   PREUVE_AJOUTEE: { libelle: "Justificatif ajouté", couleur: "bg-cyan-50 text-cyan-700" },
   EMAIL_ENVOYE: { libelle: "E-mail envoyé", couleur: "bg-violet-50 text-violet-700" },
   BUDGET_LIE: { libelle: "Budget lié", couleur: "bg-purple-50 text-purple-700" },
+  CAMPAGNE: { libelle: "Nom de campagne", couleur: "bg-fuchsia-50 text-fuchsia-700" },
   RELANCE_NOTIFIEE: { libelle: "Relance de paiement", couleur: "bg-red-50 text-red-700" },
 } as const;
 

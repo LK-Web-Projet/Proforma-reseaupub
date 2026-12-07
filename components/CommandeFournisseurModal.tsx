@@ -94,7 +94,7 @@ export function CommandeFournisseurModal({
     setAppliquerAib(false);
     setRattachement(rattachementInitial());
 
-    fetch('/api/factures')
+    fetch('/api/factures?choix=1')
       .then((res) => (res.ok ? res.json() : []))
       .then((data: (InvoiceOption & { statut: string })[]) =>
         setInvoices(data.filter((inv) => STATUTS_PROFORMA_ASSOCIABLES.includes(inv.statut)))

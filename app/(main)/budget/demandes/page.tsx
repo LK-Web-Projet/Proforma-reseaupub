@@ -25,11 +25,14 @@ import {
   TrendingUp,
   Archive,
   XCircle,
+  Search,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
+import { ProformaEtCampagne, type ProformaCourte } from '@/components/proforma/NomCampagne';
+import { correspondRecherche, libelleCampagneProforma, texteRecherche } from '@/lib/campagneProforma';
 
 interface DemandeBudget {
   id: string;
@@ -51,7 +54,8 @@ interface DemandeBudget {
   nbLignesACorriger: number;
   nbNouvellesLignesDemandees: number;
   createdAt: string;
-  proformas: { invoice: { client: { nom: string } } }[];
+  proformas: { invoice: ProformaCourte & { objet?: string | null; client: { nom: string } } }[];
+  pourLeCompteDe?: string | null;
   /** Budget collectif (plusieurs départements) ; vue partielle = seulement les lignes de ses départements. */
   collectif?: boolean;
   vuePartielle?: boolean;
@@ -142,6 +146,7 @@ export default function DemandesBudgetListPage() {
   const [groupe, setGroupe] = useState<GroupeStatut>('ACTIFS');
   const [typeFiltre, setTypeFiltre] = useState<TypeBudgetValue | ''>('');
   const [showFilters, setShowFilters] = useState(false);
+  const [recherche, setRecherche] = useState('');
   const [loading, setLoading] = useState(true);
   const [paramsLus, setParamsLus] = useState(false);
   const router = useRouter();
@@ -250,9 +255,32 @@ export default function DemandesBudgetListPage() {
     return res;
   }, [duGroupe]);
 
+  // Recherche à l'écran : numéro, nom du budget, proforma, nom de campagne, client, demandeur, départements.
+  const textesRecherche = useMemo(
+    () =>
+      new Map(
+        demandes.map((d) => [
+          d.id,
+          texteRecherche(
+            d.numero,
+            d.pourLeCompteDe,
+            d.requesterName,
+            d.requesterEmail,
+            d.departement,
+            ...(d.departements ?? []),
+            ...d.proformas.flatMap((p) => [p.invoice.numero, p.invoice.client?.nom, libelleCampagneProforma(p.invoice)])
+          ),
+        ])
+      ),
+    [demandes]
+  );
+
   const visibles = useMemo(
-    () => (typeFiltre ? duGroupe.filter((d) => d.type === typeFiltre) : duGroupe),
-    [duGroupe, typeFiltre]
+    () =>
+      (typeFiltre ? duGroupe.filter((d) => d.type === typeFiltre) : duGroupe).filter(
+        (d) => !recherche.trim() || correspondRecherche(textesRecherche.get(d.id) ?? '', recherche)
+      ),
+    [duGroupe, typeFiltre, recherche, textesRecherche]
   );
 
   const sansJustif = useMemo(() => {
@@ -262,7 +290,7 @@ export default function DemandesBudgetListPage() {
   }, [visibles]);
 
   const groupeCourant = GROUPES.find((g) => g.value === groupe)!;
-  const nbColonnes = isImplique ? 9 : 8;
+  const nbColonnes = isImplique ? 10 : 9;
 
   return (
     <div className="max-w-7xl mx-auto">
@@ -401,6 +429,17 @@ export default function DemandesBudgetListPage() {
               Tout effacer
             </Button>
           )}
+
+          <div className="relative ml-auto w-full sm:w-72">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={recherche}
+              onChange={(e) => setRecherche(e.target.value)}
+              placeholder="Numéro, proforma, campagne, client…"
+              className="h-9 pl-8"
+              aria-label="Rechercher un budget"
+            />
+          </div>
         </div>
 
         {showFilters && (
@@ -436,6 +475,7 @@ export default function DemandesBudgetListPage() {
           <TableHeader>
             <TableRow className="bg-muted/40">
               <TableHead>Numéro</TableHead>
+              <TableHead>Proforma / Campagne</TableHead>
               <TableHead>Type</TableHead>
               {isImplique && <TableHead>Demandeur</TableHead>}
               <TableHead>Département</TableHead>
@@ -458,7 +498,8 @@ export default function DemandesBudgetListPage() {
                       <>
                         <p>
                           Aucun budget « {groupeCourant.label.toLowerCase()} »
-                          {typeFiltre ? ` de type ${typeBudgetLabel(typeFiltre).toLowerCase()}` : ''}.
+                          {typeFiltre ? ` de type ${typeBudgetLabel(typeFiltre).toLowerCase()}` : ''}
+                          {recherche.trim() ? ` pour « ${recherche.trim()} »` : ''}.
                         </p>
                         <Button
                           size="sm"
@@ -467,6 +508,7 @@ export default function DemandesBudgetListPage() {
                           onClick={() => {
                             setGroupe('TOUS');
                             setTypeFiltre('');
+                            setRecherche('');
                           }}
                         >
                           Voir tous les budgets
@@ -489,6 +531,13 @@ export default function DemandesBudgetListPage() {
               visibles.map((demande) => (
                 <TableRow key={demande.id} className="hover:bg-muted/30">
                   <TableCell className="font-mono text-sm">{demande.numero}</TableCell>
+                  <TableCell className="max-w-[14rem]">
+                    {demande.proformas.length > 0 ? (
+                      <ProformaEtCampagne proformas={demande.proformas.map((p) => p.invoice)} />
+                    ) : (
+                      <span className="text-xs text-muted-foreground">—</span>
+                    )}
+                  </TableCell>
                   <TableCell>
                     <Badge variant="outline" className={cn('font-normal', TYPE_BUDGET_META[demande.type]?.className)}>
                       {typeBudgetLabel(demande.type)}

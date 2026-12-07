@@ -15,6 +15,7 @@ import {
   PieChart,
   Megaphone,
   Building2,
+  Tags,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -80,6 +81,13 @@ const CARDS: RapportCardDef[] = [
     icon: Building2,
     color: 'blue',
     href: '/dashboard/rapports/depenses-departement',
+  },
+  {
+    title: 'Dépenses par catégorie',
+    description: 'Toutes les sorties du journal de caisse (budgets, prestataires, campagnes, dépenses libres) par catégorie et par mois.',
+    icon: Tags,
+    color: 'blue',
+    href: '/dashboard/rapports/depenses-categorie',
   },
   {
     title: 'Rapport employés',

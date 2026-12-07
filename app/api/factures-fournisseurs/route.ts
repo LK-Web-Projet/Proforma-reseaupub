@@ -5,7 +5,7 @@ import { auth } from "@clerk/nextjs/server";
 import { saveFactureFournisseurPieceJointe, describeFsError } from "@/lib/uploadFactureFournisseur";
 import { safeCreatedById, requireAnyPage, requirePermission } from "@/lib/authz";
 import { exigeBonDeCommande } from "@/lib/typeFournisseur";
-import { refusLigneBudgetCommande, refusMontantFactureCommande } from "@/lib/commandeFournisseurSuivi";
+import { refusCommandeFacture, refusLigneBudgetFacture, refusMontantFactureCommande } from "@/lib/commandeFournisseurSuivi";
 import { etatEcheance } from "@/lib/retardPaiement";
 import { getDelaisPaiement } from "@/lib/retardPaiementServeur";
 
@@ -164,18 +164,10 @@ export async function POST(req: NextRequest) {
         { status: 400 },
       );
     }
-    if (ligneBudgetId) {
-      const refusLigne = await refusLigneBudgetCommande(prisma, ligneBudgetId);
-      if (refusLigne) return NextResponse.json({ message: refusLigne }, { status: 400 });
-    }
-    if (commandeId && fournisseurId) {
-      const commande = await prisma.commandeFournisseur.findUnique({ where: { id: commandeId }, select: { fournisseurId: true, statut: true } });
-      if (!commande || commande.fournisseurId !== fournisseurId) {
-        return NextResponse.json({ message: "Ce bon de commande n'appartient pas à ce prestataire." }, { status: 400 });
-      }
-      if (commande.statut === "ANNULEE") {
-        return NextResponse.json({ message: "Ce bon de commande est annulé." }, { status: 400 });
-      }
+    // Facture d'un bon : le bon doit être validé (son budget vient de lui).
+    if (commandeId) {
+      const refusBon = await refusCommandeFacture(prisma, { commandeId, fournisseurId });
+      if (refusBon) return NextResponse.json({ message: refusBon }, { status: 400 });
     }
 
     if (!reference || !montant || !date || !fournisseurId) {
@@ -208,6 +200,12 @@ export async function POST(req: NextRequest) {
     if (commandeId) {
       const refusMontant = await refusMontantFactureCommande(prisma, { commandeId, montant: montantNumber });
       if (refusMontant) return NextResponse.json({ message: refusMontant }, { status: 400 });
+    }
+    // Facture directe sur une ligne de budget : ligne accordée d'un budget validé (même
+    // partiellement) et ouvert, et pas plus que ce qui reste à engager sur la ligne.
+    if (ligneBudgetId) {
+      const refusLigne = await refusLigneBudgetFacture(prisma, { ligneBudgetId, montant: montantNumber });
+      if (refusLigne) return NextResponse.json({ message: refusLigne }, { status: 400 });
     }
 
     const existing = await prisma.factureFournisseur.findUnique({
