@@ -6,6 +6,8 @@ import { facturesPrestatairesPayables } from "@/lib/commandeFournisseurSuivi";
 import { lignesASignerBloquees, typesBudgetSigneRequis } from "@/lib/budgetSuivi";
 import { lecturesDuCompte } from "@/lib/budgetLecture";
 import { SELECT_CAMPAGNE_PROFORMA } from "@/lib/campagneProforma";
+import { commandesDeLaLigne } from "@/lib/commandeFournisseurLiasse";
+import { commandesLigneInclude } from "@/lib/depenses/budgetsDepensables";
 import { demandeLigneTousDepartements, droitsLigne, refusAccorderNouvelleLigne, refusDeciderDemandeLigne, refusDemanderLigne } from "@/lib/budgetDiscussion";
 
 export async function GET(
@@ -25,25 +27,8 @@ export async function GET(
           // Bons de commande financés par la ligne (avances / solde, liasse) — Lot C.
           include: {
             departement: { select: { id: true, nom: true, code: true, couleur: true } },
-            commandes: {
-              where: { statut: { not: "ANNULEE" } },
-              orderBy: { dateCommande: "asc" },
-              select: {
-                id: true,
-                numero: true,
-                statut: true,
-                montantNet: true,
-                totalHT: true,
-                fournisseurId: true,
-                fournisseur: { select: { entreprise: true } },
-                documents: { select: { kind: true } },
-                factures: { select: { id: true, reference: true, montant: true, status: true, pieceJointe: true } },
-                depenses: { select: { montant: true, annuleeAt: true, nature: true } },
-                // Lignes de produit et imputations (payé / reste par ligne de produit).
-                lignes: { select: { id: true, designation: true, prixTotal: true }, orderBy: { id: "asc" } },
-                imputations: { select: { ligneCommandeId: true, montant: true, annuleeAt: true } },
-              },
-            },
+            // Bons entiers sur la ligne (anciens) ou dont une part est financée par elle (répartition).
+            ...commandesLigneInclude,
           },
         },
         attachments: true,
@@ -75,7 +60,13 @@ export async function GET(
     // Ce que ce compte peut faire sur chaque ligne : l'écran suit exactement les règles du serveur.
     const demande = {
       ...budget,
-      lignes: budget.lignes.map((l) => ({ ...l, droits: droitsLigne(caps, budget, l), aSigner: aSigner.has(l.id) })),
+      lignes: budget.lignes.map(({ partsCommandes, ...l }) => ({
+        ...l,
+        // Un bon réparti sur plusieurs lignes apparaît sur chacune, avec sa part sur la ligne.
+        commandes: commandesDeLaLigne(l.id, [...l.commandes, ...partsCommandes.map((p) => p.ligneCommande.commande)]),
+        droits: droitsLigne(caps, budget, l),
+        aSigner: aSigner.has(l.id),
+      })),
     };
 
     // Consultable par qui voit tout, ou (budget collectif) par les départements invités / ayant une

@@ -1,7 +1,7 @@
 import { NatureDepense, Prisma, StatutCommandeFournisseur, StatutDemandeBudget, StatutFactureFournisseur } from "@prisma/client";
 import { BUDGET_EPSILON, getLigneDisponible, signatureBloqueDepenses } from "@/lib/budgetSuivi";
 import { TYPES_BUDGET_BON_HORS_CAMPAGNE, typeBudgetLabel } from "@/lib/budgetTypes";
-import { etatLiasse, partsLignesCommande, payeSurCommande, repartirAuProrata } from "@/lib/commandeFournisseurLiasse";
+import { etatLiasse, partsBudgetCommande, payeSurCommande, repartirSurParts, type PartBudgetCommande } from "@/lib/commandeFournisseurLiasse";
 import { exigeBonDeCommande } from "@/lib/typeFournisseur";
 
 type Db = Prisma.TransactionClient;
@@ -10,6 +10,58 @@ type Db = Prisma.TransactionClient;
 export class PaiementCommandeError extends Error {}
 
 const fmt = (n: number) => `${Math.max(n, 0).toLocaleString("fr-FR")} FCFA`;
+
+/** Répartition saisie d'un produit entre des lignes de budget : part H.T. sur chaque ligne. */
+export interface BudgetProduitSaisi {
+  ligneBudgetId: string;
+  montantHT: number;
+}
+
+/**
+ * Lignes de budget d'un bon, à partir de ce qui est saisi : la répartition choisie pour un produit
+ * (une ou plusieurs lignes, montants H.T. dont la somme = prix total du produit), sinon tout le produit
+ * sur la ligne principale. La ligne principale enregistrée sur le bon est la première ligne du premier
+ * produit. Aucune ligne : bon sans budget (campagne sans budget). `erreur` : répartition incohérente.
+ */
+export function lignesBudgetDuBon(
+  principale: string | null | undefined,
+  produits: { designation?: string; prixTotal: number; budgets?: BudgetProduitSaisi[] | null }[]
+): { principale: string | null; parProduit: BudgetProduitSaisi[][]; erreur: string | null } {
+  const defaut = principale || produits.find((p) => p.budgets?.length)?.budgets?.[0].ligneBudgetId || null;
+  let erreur: string | null = null;
+  const parProduit = produits.map((p, i) => {
+    const nom = p.designation ? `« ${p.designation} »` : `n° ${i + 1}`;
+    if (!p.budgets || p.budgets.length === 0) return defaut ? [{ ligneBudgetId: defaut, montantHT: p.prixTotal }] : [];
+    if (new Set(p.budgets.map((b) => b.ligneBudgetId)).size !== p.budgets.length) {
+      erreur ??= `Le produit ${nom} est réparti deux fois sur la même ligne de budget.`;
+    }
+    if (p.budgets.some((b) => !(b.montantHT > 0)) && p.prixTotal > 0) {
+      erreur ??= `Le produit ${nom} : chaque ligne de budget de la répartition doit avoir un montant.`;
+    }
+    const somme = p.budgets.reduce((s, b) => s + b.montantHT, 0);
+    if (Math.abs(somme - p.prixTotal) > 1) {
+      erreur ??= `Le produit ${nom} : la répartition (${fmt(somme)}) doit être égale à son prix total H.T. (${fmt(p.prixTotal)}).`;
+    }
+    // Écart d'arrondi (≤ 1 F) reporté sur la dernière ligne : la somme est exacte.
+    const ecart = Math.round((p.prixTotal - somme) * 100) / 100;
+    return p.budgets.map((b, k) => ({ ligneBudgetId: b.ligneBudgetId, montantHT: k === p.budgets!.length - 1 ? b.montantHT + ecart : b.montantHT }));
+  });
+  return { principale: parProduit[0]?.[0]?.ligneBudgetId ?? defaut, parProduit, erreur };
+}
+
+/** Ce qu'il faut charger d'un bon pour calculer ses parts par produit et par ligne de budget. */
+export const SELECT_PARTS_BON = {
+  montantNet: true,
+  totalHT: true,
+  ligneBudgetId: true,
+  lignes: { select: { id: true, designation: true, prixTotal: true, budgets: { select: { ligneBudgetId: true, montantHT: true } } } },
+  imputations: { select: { ligneCommandeId: true, ligneBudgetId: true, montant: true, annuleeAt: true } },
+} satisfies Prisma.CommandeFournisseurSelect;
+
+/** Parts d'un bon (produit × ligne de budget) avec payé et reste : voir partsBudgetCommande. */
+export function partsDuBon(c: Parameters<typeof partsBudgetCommande>[0]): PartBudgetCommande[] {
+  return partsBudgetCommande(c);
+}
 
 /**
  * Contrôles d'une avance ou d'un solde sur un bon de commande (procédure, section 4), à appeler
@@ -44,19 +96,22 @@ export async function controlerPaiementCommande(
     include: {
       documents: { select: { kind: true } },
       factures: { select: { id: true, reference: true, pieceJointe: true, status: true } },
-      lignes: { select: { id: true, designation: true, prixTotal: true }, orderBy: { id: "asc" } },
-      imputations: { select: { ligneCommandeId: true, montant: true, annuleeAt: true } },
+      lignes: { select: { id: true, designation: true, prixTotal: true, budgets: { select: { ligneBudgetId: true, montantHT: true, ligneBudget: { select: { designation: true } } } } } },
+      imputations: { select: { ligneCommandeId: true, ligneBudgetId: true, montant: true, annuleeAt: true } },
       proformas: { select: { invoiceId: true } },
       ligneBudget: { select: { designation: true, demandeBudget: { select: { numero: true } } } },
     },
   });
   if (!commande) throw new PaiementCommandeError("Bon de commande introuvable.");
+  // Lignes de budget qui financent le bon (parts de ses produits, toutes du même budget).
+  const parts = partsDuBon(commande);
+  const lignesDuBon = new Set(parts.map((p) => p.ligneBudgetId).filter(Boolean) as string[]);
   if (opts.ligneBudgetId) {
-    if (commande.ligneBudgetId !== opts.ligneBudgetId) {
+    if (!lignesDuBon.has(opts.ligneBudgetId)) {
       throw new PaiementCommandeError(`Le bon de commande ${commande.numero} ne finance pas cette ligne de budget.`);
     }
   } else {
-    if (commande.ligneBudgetId) {
+    if (lignesDuBon.size > 0) {
       throw new PaiementCommandeError(
         `Le bon de commande ${commande.numero} est financé par le budget ${commande.ligneBudget?.demandeBudget.numero} (ligne « ${commande.ligneBudget?.designation} ») : payez-le depuis ce budget.`
       );
@@ -102,21 +157,43 @@ export async function controlerPaiementCommande(
     throw new PaiementCommandeError(`Montant supérieur au reste du bon de commande ${commande.numero} : il reste ${fmt(reste)}.`);
   }
 
-  // Ligne(s) de produit imputée(s).
-  const parts = partsLignesCommande(commande);
-  let repartition: { ligneCommandeId: string; montant: number }[];
+  // Bon réparti sur plusieurs lignes de budget : la dépense d'une ligne ne paie que les parts de cette
+  // ligne, dans la limite de leur reste.
+  const partsVisees = opts.ligneBudgetId ? parts.filter((p) => p.ligneBudgetId === opts.ligneBudgetId) : parts;
+  if (opts.ligneBudgetId && lignesDuBon.size > 1) {
+    const resteLigne = partsVisees.reduce((s, p) => s + p.reste, 0);
+    if (opts.montant > resteLigne + BUDGET_EPSILON) {
+      const nom = commande.lignes.flatMap((l) => l.budgets).find((b) => b.ligneBudgetId === opts.ligneBudgetId)?.ligneBudget.designation ?? "";
+      throw new PaiementCommandeError(
+        `Le bon de commande ${commande.numero} est réparti sur plusieurs lignes de budget : il reste ${fmt(resteLigne)} à payer sur la part de la ligne « ${nom} ».`
+      );
+    }
+  }
+
+  // Part(s) imputée(s) : un produit précis (sa part sur cette ligne de budget), ou « tout le bon » au
+  // prorata du reste de chaque part.
+  let repartition: { ligneCommandeId: string; ligneBudgetId: string | null; montant: number }[];
   if (opts.ligneCommandeId) {
-    const part = parts.find((p) => p.id === opts.ligneCommandeId);
-    if (!part) throw new PaiementCommandeError("Cette ligne de produit n'appartient pas au bon de commande.");
+    const part = partsVisees.find((p) => p.ligneCommandeId === opts.ligneCommandeId);
+    if (!part) {
+      throw new PaiementCommandeError(
+        parts.some((p) => p.ligneCommandeId === opts.ligneCommandeId)
+          ? "Ce produit du bon n'est pas financé par cette ligne de budget."
+          : "Cette ligne de produit n'appartient pas au bon de commande."
+      );
+    }
     if (opts.montant > part.reste + BUDGET_EPSILON) {
       throw new PaiementCommandeError(`Montant supérieur au reste de la ligne « ${part.designation} » du bon : il reste ${fmt(part.reste)}.`);
     }
-    repartition = [{ ligneCommandeId: part.id, montant: opts.montant }];
+    repartition = [{ ligneCommandeId: part.ligneCommandeId, ligneBudgetId: part.ligneBudgetId, montant: opts.montant }];
   } else {
-    repartition = repartirAuProrata(opts.montant, parts);
+    repartition = repartirSurParts(opts.montant, partsVisees);
     if (repartition.length === 0) throw new PaiementCommandeError(`Le bon de commande ${commande.numero} n'a plus de reste à payer.`);
   }
-  return { commande, facture, liasse, reste, repartition };
+  // Le bon est entièrement payé après ce paiement : sa facture passe « payée » (avec plusieurs lignes de
+  // budget, le solde se fait en une dépense par ligne ; la facture attend la dernière).
+  const soldeBon = reste - opts.montant <= BUDGET_EPSILON;
+  return { commande, facture, liasse, reste, repartition, soldeBon };
 }
 
 /** Enregistre les imputations d'un paiement (une par ligne de produit) sur son écriture de caisse. */
@@ -124,7 +201,7 @@ export async function enregistrerImputations(
   tx: Db,
   opts: {
     commandeId: string;
-    repartition: { ligneCommandeId: string; montant: number }[];
+    repartition: { ligneCommandeId: string; ligneBudgetId?: string | null; montant: number }[];
     cashJournalEntryId: number;
     nature: NatureDepense;
     factureFournisseurId?: string | null;
@@ -134,6 +211,7 @@ export async function enregistrerImputations(
     data: opts.repartition.map((r) => ({
       commandeId: opts.commandeId,
       ligneCommandeId: r.ligneCommandeId,
+      ligneBudgetId: r.ligneBudgetId ?? null,
       cashJournalEntryId: opts.cashJournalEntryId,
       montant: r.montant,
       nature: opts.nature,
@@ -190,11 +268,22 @@ export async function annulerImputations(tx: Db, cashJournalEntryId: number) {
   }
 }
 
-/** Après l'annulation d'une dépense : la facture qu'elle soldait redevient à payer. */
+/**
+ * Après l'annulation d'une dépense : la facture qu'elle soldait redevient à payer. Facture d'un bon :
+ * dès que le bon n'est plus entièrement payé (un solde réparti sur plusieurs lignes de budget peut
+ * n'être annulé qu'en partie).
+ */
 export async function libererFactureApresAnnulation(tx: Db, factureFournisseurId: string | null | undefined) {
   if (!factureFournisseurId) return;
-  const encorePayee = await tx.imputationCommande.count({ where: { factureFournisseurId, annuleeAt: null } });
-  if (encorePayee === 0) {
+  const f = await tx.factureFournisseur.findUnique({
+    where: { id: factureFournisseurId },
+    select: { status: true, commande: { select: { montantNet: true, imputations: { select: { montant: true, annuleeAt: true } } } } },
+  });
+  if (!f || f.status !== StatutFactureFournisseur.PAYEE) return;
+  const encorePayee = f.commande
+    ? Number(f.commande.montantNet) - payeSurCommande(f.commande.imputations) <= BUDGET_EPSILON
+    : (await tx.imputationCommande.count({ where: { factureFournisseurId, annuleeAt: null } })) > 0;
+  if (!encorePayee) {
     await tx.factureFournisseur.update({
       where: { id: factureFournisseurId },
       data: { status: StatutFactureFournisseur.EN_ATTENTE },
@@ -302,14 +391,23 @@ export async function engagementLigne(db: Db, ligneBudgetId: string, commandeIdE
     select: { id: true, montant: true, montantAccorde: true, statutValidation: true },
   });
   const dispo = await getLigneDisponible(db, ligne);
+  // Bons en cours dont une part est financée par la ligne (ou bon entier sur la ligne) : seul le reste
+  // de ces parts compte.
   const commandes = await db.commandeFournisseur.findMany({
-    where: { ligneBudgetId, statut: { in: STATUTS_COMMANDE_ENGAGEE }, ...(commandeIdExclu ? { id: { not: commandeIdExclu } } : {}) },
-    select: { montantNet: true, imputations: { where: { annuleeAt: null }, select: { montant: true } } },
+    where: {
+      statut: { in: STATUTS_COMMANDE_ENGAGEE },
+      OR: [{ lignes: { some: { budgets: { some: { ligneBudgetId } } } } }, { ligneBudgetId }],
+      ...(commandeIdExclu ? { id: { not: commandeIdExclu } } : {}),
+    },
+    select: SELECT_PARTS_BON,
   });
-  const engageBons = commandes.reduce(
-    (s, c) => s + Math.max(Number(c.montantNet) - c.imputations.reduce((a, i) => a + Number(i.montant), 0), 0),
-    0
-  );
+  const engageBons = commandes.reduce((s, c) => {
+    if (c.lignes.length === 0) {
+      // Ancien bon sans produit : tout le bon sur sa ligne.
+      return c.ligneBudgetId === ligneBudgetId ? s + Math.max(Number(c.montantNet) - payeSurCommande(c.imputations), 0) : s;
+    }
+    return s + partsDuBon(c).filter((p) => p.ligneBudgetId === ligneBudgetId).reduce((a, p) => a + Math.max(p.reste, 0), 0);
+  }, 0);
   // Factures de prestataires en attente rattachées directement à la ligne (sans bon) : leur reste à
   // payer est déjà promis (leur part payée est dans le consommé).
   const factures = await db.factureFournisseur.findMany({
@@ -329,25 +427,39 @@ export async function engagementLigne(db: Db, ligneBudgetId: string, commandeIdE
  */
 export async function validationAutomatiqueCommande(
   db: Db,
-  opts: { ligneBudgetId: string | null | undefined; montantNet: number; commandeIdExclu?: string | null }
-): Promise<{ valider: boolean; refus: string | null }> {
-  if (!opts.ligneBudgetId) return { valider: false, refus: null };
-  const ligne = await db.demandeBudgetLigne.findUnique({
-    where: { id: opts.ligneBudgetId },
-    select: { statutValidation: true, designation: true, demandeBudget: { select: { statut: true, clotureeAt: true } } },
-  });
-  if (!ligne || ligne.statutValidation !== "ACCORDEE") return { valider: false, refus: null };
-  if (!STATUTS_BUDGET_OUVERT.includes(ligne.demandeBudget.statut) || ligne.demandeBudget.clotureeAt) return { valider: false, refus: null };
-  const e = await engagementLigne(db, opts.ligneBudgetId, opts.commandeIdExclu);
-  if (opts.montantNet > e.reste + BUDGET_EPSILON) {
-    return {
-      valider: false,
-      refus:
-        `Ce bon de commande (${fmt(opts.montantNet)}) dépasse ce qui reste à engager sur la ligne « ${ligne.designation} » : ${fmt(e.reste)} ` +
-        `(déjà dépensé ${fmt(e.consomme)}, autres bons et factures en attente ${fmt(e.engage)}). Réduisez le bon ou demandez un dépassement.`,
-    };
+  opts: {
+    /** Montant du bon sur chaque ligne de budget (montantsParLigneBudget) ; vide = bon sans budget. */
+    lignes: { ligneBudgetId: string; montant: number }[];
+    commandeIdExclu?: string | null;
   }
-  return { valider: true, refus: null };
+): Promise<{ valider: boolean; refus: string | null }> {
+  if (opts.lignes.length === 0) return { valider: false, refus: null };
+  const plusieurs = opts.lignes.length > 1;
+  let valider = true;
+  for (const part of opts.lignes) {
+    const ligne = await db.demandeBudgetLigne.findUnique({
+      where: { id: part.ligneBudgetId },
+      select: { statutValidation: true, designation: true, demandeBudget: { select: { statut: true, clotureeAt: true } } },
+    });
+    if (!ligne || ligne.statutValidation !== "ACCORDEE") {
+      valider = false;
+      continue;
+    }
+    if (!STATUTS_BUDGET_OUVERT.includes(ligne.demandeBudget.statut) || ligne.demandeBudget.clotureeAt) {
+      valider = false;
+      continue;
+    }
+    const e = await engagementLigne(db, part.ligneBudgetId, opts.commandeIdExclu);
+    if (part.montant > e.reste + BUDGET_EPSILON) {
+      return {
+        valider: false,
+        refus:
+          `${plusieurs ? `La part de ce bon sur la ligne « ${ligne.designation} » (${fmt(part.montant)})` : `Ce bon de commande (${fmt(part.montant)})`} dépasse ce qui reste à engager sur ${plusieurs ? "cette ligne" : `la ligne « ${ligne.designation} »`} : ${fmt(e.reste)} ` +
+          `(déjà dépensé ${fmt(e.consomme)}, autres bons et factures en attente ${fmt(e.engage)}). Réduisez le bon ou demandez un dépassement.`,
+      };
+    }
+  }
+  return { valider, refus: null };
 }
 
 /** Une ligne de budget proposée pour financer un bon de commande, avec ce qui reste à engager. */
@@ -552,6 +664,29 @@ export async function refusRattachementCommande(
   }
   if (b.proformas.length > 1) {
     return `Le budget ${b.numero} est lié à plusieurs proformas : choisissez « Campagne » et associez le bon à la proforma concernée.`;
+  }
+  return null;
+}
+
+/**
+ * Rattachement d'un bon réparti sur plusieurs lignes de budget (une par produit) : chaque ligne suit
+ * la règle de refusRattachementCommande, et toutes viennent du MÊME budget. Une seule ligne (ou
+ * aucune) : refusRattachementCommande tel quel.
+ */
+export async function refusRattachementLignesCommande(
+  db: Db,
+  opts: { proformaId?: string | null; ligneBudgetIds: (string | null | undefined)[] }
+): Promise<string | null> {
+  const ids = [...new Set(opts.ligneBudgetIds.filter(Boolean) as string[])];
+  if (ids.length <= 1) return refusRattachementCommande(db, { proformaId: opts.proformaId, ligneBudgetId: ids[0] ?? null });
+  for (const id of ids) {
+    const refus = await refusRattachementCommande(db, { proformaId: opts.proformaId, ligneBudgetId: id });
+    if (refus) return refus;
+  }
+  const lignes = await db.demandeBudgetLigne.findMany({ where: { id: { in: ids } }, select: { demandeBudget: { select: { id: true, numero: true } } } });
+  const budgets = new Map(lignes.map((l) => [l.demandeBudget.id, l.demandeBudget.numero]));
+  if (budgets.size > 1) {
+    return `Les lignes de budget d'un même bon de commande doivent venir du même budget (ici : ${[...budgets.values()].join(", ")}).`;
   }
   return null;
 }

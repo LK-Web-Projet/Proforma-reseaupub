@@ -26,7 +26,14 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import type { InvoiceOption } from '@/components/InvoiceCombobox';
-import { RattachementCommandeField, rattachementInitial, type RattachementCommande } from '@/components/fournisseurs/RattachementCommandeField';
+import {
+  RattachementCommandeField,
+  rattachementInitial,
+  repartitionAEnvoyer,
+  repartitionInitiale,
+  type RattachementCommande,
+  type RepartitionBudget,
+} from '@/components/fournisseurs/RattachementCommandeField';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { Plus, Trash2, Building2 } from 'lucide-react';
@@ -43,6 +50,8 @@ interface LigneCommande {
   hauteur?: number;
   prixUnitaire: number;
   typeUnite: string;
+  // Répartition du produit entre plusieurs lignes du budget (absente : tout sur la ligne du bon).
+  budgets?: RepartitionBudget[];
 }
 
 export interface CommandeToEdit {
@@ -58,6 +67,7 @@ export interface CommandeToEdit {
     hauteur: number | null;
     prixUnitaire: number;
     produitFournisseur: { id: string; designation: string; typeUnite: string };
+    budgets?: { ligneBudgetId: string; montantHT: number | string }[];
   }[];
   proformas: { invoice: { id: string } }[];
   ligneBudgetId?: string | null;
@@ -106,6 +116,7 @@ export function EditCommandeFournisseurModal({ commande, onClose, onSuccess }: E
         hauteur: l.hauteur ?? undefined,
         prixUnitaire: Number(l.prixUnitaire),
         typeUnite: l.produitFournisseur.typeUnite,
+        budgets: repartitionInitiale(l.budgets, commande.ligneBudgetId),
       }))
     );
 
@@ -204,6 +215,7 @@ export function EditCommandeFournisseurModal({ commande, onClose, onSuccess }: E
           largeur: l.largeur ? Number(l.largeur) : undefined,
           hauteur: l.hauteur ? Number(l.hauteur) : undefined,
           prixUnitaire: Number(l.prixUnitaire),
+          budgets: ligneBudgetId ? repartitionAEnvoyer(l.budgets, ligneBudgetId) : undefined,
         })),
         appliquerTva,
         appliquerAib,
@@ -268,6 +280,8 @@ export function EditCommandeFournisseurModal({ commande, onClose, onSuccess }: E
               onChange={setRattachement}
               invoices={invoices}
               montantNet={montantNet}
+              produits={lignes.map((l) => ({ designation: l.designation, montantHT: calculateTotalLigne(l), budgets: l.budgets }))}
+              onRepartitionProduit={(index, budgets) => setLignes((prev) => prev.map((l, i) => (i === index ? { ...l, budgets } : l)))}
               commandeId={commande.id}
               onEtat={setErreurRattachement}
             />

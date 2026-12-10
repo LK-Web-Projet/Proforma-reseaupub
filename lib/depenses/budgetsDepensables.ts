@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { etatDepensable, getLigneDisponible, lignesASignerBloquees, messageLigneASigner } from "@/lib/budgetSuivi";
 import { facturesPrestatairesPayables } from "@/lib/commandeFournisseurSuivi";
+import { commandesDeLaLigne } from "@/lib/commandeFournisseurLiasse";
 
 type Db = Prisma.TransactionClient;
 
@@ -11,14 +12,27 @@ export const commandeSelect = {
   statut: true,
   montantNet: true,
   totalHT: true,
+  ligneBudgetId: true,
   fournisseurId: true,
   fournisseur: { select: { entreprise: true } },
   documents: { select: { kind: true } },
   factures: { select: { id: true, reference: true, montant: true, status: true, pieceJointe: true } },
   depenses: { select: { montant: true, annuleeAt: true, nature: true } },
-  lignes: { select: { id: true, designation: true, prixTotal: true }, orderBy: { id: "asc" as const } },
-  imputations: { select: { ligneCommandeId: true, montant: true, annuleeAt: true } },
+  lignes: {
+    select: { id: true, designation: true, prixTotal: true, budgets: { select: { ligneBudgetId: true, montantHT: true } } },
+    orderBy: { id: "asc" as const },
+  },
+  imputations: { select: { ligneCommandeId: true, ligneBudgetId: true, montant: true, annuleeAt: true } },
 } satisfies Prisma.CommandeFournisseurSelect;
+
+/** Bons d'une ligne : entiers sur la ligne (anciens) ou dont une part est financée par elle (répartition). */
+export const commandesLigneInclude = {
+  commandes: { where: { statut: { not: "ANNULEE" as const } }, select: commandeSelect },
+  partsCommandes: {
+    where: { ligneCommande: { commande: { statut: { not: "ANNULEE" as const } } } },
+    select: { ligneCommande: { select: { commande: { select: commandeSelect } } } },
+  },
+} satisfies Prisma.DemandeBudgetLigneInclude;
 
 /**
  * Budgets choisis par `where`, avec leurs lignes accordées et le reste de chacune — de quoi choisir
@@ -43,7 +57,7 @@ export async function budgetsDepensables(db: Db, where: Prisma.DemandeBudgetWher
       lignes: {
         where: { statutValidation: "ACCORDEE" },
         orderBy: { designation: "asc" },
-        include: { commandes: { where: { statut: { not: "ANNULEE" } }, select: commandeSelect } },
+        include: commandesLigneInclude,
       },
     },
   });
@@ -68,7 +82,7 @@ export async function budgetsDepensables(db: Db, where: Prisma.DemandeBudgetWher
           modePaiement: l.modePaiement,
           categorie: l.categorie,
           reste: Math.max(d.reste, 0),
-          commandes: l.commandes,
+          commandes: commandesDeLaLigne(l.id, [...l.commandes, ...l.partsCommandes.map((p) => p.ligneCommande.commande)]),
         });
       }
     }

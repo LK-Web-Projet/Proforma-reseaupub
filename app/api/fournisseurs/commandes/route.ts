@@ -9,7 +9,8 @@ import {
 import { computeLigne, computeTotaux, STATUTS_PROFORMA_ASSOCIABLES } from "@/lib/commandeFournisseurCalc";
 import { requirePermission } from "@/lib/authz";
 import { Prisma } from "@prisma/client";
-import { prochainNumeroCommande, refusRattachementCommande, validationAutomatiqueCommande } from "@/lib/commandeFournisseurSuivi";
+import { lignesBudgetDuBon, prochainNumeroCommande, refusRattachementLignesCommande, validationAutomatiqueCommande } from "@/lib/commandeFournisseurSuivi";
+import { montantsParLigneBudget } from "@/lib/commandeFournisseurLiasse";
 import { SELECT_CAMPAGNE_PROFORMA } from "@/lib/campagneProforma";
 
 const UNE_SEULE_PROFORMA = "Un bon de commande n'est associé qu'à une seule proforma.";
@@ -21,6 +22,9 @@ const ligneCommandeSchema = z.object({
     hauteur: z.number().min(0).optional(),
     prixUnitaire: z.number().min(0),
     // designation est recupéré du produit, mais on peut le passer si on veut l'override (optionnel ici)
+    // Répartition du produit entre plusieurs lignes du même budget (montants H.T., somme = prix total).
+    // Absente : tout le produit sur la ligne du bon (ligneBudgetId).
+    budgets: z.array(z.object({ ligneBudgetId: z.string().min(1), montantHT: z.number().min(0) })).optional(),
 });
 
 const commandeSchema = z.object({
@@ -32,7 +36,7 @@ const commandeSchema = z.object({
     // Une seule proforma par bon (tableau conservé pour la compatibilité : 0 ou 1 élément).
     proformaIds: z.array(z.string()).optional().default([]),
     // Ligne de budget qui finance le bon : obligatoire hors campagne, et pour une campagne dont la
-    // proforma a un budget (refusRattachementCommande).
+    // proforma a un budget (refusRattachementCommande). Les produits répartis ont leurs propres lignes.
     ligneBudgetId: z.string().optional(),
 });
 
@@ -99,16 +103,6 @@ export async function POST(request: Request) {
         if (validatedData.proformaIds.length > 1) {
             return NextResponse.json({ error: UNE_SEULE_PROFORMA }, { status: 400 });
         }
-        // Plus aucun bon lié à rien : campagne → sa proforma (et la ligne de son budget s'il existe) ;
-        // hors campagne → une ligne d'un budget mensuel ou ponctuel validé (lié à une proforma ou non).
-        const refusLigne = await refusRattachementCommande(prisma, {
-            proformaId: validatedData.proformaIds[0],
-            ligneBudgetId: validatedData.ligneBudgetId,
-        });
-        if (refusLigne) {
-            return NextResponse.json({ error: refusLigne }, { status: 400 });
-        }
-
         // 0. Vérification des proformas associées : doivent exister et être dans un
         // statut confirmé côté client (validée, payée ou soldée).
         if (validatedData.proformaIds.length > 0) {
@@ -166,6 +160,25 @@ export async function POST(request: Request) {
             designation: produitsMap.get(l.produitFournisseurId) || "Produit inconnu"
         }));
 
+        // Lignes de budget de chaque produit (répartition saisie, sinon la ligne du bon).
+        const lignesBudget = lignesBudgetDuBon(
+            validatedData.ligneBudgetId,
+            lignesFinales.map((l, i) => ({ designation: l.designation, prixTotal: l.prixTotal, budgets: validatedData.lignes[i].budgets }))
+        );
+        if (lignesBudget.erreur) {
+            return NextResponse.json({ error: lignesBudget.erreur }, { status: 400 });
+        }
+        // Plus aucun bon lié à rien : campagne → sa proforma (et la ligne de son budget s'il existe) ;
+        // hors campagne → une ligne d'un budget mensuel ou ponctuel validé (lié à une proforma ou non).
+        // Plusieurs lignes : toutes du même budget.
+        const refusLigne = await refusRattachementLignesCommande(prisma, {
+            proformaId: validatedData.proformaIds[0],
+            ligneBudgetIds: lignesBudget.parProduit.flat().map((b) => b.ligneBudgetId),
+        });
+        if (refusLigne) {
+            return NextResponse.json({ error: refusLigne }, { status: 400 });
+        }
+
         // 3bis. Calcul TVA (18%) et AIB (3%), chacun activable indépendamment.
         const { tva, totalTTC, montantAib, montantNet } = computeTotaux(
             totalHT,
@@ -175,7 +188,9 @@ export async function POST(request: Request) {
 
         // 3ter. Rattaché à une ligne de budget accordée : validé d'office (la ligne accordée vaut
         // accord de dépense), s'il tient dans ce qui reste à engager sur la ligne.
-        const auto = await validationAutomatiqueCommande(prisma, { ligneBudgetId: validatedData.ligneBudgetId, montantNet });
+        const auto = await validationAutomatiqueCommande(prisma, {
+            lignes: montantsParLigneBudget(montantNet, lignesFinales.map((l, i) => ({ prixTotal: l.prixTotal, budgets: lignesBudget.parProduit[i] }))),
+        });
         if (auto.refus) {
             return NextResponse.json({ error: auto.refus }, { status: 400 });
         }
@@ -185,7 +200,7 @@ export async function POST(request: Request) {
         const creer = () => prisma.$transaction(async (tx) => tx.commandeFournisseur.create({
             data: {
                 numero: await prochainNumeroCommande(tx),
-                ligneBudgetId: validatedData.ligneBudgetId || null,
+                ligneBudgetId: lignesBudget.principale,
                 dateCommande: validatedData.dateCommande || new Date(),
                 fournisseurId: validatedData.fournisseurId,
                 statut: auto.valider ? "VALIDEE" : "BROUILLON",
@@ -197,7 +212,7 @@ export async function POST(request: Request) {
                 totalTTC,
                 montantNet,
                 lignes: {
-                    create: lignesFinales
+                    create: lignesFinales.map((l, i) => ({ ...l, budgets: { create: lignesBudget.parProduit[i] } })),
                 },
                 proformas: {
                     create: validatedData.proformaIds.map((invoiceId) => ({ invoiceId })),
