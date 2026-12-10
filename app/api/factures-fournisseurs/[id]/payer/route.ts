@@ -10,6 +10,7 @@ import { etatDepensable, getLigneDisponible, seuilsFranchis } from "@/lib/budget
 import { etatLiasse, payeSurCommande } from "@/lib/commandeFournisseurLiasse";
 import { PaiementCommandeError } from "@/lib/commandeFournisseurSuivi";
 import { budgetsDeLaProforma, DepenseError, enregistrerDepense } from "@/lib/depenses/enregistrerDepense";
+import { lignesBudgetDuBonDetail, payerBonSurSesLignes } from "@/lib/depenses/payerBon";
 import { isSoldeInsuffisantError } from "@/lib/cashJournal";
 import { describeFsError, saveDemandeBudgetFiles, UploadRejectedError } from "@/lib/uploadDemandeBudget";
 import { assertAllowedUpload, safeUploadFileName } from "@/lib/uploadSecurity";
@@ -26,7 +27,8 @@ import { sendAlerteConsommationNotification } from "@/lib/email/demandeBudget";
  * - `CAISSE` — rien de rattaché au budget (pas de bon ni de ligne, ou bon sans ligne ni proforma) :
  *   sortie de la caisse choisie et facture « payée », rien sur un budget.
  * Le montant est fixé au reste à payer, la preuve de paiement est obligatoire. Avec un bon de commande,
- * ses contrôles restent : bon validé, scan signé, liasse complète pour le solde.
+ * ses contrôles restent : bon validé, scan signé, liasse complète pour le solde. Bon réparti sur
+ * plusieurs lignes de budget : une dépense par ligne, chacune pour le reste de sa part.
  */
 
 type ModePaiementFacture = "BUDGET" | "PROFORMA" | "CAISSE";
@@ -141,7 +143,10 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
       proformas: l.demandeBudget.proformas.map((p) => p.invoice.numero),
     };
   }
+  // Bon réparti sur plusieurs lignes de budget : ce que chaque ligne paiera.
+  const lignesBon = facture.commande && a.mode === "BUDGET" ? await lignesBudgetDuBonDetail(prisma, facture.commande.id) : [];
   return NextResponse.json({
+    lignesBon: lignesBon.length > 1 ? lignesBon : [],
     facture: { id: facture.id, reference: facture.reference, montant: Number(facture.montant), fournisseur: facture.fournisseur.entreprise },
     commande: facture.commande ? { id: facture.commande.id, numero: facture.commande.numero, montantNet: Number(facture.commande.montantNet) } : null,
     dejaPaye: a.dejaPaye,
@@ -301,32 +306,45 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       kind: "PREUVE_PAIEMENT",
     });
 
-    const resultat = await prisma.$transaction(async (tx) =>
-      enregistrerDepense(tx, {
-        ...communs,
-        ligneBudgetId: ligne.id,
-        demandeBudgetId: ligne.demandeBudgetId,
-        invoiceId,
-        justificatifs: savedFiles,
-      })
-    );
+    // Facture d'un bon : solde réparti entre les lignes de budget du bon (une dépense par ligne) ;
+    // facture sans bon : une dépense sur sa ligne.
+    const resultats = await prisma.$transaction(async (tx) => {
+      if (facture.commande) {
+        const r = await payerBonSurSesLignes(tx, { ...communs, commandeId: facture.commande.id, invoiceId, justificatifs: savedFiles });
+        return r.resultats;
+      }
+      return [
+        await enregistrerDepense(tx, {
+          ...communs,
+          ligneBudgetId: ligne.id,
+          demandeBudgetId: ligne.demandeBudgetId,
+          invoiceId,
+          justificatifs: savedFiles,
+        }),
+      ];
+    });
 
-    // Alertes 80 % / 100 % de la ligne — hors transaction.
-    const { demande, ligne: ligneBudget, avant } = resultat;
-    if (demande && ligneBudget && avant) {
+    // Alertes 80 % / 100 % de chaque ligne payée — hors transaction.
+    for (const resultat of resultats) {
+      const { demande, ligne: ligneBudget, avant } = resultat;
+      if (!demande || !ligneBudget || !avant) continue;
+      const montantLigne = Number(resultat.budgetDepense?.montant ?? 0);
       const demandeEmail = await prisma.demandeBudget.findUnique({ where: { id: demande.id }, include: { lignes: true } });
-      for (const seuil of seuilsFranchis(avant.consomme, avant.consomme + a.reste, avant.plafond)) {
+      for (const seuil of seuilsFranchis(avant.consomme, avant.consomme + montantLigne, avant.plafond)) {
         if (!demandeEmail) break;
         sendAlerteConsommationNotification(demandeEmail, {
           designation: ligneBudget.designation,
           seuil,
-          consomme: avant.consomme + a.reste,
+          consomme: avant.consomme + montantLigne,
           plafond: avant.plafond,
         }).catch((err) => console.error("Erreur lors de l'envoi de l'alerte de consommation:", err));
       }
     }
 
-    return NextResponse.json({ success: true, montant: a.reste, mode: a.mode, budgetDepenseId: resultat.budgetDepense?.id ?? null }, { status: 201 });
+    return NextResponse.json(
+      { success: true, montant: a.reste, mode: a.mode, budgetDepenseId: resultats[0]?.budgetDepense?.id ?? null, nbDepenses: resultats.length },
+      { status: 201 }
+    );
   } catch (error) {
     if (error instanceof DepenseError || error instanceof UploadRejectedError || error instanceof PaiementCommandeError || isSoldeInsuffisantError(error)) {
       return NextResponse.json({ error: (error as Error).message }, { status: 400 });

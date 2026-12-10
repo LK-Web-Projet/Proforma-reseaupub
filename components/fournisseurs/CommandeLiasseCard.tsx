@@ -22,7 +22,9 @@ import {
   libellePiece,
   NATURE_DEPENSE_LABELS,
   NB_PIECES_ATTENDUES,
+  partsBudgetCommande,
   partsLignesCommande,
+  partsParLigneBudget,
   payeSurCommande,
   TYPE_DOCUMENT_COMMANDE_LABELS,
   TYPES_DOCUMENT_COMMANDE,
@@ -47,10 +49,17 @@ export interface CommandeSuivi {
   montantNet: number | string;
   totalHT: number | string;
   fournisseurId: string;
-  lignes: { id: string; designation: string; prixTotal: number | string }[];
+  lignes: {
+    id: string;
+    designation: string;
+    prixTotal: number | string;
+    /** Lignes de budget qui financent le produit (répartition), avec leur part H.T. */
+    budgets?: { ligneBudgetId: string; montantHT: number | string; ligneBudget?: { id: string; designation: string } }[];
+  }[];
   imputations: {
     id: string;
     ligneCommandeId: string;
+    ligneBudgetId?: string | null;
     montant: number | string;
     nature: string;
     annuleeAt: string | null;
@@ -103,6 +112,14 @@ export function CommandeLiasseCard({ commande, onChange }: { commande: CommandeS
   const paye = payeSurCommande(commande.imputations);
   const reste = Number(commande.montantNet) - paye;
   const parts = partsLignesCommande(commande);
+  // Bon réparti sur plusieurs lignes de budget : parts par produit et par ligne, et total par ligne.
+  const partsBudget = partsBudgetCommande({ ...commande, ligneBudgetId: commande.ligneBudget?.id ?? null });
+  const parLigneBudget = partsParLigneBudget(partsBudget);
+  const reparti = parLigneBudget.length > 1;
+  const nomLigneBudget = (id: string | null) =>
+    commande.lignes.flatMap((l) => l.budgets ?? []).find((b) => b.ligneBudgetId === id)?.ligneBudget?.designation ??
+    (id === commande.ligneBudget?.id ? commande.ligneBudget?.designation : null) ??
+    '—';
   // Un paiement = une écriture de caisse (ses imputations regroupées par ligne de produit).
   const paiements = Array.from(
     commande.imputations.reduce((m, i) => {
@@ -199,7 +216,22 @@ export function CommandeLiasseCard({ commande, onChange }: { commande: CommandeS
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <div>
             <p className="text-xs text-muted-foreground uppercase">Financé par</p>
-            {commande.ligneBudget ? (
+            {commande.ligneBudget && reparti ? (
+              <div>
+                <Link href={`/budget/demandes/${commande.ligneBudget.demandeBudget.id}`} className="text-primary hover:underline">
+                  Budget {commande.ligneBudget.demandeBudget.numero}
+                </Link>{' '}
+                <span className="text-muted-foreground">— réparti sur {parLigneBudget.length} lignes :</span>
+                <ul className="mt-1 space-y-0.5 text-xs">
+                  {parLigneBudget.map((g) => (
+                    <li key={g.ligneBudgetId}>
+                      <span className="font-medium">{nomLigneBudget(g.ligneBudgetId)}</span> : {fcfa(g.part)}
+                      <span className="text-muted-foreground"> · payé {fcfa(g.paye)} · reste {fcfa(Math.max(g.reste, 0))}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : commande.ligneBudget ? (
               <Link href={`/budget/demandes/${commande.ligneBudget.demandeBudget.id}`} className="text-primary hover:underline">
                 Budget {commande.ligneBudget.demandeBudget.numero} — {commande.ligneBudget.designation}
               </Link>
@@ -395,7 +427,33 @@ export function CommandeLiasseCard({ commande, onChange }: { commande: CommandeS
               Avance non justifiée : la liasse est incomplète (manque {liasse.manquantes.join(', ')}). Le solde sera bloqué jusque-là.
             </p>
           )}
-          {parts.length > 0 && (
+          {reparti && (
+            <div className="rounded-md border overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-muted/50">
+                  <tr>
+                    <th className="text-left px-3 py-1.5">Ligne de produit</th>
+                    <th className="text-left px-3 py-1.5">Ligne de budget</th>
+                    <th className="text-right px-3 py-1.5">Montant</th>
+                    <th className="text-right px-3 py-1.5">Payé</th>
+                    <th className="text-right px-3 py-1.5">Reste</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {partsBudget.map((p) => (
+                    <tr key={`${p.ligneCommandeId}-${p.ligneBudgetId}`} className="border-t">
+                      <td className="px-3 py-1.5">{p.designation}</td>
+                      <td className="px-3 py-1.5">{nomLigneBudget(p.ligneBudgetId)}</td>
+                      <td className="px-3 py-1.5 text-right whitespace-nowrap">{fcfa(p.part)}</td>
+                      <td className="px-3 py-1.5 text-right whitespace-nowrap">{fcfa(p.paye)}</td>
+                      <td className={cn('px-3 py-1.5 text-right whitespace-nowrap font-medium', p.reste <= 0.004 && 'text-green-700')}>{fcfa(Math.max(p.reste, 0))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {!reparti && parts.length > 0 && (
             <div className="rounded-md border overflow-x-auto">
               <table className="w-full text-xs">
                 <thead className="bg-muted/50">
@@ -672,6 +730,11 @@ function LigneBudgetDialog({ commande, open, onClose, onSuccess }: { commande: C
             <LigneBudgetCommandeField proformaId={proformaId} commandeId={commande.id} montantNet={Number(commande.montantNet)} value={ligneId} onChange={setLigneId} sansChoixVide />
           )}
           <p className="text-xs text-muted-foreground">L&apos;avance et le solde seront payés sur cette ligne, dans la limite de son plafond.</p>
+          {new Set(commande.lignes.flatMap((l) => (l.budgets ?? []).map((b) => b.ligneBudgetId))).size > 1 && (
+            <p className="text-xs text-amber-800">
+              Ce bon est réparti sur plusieurs lignes de budget : en choisissant une ligne ici, tout le bon passe sur cette seule ligne.
+            </p>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Annuler</Button>

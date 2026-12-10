@@ -25,6 +25,33 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-10 — Bon de commande réparti sur plusieurs lignes d'un même budget (y compris une même ligne du bon)
+
+**Demande / Contexte**
+Un budget a souvent plusieurs lignes (ex. trois lignes « communication ») exécutées par un seul fournisseur : on veut un seul bon de commande. Chaque ligne du bon doit pouvoir être associée à une ou plusieurs lignes de budget, comme l'imputation analytique ligne par ligne des logiciels de gestion (Odoo, SAP). Règle choisie : toutes les lignes de budget d'un bon viennent du **même budget**. Les scans de dépenses (travail du 2026-12-08) sont rangés sur la branche `scans-depenses`, en attente.
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20261210100000_bon_commande_plusieurs_lignes_budget` : table `LigneCommandeBudget` (part H.T. d'un produit du bon financée par une ligne de budget, somme = prix total du produit) ; `ImputationCommande.ligneBudgetId` (ligne payée). Reprise : les produits des bons existants sont entièrement sur la ligne de leur bon, leurs paiements aussi. `CommandeFournisseur.ligneBudgetId` reste la ligne principale (affichage, « bon sur budget »).
+- `lib/commandeFournisseurLiasse.ts` : calcul par « part » (un produit × une ligne de budget, TVA et AIB au prorata) — `partsBudgetCommande`, `partsParLigneBudget`, `montantsParLigneBudget`, `repartirSurParts`, `repartirParLigneBudget`, `commandesDeLaLigne`.
+- `lib/commandeFournisseurSuivi.ts` : `lignesBudgetDuBon` (répartition saisie contrôlée : somme = prix du produit, pas deux fois la même ligne) ; `refusRattachementLignesCommande` (chaque ligne suit la règle habituelle, toutes du même budget) ; `validationAutomatiqueCommande` contrôle le reste à engager de **chaque** ligne avec sa part ; `engagementLigne` ne compte que la part du bon sur la ligne ; `controlerPaiementCommande` : une dépense d'une ligne ne paie que les parts de cette ligne ; facture du bon « payée » seulement quand le bon est entièrement payé ; annulation d'un des soldes → facture et bon redeviennent à payer.
+- `lib/depenses/payerBon.ts` (nouveau) : `payerBonSurSesLignes` — avance ou solde « tout le bon » réparti entre ses lignes au prorata du reste de leur part, une dépense par ligne, dans une seule transaction ; `lignesBudgetDuBonDetail`.
+- Routes : création / modification / rattachement du bon (`app/api/fournisseurs/commandes/…`) acceptent la répartition par produit ; avance et paiement de facture (`…/avance`, `factures-fournisseurs/[id]/payer`) répartissent le paiement ; fiche budget et choix de ligne (`demandes-budget/[id]`, `budgetsDepensables`) montrent le bon sur chacune de ses lignes avec sa part ; liste « à payer » de la caisse nomme toutes les lignes.
+- Écrans : `RattachementCommandeField` — bouton « Répartir sur plusieurs lignes » pour chaque produit (lignes du même budget, montants H.T., reste à répartir, montant net par ligne, contrôle du reste à engager de chaque ligne) ; branché dans les trois formulaires du bon et la fenêtre de rattachement. Fiche du bon (`CommandeLiasseCard`) : lignes de budget avec part, payé, reste, et tableau produit × ligne. Fenêtre de paiement : répartition entre les lignes.
+
+**Erreurs rencontrées & solutions**
+- Première version avec une seule ligne de budget par produit → remplacée par la table de répartition, suite à la précision de l'utilisateur (une ligne du bon peut avoir plusieurs lignes de budget).
+- Un solde partiel passait la facture « payée » même si le bon n'était pas soldé → désormais seulement quand le bon est entièrement payé.
+
+**Vérifications faites (base de test)**
+- Migration appliquée sur la base de test ; TypeScript et lint sans erreur.
+- Essai complet dans une transaction annulée (rien conservé, solde de caisse inchangé) : répartition et montants par ligne (220 / 100 / 80), somme fausse refusée, lignes de deux budgets refusées, dépassement d'une ligne refusé avec son nom, engagement de la ligne = sa part, avance répartie en 3 dépenses (55 / 25 / 20) avec imputations par ligne, dépense d'une ligne au-delà de sa part refusée, solde en 3 dépenses → facture et bon « payés », annulation d'un des soldes → facture à payer et bon revenu à « livré ».
+
+**À tester / points d'attention**
+- À l'écran : créer un bon hors campagne et un bon de campagne avec un produit réparti sur deux ou trois lignes ; modifier le brouillon ; « Changer le rattachement » ; verser une avance ; payer la facture ; vérifier la fiche budget.
+- « Changer de ligne » sur un bon déjà validé remet tout le bon sur une seule ligne (un avertissement le dit).
+- Déployer la migration sur la base de production (`pnpm prisma migrate deploy`).
+- La branche `scans-depenses` touche aussi le paiement des factures : à fusionner avec soin plus tard.
+
 ## 2026-12-07 (suite) — Budget signé exigé seulement une fois le budget entièrement décidé ; recherche dans les budgets et les factures à payer
 
 **Demande / Contexte**

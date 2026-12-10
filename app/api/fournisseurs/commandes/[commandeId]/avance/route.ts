@@ -7,14 +7,16 @@ import { requireBudgetUser } from "@/lib/budgetAuth";
 import { BUDGET_EPSILON, etatDepensable, getLigneDisponible } from "@/lib/budgetSuivi";
 import { etatLiasse, payeSurCommande } from "@/lib/commandeFournisseurLiasse";
 import { PaiementCommandeError } from "@/lib/commandeFournisseurSuivi";
-import { DepenseError, enregistrerDepense } from "@/lib/depenses/enregistrerDepense";
+import { DepenseError } from "@/lib/depenses/enregistrerDepense";
+import { lignesBudgetDuBonDetail, payerBonSurSesLignes } from "@/lib/depenses/payerBon";
 import { isSoldeInsuffisantError } from "@/lib/cashJournal";
 import { describeFsError, saveDemandeBudgetFiles, UploadRejectedError } from "@/lib/uploadDemandeBudget";
 
 /**
  * Avance à un fournisseur, depuis la fiche du bon de commande : dépense AVANCE sur la ligne de
  * budget qui finance le bon (enregistrerDepense : caisse, ligne, proforma, imputation « tout le bon »
- * au prorata). Le solde se paie ensuite depuis la facture (« Appliquer le paiement »), avances déduites.
+ * au prorata). Bon réparti sur plusieurs lignes de budget : une dépense par ligne, au prorata du reste
+ * de leur part (payerBonSurSesLignes). Le solde se paie ensuite depuis la facture, avances déduites.
  */
 
 const commandeInclude = {
@@ -35,6 +37,7 @@ async function charger(commandeId: string) {
   if (!commande.ligneBudget) blocages.push(`Le bon de commande ${commande.numero} n'est rattaché à aucune ligne de budget : rattachez-le d'abord.`);
   if (!etatLiasse(commande.documents).bcSigne) blocages.push(`Le scan du bon de commande ${commande.numero} signé n'est pas joint.`);
   let ligne = null;
+  const lignesBon = await lignesBudgetDuBonDetail(prisma, commande.id);
   if (commande.ligneBudget) {
     const d = await getLigneDisponible(prisma, commande.ligneBudget);
     const etat = await etatDepensable(prisma, commande.ligneBudget.demandeBudget, commande.ligneBudget);
@@ -48,7 +51,7 @@ async function charger(commandeId: string) {
     };
   }
   if (reste <= 0 && blocages.length === 0) blocages.push("Ce bon de commande est entièrement payé.");
-  return { commande, dejaPaye, reste, ligne, blocages };
+  return { commande, dejaPaye, reste, ligne, lignesBon: lignesBon.length > 1 ? lignesBon : [], blocages };
 }
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ commandeId: string }> }) {
@@ -63,6 +66,8 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     dejaPaye: r.dejaPaye,
     reste: r.reste,
     ligne: r.ligne,
+    // Bon réparti sur plusieurs lignes de budget : l'avance est répartie au prorata de leur part.
+    lignesBon: r.lignesBon,
     ligneRequise: false,
     lignesPossibles: [],
     blocages: r.blocages,
@@ -121,7 +126,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     });
 
     const resultat = await prisma.$transaction((tx) =>
-      enregistrerDepense(tx, {
+      payerBonSurSesLignes(tx, {
         source: formData.get("depuisCaisse") === "true" ? SourceDepense.CAISSE : SourceDepense.MANUEL,
         auteur: { userId: caps.userId, email: caps.email, name: caps.name },
         montant: data.montant,
@@ -130,8 +135,6 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         nomReceveur: r.commande.fournisseur.entreprise,
         modePaiement: data.modePaiement,
         notes: `Avance sur le bon de commande ${r.commande.numero}${data.reference ? ` — réf. ${data.reference}` : ""}`,
-        ligneBudgetId: ligneBudget.id,
-        demandeBudgetId: ligneBudget.demandeBudget.id,
         invoiceId,
         commandeId: r.commande.id,
         nature: NatureDepense.AVANCE,
@@ -139,7 +142,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         reference: data.reference,
       })
     );
-    return NextResponse.json({ success: true, montant: data.montant, budgetDepenseId: resultat.budgetDepense?.id ?? null }, { status: 201 });
+    return NextResponse.json(
+      { success: true, montant: data.montant, budgetDepenseId: resultat.resultats[0]?.budgetDepense?.id ?? null, repartition: resultat.repartition },
+      { status: 201 }
+    );
   } catch (error) {
     if (error instanceof DepenseError || error instanceof UploadRejectedError || error instanceof PaiementCommandeError || isSoldeInsuffisantError(error)) {
       return NextResponse.json({ error: (error as Error).message }, { status: 400 });

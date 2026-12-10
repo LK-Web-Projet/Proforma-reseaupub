@@ -5,7 +5,15 @@ import { getBudgetCapabilities } from "@/lib/budgetAuth";
 import { getDroits, peut, refusDroit, requirePage, requirePermission } from "@/lib/authz";
 import { computeLigne, computeTotaux, STATUTS_PROFORMA_ASSOCIABLES } from "@/lib/commandeFournisseurCalc";
 import { StatutCommandeFournisseur } from "@prisma/client";
-import { modeValidationCommande, refusRattachementCommande, TRANSITIONS_COMMANDE, validationAutomatiqueCommande } from "@/lib/commandeFournisseurSuivi";
+import {
+    lignesBudgetDuBon,
+    modeValidationCommande,
+    refusRattachementLignesCommande,
+    TRANSITIONS_COMMANDE,
+    validationAutomatiqueCommande,
+    type BudgetProduitSaisi,
+} from "@/lib/commandeFournisseurSuivi";
+import { montantsParLigneBudget } from "@/lib/commandeFournisseurLiasse";
 
 const UNE_SEULE_PROFORMA = "Un bon de commande n'est associé qu'à une seule proforma.";
 import { etatLiasse } from "@/lib/commandeFournisseurLiasse";
@@ -22,7 +30,15 @@ const ligneCommandeSchema = z.object({
     largeur: z.number().min(0).optional(),
     hauteur: z.number().min(0).optional(),
     prixUnitaire: z.number().min(0),
+    // Répartition du produit entre plusieurs lignes du même budget (montants H.T.) ; absente : la ligne du bon.
+    budgets: z.array(z.object({ ligneBudgetId: z.string().min(1), montantHT: z.number().min(0) })).optional(),
 });
+
+const budgetsProduitSchema = z.array(z.object({ ligneBudgetId: z.string().min(1), montantHT: z.number().min(0) }));
+
+/** Clé d'une répartition (comparaison avant / après). */
+const cleRepartition = (parProduit: BudgetProduitSaisi[][]) =>
+    JSON.stringify(parProduit.map((bs) => [...bs].sort((a, b) => a.ligneBudgetId.localeCompare(b.ligneBudgetId)).map((b) => [b.ligneBudgetId, Math.round(b.montantHT * 100)])));
 
 const commandeUpdateSchema = z.object({
     dateCommande: z.string().datetime().optional(),
@@ -36,8 +52,11 @@ const commandeUpdateSchema = z.object({
 const commandeInclude = {
     fournisseur: true,
     lignes: {
+        orderBy: { id: "asc" as const },
         include: {
             produitFournisseur: true,
+            // Lignes de budget qui financent le produit (répartition), avec la part H.T. de chacune.
+            budgets: { select: { ligneBudgetId: true, montantHT: true, ligneBudget: { select: { id: true, designation: true, demandeBudget: { select: { id: true, numero: true } } } } } },
         },
     },
     proformas: { include: { invoice: { include: { client: true, servicesCampagne: SELECT_CAMPAGNE_PROFORMA.servicesCampagne } } } },
@@ -68,6 +87,7 @@ const commandeInclude = {
       select: {
         id: true,
         ligneCommandeId: true,
+        ligneBudgetId: true,
         montant: true,
         nature: true,
         annuleeAt: true,
@@ -140,6 +160,8 @@ const patchSchema = z.object({
     ligneBudgetId: z.string().nullable().optional(),
     // Rattachement depuis la fiche (brouillon sans paiement) : proforma de la campagne, ou null (hors campagne).
     proformaId: z.string().nullable().optional(),
+    // Répartition de produits du bon entre plusieurs lignes du même budget (les autres : ligneBudgetId).
+    repartition: z.array(z.object({ ligneCommandeId: z.string().min(1), budgets: budgetsProduitSchema })).optional(),
 });
 
 // PATCH /api/fournisseurs/commandes/[commandeId] — statut, ligne de budget et/ou proforma, section
@@ -166,7 +188,7 @@ export async function PATCH(
         if (!validation.success) {
             return NextResponse.json({ error: "Statut ou ligne de budget invalide." }, { status: 400 });
         }
-        const { statut: nouveauStatut, ligneBudgetId, proformaId } = validation.data;
+        const { statut: nouveauStatut, ligneBudgetId, proformaId, repartition } = validation.data;
 
         const actuelle = await prisma.commandeFournisseur.findUnique({
             where: { id: commandeId },
@@ -176,6 +198,7 @@ export async function PATCH(
                 imputations: { where: { annuleeAt: null }, select: { id: true } },
                 proformas: { select: { invoiceId: true } },
                 demandesBudget: { select: { id: true } },
+                lignes: { orderBy: { id: "asc" }, select: { id: true, designation: true, prixTotal: true, budgets: { select: { ligneBudgetId: true, montantHT: true } } } },
             },
         });
         if (!actuelle) {
@@ -204,7 +227,20 @@ export async function PATCH(
         const proformaVisee = proformaId !== undefined ? proformaId || null : proformaActuelle;
         const ligneVisee = ligneBudgetId !== undefined ? ligneBudgetId || null : actuelle.ligneBudgetId;
         const proformaChange = proformaVisee !== proformaActuelle;
-        const ligneChange = ligneVisee !== actuelle.ligneBudgetId;
+        // Répartition actuelle des produits entre les lignes de budget, et celle demandée (rattachement
+        // envoyé : les produits sans répartition vont entièrement sur la ligne choisie).
+        const produits = actuelle.lignes.map((l) => ({ designation: l.designation, prixTotal: Number(l.prixTotal) }));
+        const avant = actuelle.lignes.map((l) =>
+            l.budgets.length > 0
+                ? l.budgets.map((b) => ({ ligneBudgetId: b.ligneBudgetId, montantHT: Number(b.montantHT) }))
+                : actuelle.ligneBudgetId ? [{ ligneBudgetId: actuelle.ligneBudgetId, montantHT: Number(l.prixTotal) }] : []
+        );
+        const rattachementEnvoye = ligneBudgetId !== undefined || repartition !== undefined;
+        const lignesBudget = rattachementEnvoye
+            ? lignesBudgetDuBon(ligneVisee, produits.map((p, i) => ({ ...p, budgets: repartition?.find((r) => r.ligneCommandeId === actuelle.lignes[i].id)?.budgets })))
+            : null;
+        if (lignesBudget?.erreur) return NextResponse.json({ error: lignesBudget.erreur }, { status: 400 });
+        const ligneChange = !!lignesBudget && (lignesBudget.principale !== actuelle.ligneBudgetId || cleRepartition(lignesBudget.parProduit) !== cleRepartition(avant));
         if ((proformaChange || ligneChange) && !peut(droits, "fournisseurs.commandeModifier")) {
             return refusDroit("fournisseurs.commandeModifier");
         }
@@ -225,12 +261,16 @@ export async function PATCH(
                     }
                 }
             }
-            const refusLigne = await refusRattachementCommande(prisma, { ligneBudgetId: ligneVisee, proformaId: proformaVisee });
+            const parProduit = lignesBudget?.parProduit ?? avant;
+            const refusLigne = await refusRattachementLignesCommande(prisma, { ligneBudgetIds: parProduit.flat().map((b) => b.ligneBudgetId), proformaId: proformaVisee });
             if (refusLigne) return NextResponse.json({ error: refusLigne }, { status: 400 });
-            if (ligneChange) data.ligneBudgetId = ligneVisee;
-            // Ligne accordée : contrôle de l'engagement, et un brouillon est validé d'office.
-            if (ligneVisee) {
-                const auto = await validationAutomatiqueCommande(prisma, { ligneBudgetId: ligneVisee, montantNet: Number(actuelle.montantNet), commandeIdExclu: actuelle.id });
+            if (ligneChange && lignesBudget) data.ligneBudgetId = lignesBudget.principale;
+            // Ligne(s) accordée(s) : contrôle de l'engagement, et un brouillon est validé d'office.
+            if (parProduit.some((bs) => bs.length > 0)) {
+                const auto = await validationAutomatiqueCommande(prisma, {
+                    lignes: montantsParLigneBudget(Number(actuelle.montantNet), produits.map((p, i) => ({ prixTotal: p.prixTotal, budgets: parProduit[i] }))),
+                    commandeIdExclu: actuelle.id,
+                });
                 if (auto.refus) return NextResponse.json({ error: auto.refus }, { status: 400 });
                 if (auto.valider && actuelle.statut === StatutCommandeFournisseur.BROUILLON && !nouveauStatut) {
                     data.statut = StatutCommandeFournisseur.VALIDEE;
@@ -251,7 +291,7 @@ export async function PATCH(
                     return NextResponse.json({ error: "Seule la direction (signataire des bons de commande) peut valider un bon de commande." }, { status: 403 });
                 }
                 const mode = await modeValidationCommande(prisma, {
-                    ligneBudgetId: ligneVisee,
+                    ligneBudgetId: lignesBudget ? lignesBudget.principale : actuelle.ligneBudgetId,
                     proformaId: proformaVisee,
                     nbBudgetsRattaches: actuelle.demandesBudget.length,
                 });
@@ -277,6 +317,17 @@ export async function PATCH(
             data: {
                 ...data,
                 ...(proformaChange ? { proformas: { deleteMany: {}, create: proformaVisee ? [{ invoiceId: proformaVisee }] : [] } } : {}),
+                // Nouvelle répartition des produits entre les lignes de budget.
+                ...(ligneChange && lignesBudget
+                    ? {
+                          lignes: {
+                              update: actuelle.lignes.map((l, i) => ({
+                                  where: { id: l.id },
+                                  data: { budgets: { deleteMany: {}, create: lignesBudget.parProduit[i] } },
+                              })),
+                          },
+                      }
+                    : {}),
             },
             include: commandeInclude,
         });
@@ -343,12 +394,6 @@ export async function PUT(
             return NextResponse.json({ error: UNE_SEULE_PROFORMA }, { status: 400 });
         }
         const ligneVisee = validatedData.ligneBudgetId !== undefined ? validatedData.ligneBudgetId : commandeActuelle.ligneBudgetId;
-        // Un brouillon corrigé suit le circuit : campagne (proforma, et ligne de son budget s'il existe)
-        // ou hors campagne (ligne d'un budget mensuel ou ponctuel) — jamais lié à rien.
-        const refusLigne = await refusRattachementCommande(prisma, { ligneBudgetId: ligneVisee, proformaId: validatedData.proformaIds[0] });
-        if (refusLigne) {
-            return NextResponse.json({ error: refusLigne }, { status: 400 });
-        }
 
         if (validatedData.proformaIds.length > 0) {
             const proformasValides = await prisma.invoice.findMany({
@@ -395,6 +440,25 @@ export async function PUT(
             designation: produitsMap.get(l.produitFournisseurId) || "Produit inconnu",
         }));
 
+        // Lignes de budget de chaque produit (répartition saisie, sinon la ligne du bon).
+        const lignesBudget = lignesBudgetDuBon(
+            ligneVisee,
+            lignesFinales.map((l, i) => ({ designation: l.designation, prixTotal: l.prixTotal, budgets: validatedData.lignes[i].budgets }))
+        );
+        if (lignesBudget.erreur) {
+            return NextResponse.json({ error: lignesBudget.erreur }, { status: 400 });
+        }
+        // Un brouillon corrigé suit le circuit : campagne (proforma, et ligne de son budget s'il existe)
+        // ou hors campagne (ligne d'un budget mensuel ou ponctuel) — jamais lié à rien. Plusieurs lignes :
+        // toutes du même budget.
+        const refusLigne = await refusRattachementLignesCommande(prisma, {
+            ligneBudgetIds: lignesBudget.parProduit.flat().map((b) => b.ligneBudgetId),
+            proformaId: validatedData.proformaIds[0],
+        });
+        if (refusLigne) {
+            return NextResponse.json({ error: refusLigne }, { status: 400 });
+        }
+
         const { tva, totalTTC, montantAib, montantNet } = computeTotaux(
             totalHT,
             validatedData.appliquerTva,
@@ -402,7 +466,10 @@ export async function PUT(
         );
 
         // Ligne de budget accordée : contrôle de l'engagement, et le brouillon est validé d'office.
-        const auto = await validationAutomatiqueCommande(prisma, { ligneBudgetId: ligneVisee, montantNet, commandeIdExclu: commandeId });
+        const auto = await validationAutomatiqueCommande(prisma, {
+            lignes: montantsParLigneBudget(montantNet, lignesFinales.map((l, i) => ({ prixTotal: l.prixTotal, budgets: lignesBudget.parProduit[i] }))),
+            commandeIdExclu: commandeId,
+        });
         if (auto.refus) {
             return NextResponse.json({ error: auto.refus }, { status: 400 });
         }
@@ -415,7 +482,7 @@ export async function PUT(
                 where: { id: commandeId },
                 data: {
                     dateCommande: validatedData.dateCommande || undefined,
-                    ...(validatedData.ligneBudgetId !== undefined ? { ligneBudgetId: validatedData.ligneBudgetId } : {}),
+                    ligneBudgetId: lignesBudget.principale,
                     ...(auto.valider ? { statut: StatutCommandeFournisseur.VALIDEE } : {}),
                     totalHT,
                     appliquerTva: validatedData.appliquerTva,
@@ -424,7 +491,7 @@ export async function PUT(
                     montantAib,
                     totalTTC,
                     montantNet,
-                    lignes: { create: lignesFinales },
+                    lignes: { create: lignesFinales.map((l, i) => ({ ...l, budgets: { create: lignesBudget.parProduit[i] } })) },
                     proformas: {
                         create: validatedData.proformaIds.map((invoiceId) => ({ invoiceId })),
                     },

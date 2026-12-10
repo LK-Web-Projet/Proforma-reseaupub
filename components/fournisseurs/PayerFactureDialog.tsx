@@ -28,6 +28,11 @@ interface InfosPaiement {
    */
   mode?: 'BUDGET' | 'PROFORMA' | 'CAISSE';
   proforma?: { id: string; numero: string } | null;
+  /**
+   * Bon réparti sur plusieurs lignes de budget : chacune paie sa part (une dépense par ligne, au
+   * prorata du reste de sa part). Vide sinon.
+   */
+  lignesBon?: { id: string; designation: string; budgetNumero: string; partBon: number; resteBon: number; resteLigne: number }[];
   blocages: string[];
   peutPayer: boolean;
 }
@@ -177,7 +182,26 @@ export function PayerFactureDialog({
                   <span className="text-muted-foreground">Bon de commande</span> {infos.commande.numero} ({fcfa(infos.commande.montantNet)})
                 </p>
               )}
-              {infos.ligne && (
+              {infos.ligne && (infos.lignesBon?.length ?? 0) > 1 && (
+                <div>
+                  <p>
+                    <span className="text-muted-foreground">Lignes de budget</span>{' '}
+                    <Link href={`/budget/demandes/${infos.ligne.budgetId}`} className="text-primary hover:underline">
+                      budget {infos.ligne.budgetNumero}
+                    </Link>{' '}
+                    — le bon est réparti, chaque ligne paie sa part :
+                  </p>
+                  <ul className="mt-1 space-y-0.5 text-xs">
+                    {infos.lignesBon!.map((l) => (
+                      <li key={l.id}>
+                        <span className="font-medium">{l.designation}</span> : reste de sa part {fcfa(l.resteBon)}
+                        <span className="text-muted-foreground"> (part {fcfa(l.partBon)} · reste sur la ligne {fcfa(l.resteLigne)})</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {infos.ligne && (infos.lignesBon?.length ?? 0) <= 1 && (
                 <p>
                   <span className="text-muted-foreground">Ligne de budget</span>{' '}
                   <Link href={`/budget/demandes/${infos.ligne.budgetId}`} className="text-primary hover:underline">
@@ -192,7 +216,15 @@ export function PayerFactureDialog({
                   <p className="font-semibold">Ce paiement va :</p>
                   <ul className="list-disc pl-4">
                     <li>sortir {infos.reste > 0 ? fcfa(infos.reste) : "l'argent"} de la caisse choisie ;</li>
-                    {infos.mode === 'BUDGET' && infos.ligne && <li>le retirer de la ligne « {infos.ligne.designation} » du budget {infos.ligne.budgetNumero} ;</li>}
+                    {infos.mode === 'BUDGET' && infos.ligne && (infos.lignesBon?.length ?? 0) > 1 && (
+                      <li>
+                        le répartir entre les {infos.lignesBon!.length} lignes du budget {infos.ligne.budgetNumero} (une dépense par ligne, pour le reste de
+                        sa part) ;
+                      </li>
+                    )}
+                    {infos.mode === 'BUDGET' && infos.ligne && (infos.lignesBon?.length ?? 0) <= 1 && (
+                      <li>le retirer de la ligne « {infos.ligne.designation} » du budget {infos.ligne.budgetNumero} ;</li>
+                    )}
                     {infos.mode === 'BUDGET' && infos.ligne?.proformas && infos.ligne.proformas.length > 0 && (
                       <li>l&apos;enregistrer en dépense sur la proforma {infos.ligne.proformas.join(', ')} ;</li>
                     )}

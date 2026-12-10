@@ -582,8 +582,10 @@ model CommandeFournisseur {
   lignes         LigneCommandeFournisseur[]
   demandesBudget DemandeBudget[]
   proformas      CommandeFournisseurProforma[]
-  // Ligne de budget qui finance ce bon de commande (procédure, section 4 : « les bons de commande
-  // sont émis à partir du budget »). Les avances et le solde sont des dépenses de cette ligne.
+  // Ligne de budget PRINCIPALE du bon (procédure, section 4 : « les bons de commande sont émis à
+  // partir du budget ») : null = bon sans budget. Depuis le 2026-12-10, la ligne qui finance chaque
+  // produit est sur LigneCommandeFournisseur.ligneBudgetId (toutes du même budget) ; celle-ci est
+  // celle du premier produit, pour l'affichage et la règle « bon sur budget ».
   ligneBudgetId  String?
   ligneBudget    DemandeBudgetLigne?           @relation(fields: [ligneBudgetId], references: [id])
   documents      CommandeFournisseurDocument[]
@@ -643,6 +645,24 @@ model LigneCommandeFournisseur {
   commande             CommandeFournisseur  @relation(fields: [commandeId], references: [id], onDelete: Cascade)
   produitFournisseur   ProduitFournisseur   @relation(fields: [produitFournisseurId], references: [id])
   imputations          ImputationCommande[]
+  // Lignes de budget qui financent ce produit, avec le montant H.T. pris sur chacune (règle du
+  // 2026-12-10). Aucune : bon sans budget, ou produit enregistré avant (financé par la ligne du bon).
+  budgets              LigneCommandeBudget[]
+}
+
+// Répartition d'un produit de bon de commande entre des lignes d'un MÊME budget : part H.T. du produit
+// financée par chaque ligne (somme = prix total du produit). La part nette (TVA, AIB) suit au prorata.
+// Les avances et le solde sont imputés part par part : chaque ligne de budget ne paie que ses parts.
+model LigneCommandeBudget {
+  id              String                   @id @default(uuid())
+  ligneCommandeId String
+  ligneBudgetId   String
+  montantHT       Decimal                  @db.Decimal(12, 2)
+  ligneCommande   LigneCommandeFournisseur @relation(fields: [ligneCommandeId], references: [id], onDelete: Cascade)
+  ligneBudget     DemandeBudgetLigne       @relation(fields: [ligneBudgetId], references: [id])
+
+  @@unique([ligneCommandeId, ligneBudgetId])
+  @@index([ligneBudgetId])
 }
 
 enum PaiementType {
@@ -973,6 +993,10 @@ model DemandeBudgetLigne {
   ajouteeParNom        String?
   ajouteeAt            DateTime                  @default(now())
   commandes            CommandeFournisseur[]
+  // Parts de produits de bons de commande financées par cette ligne (répartition d'un bon sur
+  // plusieurs lignes d'un même budget), et paiements imputés à ces parts.
+  partsCommandes       LigneCommandeBudget[]
+  imputationsCommande  ImputationCommande[]
   facturesPrestataires FactureFournisseur[]
   documents            DemandeBudgetAttachment[]
   // Ligne ajoutée après la soumission, à la suite d'une demande acceptée.
@@ -1221,9 +1245,13 @@ model ImputationCommande {
   factureFournisseurId String?
   annuleeAt            DateTime?
   createdAt            DateTime                 @default(now())
+  // Ligne de budget payée (part du produit sur cette ligne). Null : bon sans budget, ou ancien
+  // paiement — compté sur la ligne du produit (celle du bon).
+  ligneBudgetId        String?
   commande             CommandeFournisseur      @relation(fields: [commandeId], references: [id], onDelete: Cascade)
   ligneCommande        LigneCommandeFournisseur @relation(fields: [ligneCommandeId], references: [id], onDelete: Cascade)
   cashJournalEntry     CashJournal              @relation(fields: [cashJournalEntryId], references: [id])
+  ligneBudget          DemandeBudgetLigne?      @relation(fields: [ligneBudgetId], references: [id])
 
   @@index([commandeId])
   @@index([cashJournalEntryId])

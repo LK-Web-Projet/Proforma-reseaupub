@@ -161,3 +161,147 @@ export function repartirAuProrata(montant: number, parts: LigneCommandePart[]): 
     return { ligneCommandeId: p.id, montant: m };
   });
 }
+
+// ── Lignes de budget d'un bon de commande ──────────────────────────────────────────────────────
+// Règle du 2026-12-10 : un bon peut être réparti sur plusieurs lignes d'un MÊME budget, un même
+// produit aussi (part H.T. de chaque produit sur chaque ligne). Une « part » = un produit × une ligne
+// de budget. Sa part nette = montant net × part H.T. / total H.T. (TVA et AIB au même prorata, la
+// dernière part absorbe l'arrondi). Le payé d'une part vient des imputations de ce produit sur cette
+// ligne (ancien paiement sans ligne : compté sur la première ligne du produit).
+
+type Nombre = number | string | { toString(): string };
+
+export interface PartBudgetCommande {
+  ligneCommandeId: string;
+  designation: string;
+  /** Ligne de budget de la part (null : bon sans budget). */
+  ligneBudgetId: string | null;
+  part: number;
+  paye: number;
+  reste: number;
+}
+
+export function partsBudgetCommande(c: {
+  montantNet: Nombre;
+  totalHT: Nombre;
+  /** Ligne du bon : finance les produits sans répartition (bon sans budget : null). */
+  ligneBudgetId: string | null;
+  lignes: { id: string; designation: string; prixTotal: Nombre; budgets?: { ligneBudgetId: string; montantHT: Nombre }[] }[];
+  imputations: { ligneCommandeId: string; ligneBudgetId?: string | null; montant: Nombre; annuleeAt?: Date | string | null }[];
+}): PartBudgetCommande[] {
+  const net = Number(c.montantNet);
+  const ht = Number(c.totalHT);
+  const unites = [...c.lignes]
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .flatMap((l) => {
+      const budgets = l.budgets && l.budgets.length > 0 ? l.budgets : [{ ligneBudgetId: c.ligneBudgetId, montantHT: l.prixTotal }];
+      return budgets.map((b, k) => ({ l, ligneBudgetId: b.ligneBudgetId, ht: Number(b.montantHT), premiere: k === 0 }));
+    });
+  let cumul = 0;
+  return unites.map((u, i) => {
+    const derniere = i === unites.length - 1;
+    const part = derniere ? arrondi(net - cumul) : arrondi(ht > 0 ? (net * u.ht) / ht : net / unites.length);
+    cumul += part;
+    const paye = c.imputations
+      .filter((x) => !x.annuleeAt && x.ligneCommandeId === u.l.id && (x.ligneBudgetId ? x.ligneBudgetId === u.ligneBudgetId : u.premiere))
+      .reduce((s, x) => s + Number(x.montant), 0);
+    return { ligneCommandeId: u.l.id, designation: u.l.designation, ligneBudgetId: u.ligneBudgetId, part, paye: arrondi(paye), reste: arrondi(part - paye) };
+  });
+}
+
+export interface PartLigneBudget {
+  ligneBudgetId: string;
+  part: number;
+  paye: number;
+  reste: number;
+  parts: PartBudgetCommande[];
+}
+
+/** Parts du bon regroupées par ligne de budget (ordre de première apparition). Parts sans ligne ignorées. */
+export function partsParLigneBudget(parts: PartBudgetCommande[]): PartLigneBudget[] {
+  const map = new Map<string, PartLigneBudget>();
+  for (const p of parts) {
+    if (!p.ligneBudgetId) continue;
+    const g = map.get(p.ligneBudgetId) ?? { ligneBudgetId: p.ligneBudgetId, part: 0, paye: 0, reste: 0, parts: [] };
+    g.part = arrondi(g.part + p.part);
+    g.paye = arrondi(g.paye + p.paye);
+    g.reste = arrondi(g.reste + p.reste);
+    g.parts.push(p);
+    map.set(p.ligneBudgetId, g);
+  }
+  return [...map.values()];
+}
+
+/**
+ * Montant net d'un futur bon par ligne de budget, avant son enregistrement (contrôle de ce qui reste à
+ * engager). Les produits reçoivent un identifiant d'ordre (ordre de saisie).
+ */
+export function montantsParLigneBudget(
+  montantNet: number,
+  lignes: { prixTotal: number; budgets: { ligneBudgetId: string; montantHT: number }[] }[]
+): { ligneBudgetId: string; montant: number }[] {
+  const totalHT = lignes.reduce((s, l) => s + l.prixTotal, 0);
+  const parts = partsBudgetCommande({
+    montantNet,
+    totalHT,
+    ligneBudgetId: null,
+    lignes: lignes.map((l, i) => ({ id: String(i).padStart(6, "0"), designation: "", prixTotal: l.prixTotal, budgets: l.budgets })),
+    imputations: [],
+  });
+  return partsParLigneBudget(parts).map((g) => ({ ligneBudgetId: g.ligneBudgetId, montant: g.part }));
+}
+
+/**
+ * Répartit un paiement entre des parts, au prorata de leur reste (une part soldée ne reçoit rien). La
+ * dernière servie absorbe l'arrondi : la somme est exacte.
+ */
+function repartirSurRestes<T extends { reste: number }>(montant: number, items: T[]): { item: T; montant: number }[] {
+  const servis = items.filter((p) => p.reste > 0.004);
+  const resteTotal = servis.reduce((s, p) => s + p.reste, 0);
+  if (servis.length === 0 || resteTotal <= 0) return [];
+  let cumul = 0;
+  return servis
+    .map((p, i) => {
+      const m = i === servis.length - 1 ? arrondi(montant - cumul) : arrondi((montant * p.reste) / resteTotal);
+      cumul += m;
+      return { item: p, montant: m };
+    })
+    .filter((r) => r.montant > 0.004);
+}
+
+/** Paiement réparti sur des parts (produit × ligne de budget) : une imputation par part servie. */
+export function repartirSurParts(
+  montant: number,
+  parts: PartBudgetCommande[]
+): { ligneCommandeId: string; ligneBudgetId: string | null; montant: number }[] {
+  return repartirSurRestes(montant, parts).map((r) => ({ ligneCommandeId: r.item.ligneCommandeId, ligneBudgetId: r.item.ligneBudgetId, montant: r.montant }));
+}
+
+/** Paiement « tout le bon » réparti entre ses lignes de budget, au prorata de leur reste. */
+export function repartirParLigneBudget(montant: number, groupes: PartLigneBudget[]): { ligneBudgetId: string; montant: number }[] {
+  return repartirSurRestes(montant, groupes).map((r) => ({ ligneBudgetId: r.item.ligneBudgetId, montant: r.montant }));
+}
+
+/**
+ * Bons de commande d'une ligne de budget (fiche budget, choix de ligne d'une dépense) : ceux dont une
+ * part est financée par la ligne, plus les anciens bons entiers sur la ligne, sans doublon. Chacun avec
+ * sa part sur CETTE ligne (`partLigne`, `resteLigne`) et `plusieursLignes` s'il est réparti.
+ */
+export function commandesDeLaLigne<
+  C extends {
+    id: string;
+    montantNet: Nombre;
+    totalHT: Nombre;
+    ligneBudgetId: string | null;
+    lignes: { id: string; designation: string; prixTotal: Nombre; budgets?: { ligneBudgetId: string; montantHT: Nombre }[] }[];
+    imputations: { ligneCommandeId: string; ligneBudgetId?: string | null; montant: Nombre; annuleeAt?: Date | string | null }[];
+  },
+>(ligneId: string, commandes: C[]): (C & { partLigne: number; resteLigne: number; plusieursLignes: boolean })[] {
+  const vus = new Map<string, C>();
+  for (const c of commandes) if (!vus.has(c.id)) vus.set(c.id, c);
+  return [...vus.values()].map((c) => {
+    const groupes = partsParLigneBudget(partsBudgetCommande(c));
+    const g = groupes.find((x) => x.ligneBudgetId === ligneId);
+    return { ...c, partLigne: g?.part ?? 0, resteLigne: Math.max(g?.reste ?? 0, 0), plusieursLignes: groupes.length > 1 };
+  });
+}

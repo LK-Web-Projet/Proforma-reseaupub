@@ -41,6 +41,10 @@ export interface CommandeDeLigne {
   depenses: { montant: number | string; annuleeAt: string | null }[];
   lignes: { id: string; designation: string; prixTotal: number | string }[];
   imputations: { ligneCommandeId: string; montant: number | string; annuleeAt: string | null }[];
+  /** Part du bon financée par CETTE ligne de budget (bon réparti sur plusieurs lignes : plusieursLignes). */
+  partLigne?: number;
+  resteLigne?: number;
+  plusieursLignes?: boolean;
 }
 
 export interface BudgetDepenseDialogLigne {

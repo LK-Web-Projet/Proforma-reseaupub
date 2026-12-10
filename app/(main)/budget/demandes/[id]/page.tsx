@@ -1067,9 +1067,9 @@ export default function DemandeBudgetDetailPage() {
                               <Badge
                                 variant="outline"
                                 className={cn('h-5 px-1.5 text-[10px] font-normal hover:bg-muted', liasse.complete ? 'border-green-300 text-green-700' : 'border-amber-300 text-amber-800')}
-                                title={liasse.complete ? 'Liasse complète' : `Liasse incomplète : ${liasse.manquantes.join(', ')}`}
+                                title={`${c.plusieursLignes ? 'Bon réparti sur plusieurs lignes de ce budget. ' : ''}${liasse.complete ? 'Liasse complète' : `Liasse incomplète : ${liasse.manquantes.join(', ')}`}`}
                               >
-                                {c.numero} · {c.fournisseur.entreprise} · liasse {liasse.nbPieces}/4
+                                {c.numero} · {c.fournisseur.entreprise}{c.plusieursLignes && c.partLigne !== undefined ? ` · part de la ligne ${formatMontant(c.partLigne)}` : ''} · liasse {liasse.nbPieces}/4
                               </Badge>
                             </Link>
                           );

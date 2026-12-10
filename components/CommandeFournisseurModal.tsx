@@ -28,7 +28,13 @@ import {
 import { FournisseurCombobox, Fournisseur } from '@/components/FournisseurCombobox';
 import { FournisseurModal } from '@/components/FournisseurModal';
 import type { InvoiceOption } from '@/components/InvoiceCombobox';
-import { RattachementCommandeField, rattachementInitial, type RattachementCommande } from '@/components/fournisseurs/RattachementCommandeField';
+import {
+  RattachementCommandeField,
+  rattachementInitial,
+  repartitionAEnvoyer,
+  type RattachementCommande,
+  type RepartitionBudget,
+} from '@/components/fournisseurs/RattachementCommandeField';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { Plus, Trash2 } from 'lucide-react';
@@ -46,6 +52,8 @@ interface LigneCommande {
   hauteur?: number;
   prixUnitaire: number;
   typeUnite: string;
+  // Répartition du produit entre plusieurs lignes du budget (absente : tout sur la ligne du bon).
+  budgets?: RepartitionBudget[];
 }
 
 interface CommandeFournisseurModalProps {
@@ -206,6 +214,7 @@ export function CommandeFournisseurModal({
           largeur: l.largeur ? Number(l.largeur) : undefined,
           hauteur: l.hauteur ? Number(l.hauteur) : undefined,
           prixUnitaire: Number(l.prixUnitaire),
+          budgets: ligneBudgetId ? repartitionAEnvoyer(l.budgets, ligneBudgetId) : undefined,
         })),
         appliquerTva,
         appliquerAib,
@@ -276,6 +285,8 @@ export function CommandeFournisseurModal({
               onChange={setRattachement}
               invoices={invoices}
               montantNet={montantNet}
+              produits={lignes.map((l) => ({ designation: l.designation, montantHT: calculateTotalLigne(l), budgets: l.budgets }))}
+              onRepartitionProduit={(index, budgets) => setLignes((prev) => prev.map((l, i) => (i === index ? { ...l, budgets } : l)))}
               onEtat={setErreurRattachement}
             />
 

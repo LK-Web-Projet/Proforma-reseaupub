@@ -316,7 +316,9 @@ export async function enregistrerDepense(tx: Db, e: EntreeDepense) {
       nature,
       factureFournisseurId: paiementCommande.facture?.id ?? null,
     });
-    if (paiementCommande.facture) {
+    // Facture « payée » quand le bon est entièrement payé : un bon réparti sur plusieurs lignes de
+    // budget se solde en une dépense par ligne, la facture attend la dernière.
+    if (paiementCommande.facture && paiementCommande.soldeBon) {
       await tx.factureFournisseur.update({
         where: { id: paiementCommande.facture.id },
         // Solde sans dépense de budget (bon sans ligne) : la facture garde l'écriture de caisse.

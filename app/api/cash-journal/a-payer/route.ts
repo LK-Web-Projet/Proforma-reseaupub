@@ -11,9 +11,16 @@ import { getDelaisPaiement } from "@/lib/retardPaiementServeur";
  *   (ligne de budget du bon ou de la facture, campagne sans budget, ou caisse seule) ;
  * - `avances` : bons de commande validés, financés par une ligne de budget, scan signé joint, qui ont
  *   encore un reste à payer (une avance est possible).
+ * Bon réparti sur plusieurs lignes de budget : toutes ses lignes sont nommées (le paiement est réparti).
  * Le paiement lui-même passe par les routes habituelles (« Appliquer le paiement », « Verser une
  * avance »), qui refont tous les contrôles. Réservé au comptable (droit « Enregistrer les dépenses de budget »).
  */
+/** Lignes de budget d'un bon (toutes, s'il est réparti sur plusieurs), sinon la ligne du bon. */
+function nomsLignes(lignes: { budgets: { ligneBudget: { designation: string } }[] }[], defaut: string) {
+  const noms = [...new Set(lignes.flatMap((l) => l.budgets.map((b) => b.ligneBudget.designation)))];
+  return noms.length > 1 ? noms.join(" + ") : defaut;
+}
+
 export async function GET() {
   const caps = await requireBudgetUser();
   if (caps instanceof NextResponse) return caps;
@@ -41,6 +48,7 @@ export async function GET() {
               montantNet: true,
               imputations: { select: { montant: true, annuleeAt: true } },
               ligneBudget: { select: { designation: true, categorie: true, demandeBudget: { select: { id: true, numero: true } } } },
+              lignes: { select: { budgets: { select: { ligneBudget: { select: { designation: true } } } } } },
               proformas: { select: { invoice: { select: { id: true, numero: true } } } },
             },
           },
@@ -57,6 +65,7 @@ export async function GET() {
           documents: { select: { kind: true } },
           imputations: { select: { montant: true, annuleeAt: true } },
           ligneBudget: { select: { designation: true, demandeBudget: { select: { id: true, numero: true } } } },
+          lignes: { select: { budgets: { select: { ligneBudget: { select: { designation: true } } } } } },
         },
       }),
       getDelaisPaiement(),
@@ -78,7 +87,13 @@ export async function GET() {
           fournisseur: f.fournisseur,
           commande: f.commande ? { id: f.commande.id, numero: f.commande.numero } : null,
           rattachement: ligne
-            ? { type: "BUDGET" as const, budgetId: ligne.demandeBudget.id, budgetNumero: ligne.demandeBudget.numero, ligne: ligne.designation, categorie: ligne.categorie }
+            ? {
+                type: "BUDGET" as const,
+                budgetId: ligne.demandeBudget.id,
+                budgetNumero: ligne.demandeBudget.numero,
+                ligne: f.commande ? nomsLignes(f.commande.lignes, ligne.designation) : ligne.designation,
+                categorie: ligne.categorie,
+              }
             : proforma
               ? { type: "PROFORMA" as const, proformaId: proforma.id, proformaNumero: proforma.numero }
               : { type: "CAISSE" as const },
@@ -97,7 +112,7 @@ export async function GET() {
         bcSigne: etatLiasse(c.documents).bcSigne,
         budgetId: c.ligneBudget!.demandeBudget.id,
         budgetNumero: c.ligneBudget!.demandeBudget.numero,
-        ligne: c.ligneBudget!.designation,
+        ligne: nomsLignes(c.lignes, c.ligneBudget!.designation),
       }))
       .filter((c) => c.reste > 0.004);
 
