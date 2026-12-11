@@ -25,6 +25,22 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-11 — Bon de commande : colonne « Ligne de budget » dans le tableau des produits
+
+**Demande / Contexte**
+À la création d'un bon, l'utilisateur ne voyait pas où lier une ligne du bon à une ligne de budget. Deux causes : la répartition n'apparaissait qu'au-dessus du tableau des produits, après le choix de la ligne du bon ; et ce choix grisait toute ligne dont le reste était inférieur au bon entier — avec trois petites lignes, aucune n'était choisissable, donc la répartition ne s'affichait jamais.
+
+**Modifications apportées**
+- `components/fournisseurs/RattachementCommandeField.tsx` : la « Ligne de budget du bon » n'est plus grisée selon le total du bon (le contrôle se fait ligne par ligne, avec le nom de la ligne qui dépasse) ; message expliquant où répartir ; récapitulatif « montant net du bon par ligne » ; nouveau composant `LigneBudgetProduitCell` (une ligne du budget par produit, ou « Répartir sur plusieurs lignes… » avec montants H.T., reste à répartir) ; `budgetsEffectifs` / `repartitionAEnvoyer` (un produit sur une seule autre ligne : tout son montant, qui suit son prix).
+- `NewCommandeForm.tsx`, `CommandeFournisseurModal.tsx`, `EditCommandeFournisseurModal.tsx` : colonne **« Ligne de budget »** dans le tableau des produits, affichée dès que la ligne du bon est choisie.
+- `RattachementCommandeDialog.tsx` (fiche du bon) : liste « Ligne de budget de chaque produit » avec le même sélecteur.
+
+**Erreurs rencontrées & solutions**
+- Lignes grisées selon le total du bon → retiré : seule la part de chaque ligne compte.
+
+**À tester / points d'attention**
+- Créer un bon avec trois produits, chacun sur une ligne différente du même budget, puis un produit réparti sur deux lignes ; vérifier les messages de dépassement et la fiche du bon.
+
 ## 2026-12-10 — Bon de commande réparti sur plusieurs lignes d'un même budget (y compris une même ligne du bon)
 
 **Demande / Contexte**
