@@ -24,9 +24,11 @@ import { ProduitFournisseur } from "@prisma/client";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import type { InvoiceOption } from "@/components/InvoiceCombobox";
+import type { LigneBudgetCommandeOption } from "@/components/fournisseurs/LigneBudgetCommandeField";
 import {
     RattachementCommandeField,
     rattachementInitial,
+    LigneBudgetProduitCell,
     repartitionAEnvoyer,
     type RattachementCommande,
     type RepartitionBudget,
@@ -68,6 +70,8 @@ export default function NewCommandeForm({ fournisseurId, onSuccess, onCancel }: 
     // (budget mensuel, ponctuel… et sa ligne). Voir RattachementCommandeField.
     const [rattachement, setRattachement] = useState<RattachementCommande>(rattachementInitial());
     const [erreurRattachement, setErreurRattachement] = useState<string | null>(null);
+    // Lignes du budget du bon, proposées pour chaque produit (colonne « Ligne de budget »).
+    const [lignesBudgetBon, setLignesBudgetBon] = useState<{ lignes: LigneBudgetCommandeOption[]; ligneDuBon: string }>({ lignes: [], ligneDuBon: '' });
     const { proformaId, ligneBudgetId } = rattachement;
 
     // Charger le catalogue
@@ -193,7 +197,7 @@ export default function NewCommandeForm({ fournisseurId, onSuccess, onCancel }: 
                     largeur: l.largeur ? Number(l.largeur) : undefined,
                     hauteur: l.hauteur ? Number(l.hauteur) : undefined,
                     prixUnitaire: Number(l.prixUnitaire),
-                    budgets: ligneBudgetId ? repartitionAEnvoyer(l.budgets, ligneBudgetId) : undefined,
+                    budgets: ligneBudgetId ? repartitionAEnvoyer(l.budgets, ligneBudgetId, calculateTotalLine(l)) : undefined,
                 })),
                 appliquerTva,
                 appliquerAib,
@@ -242,6 +246,7 @@ export default function NewCommandeForm({ fournisseurId, onSuccess, onCancel }: 
                 onEtat={setErreurRattachement}
                 produits={lignes.map((l) => ({ designation: l.designation, montantHT: calculateTotalLine(l), budgets: l.budgets }))}
                 onRepartitionProduit={(index, budgets) => setLignes((prev) => prev.map((l, i) => (i === index ? { ...l, budgets } : l)))}
+                onLignesBudget={setLignesBudgetBon}
             />
 
             <div className="rounded-md border">
@@ -253,6 +258,7 @@ export default function NewCommandeForm({ fournisseurId, onSuccess, onCancel }: 
                             <TableHead className="w-[10%]">Surface (m²)</TableHead>
                             <TableHead className="w-[9%]">Qté</TableHead>
                             <TableHead className="w-[13%]">P.U.</TableHead>
+                            {lignesBudgetBon.ligneDuBon && <TableHead className="w-[22%]">Ligne de budget</TableHead>}
                             <TableHead className="w-[14%] text-right">Total</TableHead>
                             <TableHead className="w-[5%]"></TableHead>
                         </TableRow>
@@ -331,6 +337,17 @@ export default function NewCommandeForm({ fournisseurId, onSuccess, onCancel }: 
                                         className="h-9"
                                     />
                                 </TableCell>
+                                {lignesBudgetBon.ligneDuBon && (
+                                  <TableCell>
+                                    <LigneBudgetProduitCell
+                                      lignes={lignesBudgetBon.lignes}
+                                      ligneDuBon={lignesBudgetBon.ligneDuBon}
+                                      montantHT={calculateTotalLine(ligne)}
+                                      budgets={ligne.budgets}
+                                      onChange={(budgets) => setLignes((prev) => prev.map((l, i) => (i === index ? { ...l, budgets } : l)))}
+                                    />
+                                  </TableCell>
+                                )}
                                 <TableCell className="text-right font-medium">
                                     {new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'XOF' }).format(calculateTotalLine(ligne))}
                                 </TableCell>

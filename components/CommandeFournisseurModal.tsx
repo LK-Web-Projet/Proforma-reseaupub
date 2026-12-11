@@ -28,9 +28,11 @@ import {
 import { FournisseurCombobox, Fournisseur } from '@/components/FournisseurCombobox';
 import { FournisseurModal } from '@/components/FournisseurModal';
 import type { InvoiceOption } from '@/components/InvoiceCombobox';
+import type { LigneBudgetCommandeOption } from '@/components/fournisseurs/LigneBudgetCommandeField';
 import {
   RattachementCommandeField,
   rattachementInitial,
+  LigneBudgetProduitCell,
   repartitionAEnvoyer,
   type RattachementCommande,
   type RepartitionBudget,
@@ -88,6 +90,8 @@ export function CommandeFournisseurModal({
   // (budget mensuel, ponctuel… et sa ligne). Voir RattachementCommandeField.
   const [rattachement, setRattachement] = useState<RattachementCommande>(rattachementInitial());
   const [erreurRattachement, setErreurRattachement] = useState<string | null>(null);
+  // Lignes du budget du bon, proposées pour chaque produit (colonne « Ligne de budget »).
+  const [lignesBudgetBon, setLignesBudgetBon] = useState<{ lignes: LigneBudgetCommandeOption[]; ligneDuBon: string }>({ lignes: [], ligneDuBon: '' });
   const { proformaId, ligneBudgetId } = rattachement;
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isFournisseurModalOpen, setIsFournisseurModalOpen] = useState(false);
@@ -214,7 +218,7 @@ export function CommandeFournisseurModal({
           largeur: l.largeur ? Number(l.largeur) : undefined,
           hauteur: l.hauteur ? Number(l.hauteur) : undefined,
           prixUnitaire: Number(l.prixUnitaire),
-          budgets: ligneBudgetId ? repartitionAEnvoyer(l.budgets, ligneBudgetId) : undefined,
+          budgets: ligneBudgetId ? repartitionAEnvoyer(l.budgets, ligneBudgetId, calculateTotalLigne(l)) : undefined,
         })),
         appliquerTva,
         appliquerAib,
@@ -287,6 +291,7 @@ export function CommandeFournisseurModal({
               montantNet={montantNet}
               produits={lignes.map((l) => ({ designation: l.designation, montantHT: calculateTotalLigne(l), budgets: l.budgets }))}
               onRepartitionProduit={(index, budgets) => setLignes((prev) => prev.map((l, i) => (i === index ? { ...l, budgets } : l)))}
+              onLignesBudget={setLignesBudgetBon}
               onEtat={setErreurRattachement}
             />
 
@@ -312,6 +317,7 @@ export function CommandeFournisseurModal({
                         <TableHead className="w-[10%]">Surface (m²)</TableHead>
                         <TableHead className="w-[9%]">Qté</TableHead>
                         <TableHead className="w-[13%]">P.U.</TableHead>
+                        {lignesBudgetBon.ligneDuBon && <TableHead className="w-[22%]">Ligne de budget</TableHead>}
                         <TableHead className="w-[14%] text-right">Total</TableHead>
                         <TableHead className="w-[5%]"></TableHead>
                       </TableRow>
@@ -319,7 +325,7 @@ export function CommandeFournisseurModal({
                     <TableBody>
                       {lignes.length === 0 ? (
                         <TableRow>
-                          <TableCell colSpan={7} className="text-center h-16 text-muted-foreground">
+                          <TableCell colSpan={lignesBudgetBon.ligneDuBon ? 8 : 7} className="text-center h-16 text-muted-foreground">
                             Aucune ligne. Cliquez sur &quot;Ajouter une ligne&quot;.
                           </TableCell>
                         </TableRow>
@@ -392,6 +398,17 @@ export function CommandeFournisseurModal({
                                 className="h-9"
                               />
                             </TableCell>
+                            {lignesBudgetBon.ligneDuBon && (
+                              <TableCell>
+                                <LigneBudgetProduitCell
+                                  lignes={lignesBudgetBon.lignes}
+                                  ligneDuBon={lignesBudgetBon.ligneDuBon}
+                                  montantHT={calculateTotalLigne(ligne)}
+                                  budgets={ligne.budgets}
+                                  onChange={(budgets) => setLignes((prev) => prev.map((l, i) => (i === index ? { ...l, budgets } : l)))}
+                                />
+                              </TableCell>
+                            )}
                             <TableCell className="text-right font-medium whitespace-nowrap">
                               {formatMontant(calculateTotalLigne(ligne))}
                             </TableCell>

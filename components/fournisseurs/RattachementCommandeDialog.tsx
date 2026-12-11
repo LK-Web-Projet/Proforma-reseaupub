@@ -5,7 +5,9 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import type { InvoiceOption } from '@/components/InvoiceCombobox';
+import type { LigneBudgetCommandeOption } from '@/components/fournisseurs/LigneBudgetCommandeField';
 import {
+  LigneBudgetProduitCell,
   RattachementCommandeField,
   rattachementInitial,
   repartitionAEnvoyer,
@@ -49,6 +51,8 @@ export function RattachementCommandeDialog({
   // Répartition de chaque produit entre lignes de budget (absente : tout sur la ligne du bon).
   const [repartitions, setRepartitions] = useState<(RepartitionBudget[] | undefined)[]>([]);
   const lignesBon = commande.lignes ?? [];
+  const [lignesBudgetBon, setLignesBudgetBon] = useState<{ lignes: LigneBudgetCommandeOption[]; ligneDuBon: string }>({ lignes: [], ligneDuBon: '' });
+  const fcfa = (n: number) => `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(n)} F`;
 
   useEffect(() => {
     if (!open) return;
@@ -72,7 +76,7 @@ export function RattachementCommandeDialog({
           ligneBudgetId: rattachement.ligneBudgetId || null,
           repartition: rattachement.ligneBudgetId
             ? lignesBon
-                .map((l, i) => ({ ligneCommandeId: l.id, budgets: repartitionAEnvoyer(repartitions[i], rattachement.ligneBudgetId) }))
+                .map((l, i) => ({ ligneCommandeId: l.id, budgets: repartitionAEnvoyer(repartitions[i], rattachement.ligneBudgetId, Number(l.prixTotal)) }))
                 .filter((r) => r.budgets)
             : [],
         }),
@@ -109,7 +113,27 @@ export function RattachementCommandeDialog({
             onEtat={setErreur}
             produits={lignesBon.map((l, i) => ({ designation: l.designation, montantHT: Number(l.prixTotal), budgets: repartitions[i] }))}
             onRepartitionProduit={(index, budgets) => setRepartitions((prev) => lignesBon.map((_, i) => (i === index ? budgets : prev[i])))}
+            onLignesBudget={setLignesBudgetBon}
           />
+        )}
+        {open && lignesBudgetBon.ligneDuBon && lignesBon.length > 0 && (
+          <div className="space-y-2 rounded-md border p-3">
+            <p className="text-sm font-medium">Ligne de budget de chaque produit</p>
+            {lignesBon.map((l, i) => (
+              <div key={l.id} className="flex flex-wrap items-start justify-between gap-2 border-t pt-2 first:border-t-0 first:pt-0">
+                <span className="text-sm">
+                  {l.designation} <span className="text-xs text-muted-foreground">· {fcfa(Number(l.prixTotal))} H.T.</span>
+                </span>
+                <LigneBudgetProduitCell
+                  lignes={lignesBudgetBon.lignes}
+                  ligneDuBon={lignesBudgetBon.ligneDuBon}
+                  montantHT={Number(l.prixTotal)}
+                  budgets={repartitions[i]}
+                  onChange={(budgets) => setRepartitions((prev) => lignesBon.map((_, j) => (j === i ? budgets : prev[j])))}
+                />
+              </div>
+            ))}
+          </div>
         )}
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={envoi}>Annuler</Button>

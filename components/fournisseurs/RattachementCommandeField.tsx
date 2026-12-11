@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
-import { Building2, Megaphone, Plus, Split, X } from 'lucide-react';
+import { Building2, Megaphone, Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -40,13 +40,24 @@ export interface ProduitARepartir {
 }
 
 /**
- * Répartition saisie d'un produit, à envoyer au serveur : absente si le produit est entièrement sur la
- * ligne du bon (aucune répartition, ou une seule ligne qui est celle du bon).
+ * Lignes de budget d'un produit telles qu'elles seront enregistrées : rien choisi → tout sur la ligne du
+ * bon ; une seule ligne → tout le produit sur elle (son montant suit le prix du produit) ; plusieurs →
+ * la répartition saisie.
  */
-export function repartitionAEnvoyer(budgets: RepartitionBudget[] | undefined, ligneDuBon: string) {
-  if (!budgets || budgets.length === 0) return undefined;
-  if (budgets.length === 1 && budgets[0].ligneBudgetId === ligneDuBon) return undefined;
+export function budgetsEffectifs(budgets: RepartitionBudget[] | undefined, ligneDuBon: string, montantHT: number): RepartitionBudget[] {
+  if (!budgets || budgets.length === 0) return ligneDuBon ? [{ ligneBudgetId: ligneDuBon, montantHT }] : [];
+  if (budgets.length === 1) return [{ ligneBudgetId: budgets[0].ligneBudgetId || ligneDuBon, montantHT }];
   return budgets;
+}
+
+/**
+ * Répartition d'un produit à envoyer au serveur : absente si le produit est entièrement sur la ligne du
+ * bon ; une seule autre ligne : tout le produit sur elle ; plusieurs : la répartition saisie.
+ */
+export function repartitionAEnvoyer(budgets: RepartitionBudget[] | undefined, ligneDuBon: string, montantHT: number) {
+  const bs = budgetsEffectifs(budgets, ligneDuBon, montantHT);
+  if (bs.length === 0 || (bs.length === 1 && bs[0].ligneBudgetId === ligneDuBon)) return undefined;
+  return bs;
 }
 
 /** Répartition existante d'un produit (bon enregistré) → saisie : rien si tout est sur la ligne du bon. */
@@ -93,6 +104,7 @@ export function RattachementCommandeField({
   onEtat,
   produits,
   onRepartitionProduit,
+  onLignesBudget,
 }: {
   valeur: RattachementCommande;
   onChange: (v: RattachementCommande) => void;
@@ -107,6 +119,12 @@ export function RattachementCommandeField({
    */
   produits?: ProduitARepartir[];
   onRepartitionProduit?: (index: number, budgets: RepartitionBudget[] | undefined) => void;
+  /**
+   * Lignes du budget du bon proposées pour ses produits (colonne « Ligne de budget » du tableau des
+   * produits, voir LigneBudgetProduitCell) et ligne du bon (choix par défaut). Vides tant que la ligne
+   * du bon n'est pas choisie.
+   */
+  onLignesBudget?: (info: { lignes: LigneBudgetCommandeOption[]; ligneDuBon: string }) => void;
 }) {
   const { campagne, proformaId, ligneBudgetId } = valeur;
   const [donnees, setDonnees] = useState<Reponse | null>(null);
@@ -183,16 +201,20 @@ export function RattachementCommandeField({
   const directe = campagne === true && !!proformaId && !!donnees && !donnees.aBudget;
   // Lignes proposées pour répartir les produits : celles du budget de la ligne du bon.
   const lignesDuBudget = choisie ? (donnees?.lignes ?? []).filter((l) => l.budgetId === choisie.budgetId) : [];
-  const repartitionPossible = !!onRepartitionProduit && !!produits && produits.length > 0 && !!choisie && lignesDuBudget.length > 1;
-  const produitsRepartis = (produits ?? []).map((p) => (p.budgets && p.budgets.length > 0 ? p.budgets : null));
-  const aRepartition = produitsRepartis.some(Boolean);
+  const aRepartition = (produits ?? []).some((p) => p.budgets && p.budgets.length > 0);
+  // Lignes proposées aux produits, communiquées au formulaire (colonne du tableau des produits).
+  const cleLignes = choisie ? `${choisie.id}|${lignesDuBudget.map((l) => `${l.id}:${l.reste}`).join(',')}` : '';
+  useEffect(() => {
+    onLignesBudget?.({ lignes: choisie ? lignesDuBudget : [], ligneDuBon: choisie?.id ?? '' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cleLignes]);
   // Montant net du bon sur chaque ligne de budget (TVA et AIB au prorata), comparé à ce qui reste à engager.
   const parLigne = useMemo(() => {
     if (!ligneBudgetId) return [];
     if (!produits || produits.length === 0 || !aRepartition) return [{ ligneBudgetId, montant: montantNet }];
     return montantsParLigneBudget(
       montantNet,
-      produits.map((p) => ({ prixTotal: p.montantHT, budgets: p.budgets && p.budgets.length > 0 ? p.budgets : [{ ligneBudgetId, montantHT: p.montantHT }] }))
+      produits.map((p) => ({ prixTotal: p.montantHT, budgets: budgetsEffectifs(p.budgets, ligneBudgetId, p.montantHT) }))
     );
   }, [ligneBudgetId, produits, aRepartition, montantNet]);
   const depassements = parLigne
@@ -203,7 +225,7 @@ export function RattachementCommandeField({
   const repartitionIncomplete = (produits ?? []).findIndex(
     (p) =>
       !!p.budgets &&
-      p.budgets.length > 0 &&
+      p.budgets.length > 1 &&
       (p.budgets.some((b) => !b.ligneBudgetId || !(b.montantHT > 0)) ||
         Math.abs(p.budgets.reduce((s, b) => s + b.montantHT, 0) - p.montantHT) > 1 ||
         new Set(p.budgets.map((b) => b.ligneBudgetId)).size !== p.budgets.length)
@@ -381,13 +403,13 @@ export function RattachementCommandeField({
 
       {donnees && !budgetFerme && !directe && (campagne === true || budgetChoisi || ligneHorsListe) && (
         <div className="space-y-1.5">
-          <Label>Ligne de budget *{campagne && numeros ? ` (budget ${numeros})` : ''}</Label>
+          <Label>Ligne de budget du bon *{campagne && numeros ? ` (budget ${numeros})` : ''}</Label>
           <Select value={ligneBudgetId} onValueChange={(id) => onChange({ ...valeur, ligneBudgetId: id })}>
             <SelectTrigger><SelectValue placeholder="Choisir la ligne" /></SelectTrigger>
             <SelectContent>
               {ligneHorsListe && <SelectItem value={ligneBudgetId}>Ligne actuelle (n&apos;est plus proposée)</SelectItem>}
               {lignesAffichees.map((l) => (
-                <SelectItem key={l.id} value={l.id} disabled={!aRepartition && montantNet > l.reste + 0.5}>
+                <SelectItem key={l.id} value={l.id}>
                   {campagne ? `${l.budgetNumero} — ` : ''}{l.designation} · reste à engager {fcfa(l.reste)}
                 </SelectItem>
               ))}
@@ -410,149 +432,130 @@ export function RattachementCommandeField({
                 <strong>validé dès son enregistrement</strong> ; joignez ensuite le scan du bon signé (aucun paiement sans lui).
               </p>
             ))}
+          {choisie && onLignesBudget && lignesDuBudget.length > 1 && (
+            <p className="rounded-md bg-blue-50 px-2 py-1.5 text-xs text-blue-900">
+              Tous les produits vont sur cette ligne. Pour mettre un produit sur une autre ligne du budget {choisie.budgetNumero}, ou le répartir
+              entre plusieurs lignes : colonne <strong>« Ligne de budget »</strong> du tableau des produits.
+            </p>
+          )}
         </div>
       )}
 
-      {repartitionPossible && (
-        <RepartitionProduits
-          produits={produits!}
-          ligneDuBon={choisie!}
-          lignes={lignesDuBudget}
-          parLigne={parLigne}
-          onChange={onRepartitionProduit!}
-        />
+      {parLigne.length > 1 && (
+        <p className="rounded-md border border-dashed px-2 py-1.5 text-xs text-muted-foreground">
+          Montant net du bon par ligne de budget :{' '}
+          {parLigne.map((pl) => `${donnees?.lignes.find((l) => l.id === pl.ligneBudgetId)?.designation ?? 'ligne'} ${fcfa(pl.montant)}`).join(' · ')}
+        </p>
       )}
     </div>
   );
 }
 
+const PLUSIEURS = '__plusieurs__';
+
 /**
- * Répartition des produits du bon entre plusieurs lignes du MÊME budget : par défaut tout le produit est
- * sur la ligne du bon ; « Répartir » permet de partager son montant H.T. entre plusieurs lignes.
+ * Ligne(s) de budget d'un produit du bon (colonne « Ligne de budget » du tableau des produits) : une
+ * ligne du budget du bon (par défaut, celle du bon), ou « Répartir sur plusieurs lignes » avec le montant
+ * H.T. pris sur chacune (somme = total du produit).
  */
-function RepartitionProduits({
-  produits,
-  ligneDuBon,
+export function LigneBudgetProduitCell({
   lignes,
-  parLigne,
+  ligneDuBon,
+  montantHT,
+  budgets,
   onChange,
 }: {
-  produits: ProduitARepartir[];
-  ligneDuBon: LigneBudgetCommandeOption;
   lignes: LigneBudgetCommandeOption[];
-  parLigne: { ligneBudgetId: string; montant: number }[];
-  onChange: (index: number, budgets: RepartitionBudget[] | undefined) => void;
+  ligneDuBon: string;
+  montantHT: number;
+  budgets?: RepartitionBudget[];
+  onChange: (budgets: RepartitionBudget[] | undefined) => void;
 }) {
-  const nom = (id: string) => lignes.find((l) => l.id === id)?.designation ?? 'Ligne';
-  const modifier = (i: number, k: number, maj: Partial<RepartitionBudget>) => {
-    const bs = [...(produits[i].budgets ?? [])];
-    bs[k] = { ...bs[k], ...maj };
-    onChange(i, bs);
-  };
+  if (!ligneDuBon || lignes.length === 0) {
+    return <span className="text-xs italic text-muted-foreground">Choisissez d&apos;abord la ligne de budget du bon</span>;
+  }
+  const bs = budgets ?? [];
+  if (bs.length <= 1) {
+    const actuelle = bs[0]?.ligneBudgetId || ligneDuBon;
+    return (
+      <Select
+        value={actuelle}
+        onValueChange={(v) => {
+          if (v === PLUSIEURS) onChange([{ ligneBudgetId: actuelle, montantHT }, { ligneBudgetId: '', montantHT: 0 }]);
+          else onChange(v === ligneDuBon ? undefined : [{ ligneBudgetId: v, montantHT }]);
+        }}
+      >
+        <SelectTrigger className="h-9 min-w-[170px] text-xs"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          {lignes.map((l) => (
+            <SelectItem key={l.id} value={l.id}>
+              {l.designation} · reste {fcfa(l.reste)}
+            </SelectItem>
+          ))}
+          <SelectItem value={PLUSIEURS} disabled={lignes.length < 2 || !(montantHT > 0)}>
+            Répartir sur plusieurs lignes…
+          </SelectItem>
+        </SelectContent>
+      </Select>
+    );
+  }
+  const somme = bs.reduce((s, b) => s + (b.montantHT || 0), 0);
+  const resteARepartir = Math.round((montantHT - somme) * 100) / 100;
+  const modifier = (k: number, maj: Partial<RepartitionBudget>) => onChange(bs.map((b, j) => (j === k ? { ...b, ...maj } : b)));
   return (
-    <div className="space-y-2 rounded-md border border-dashed p-3">
-      <div>
-        <p className="text-sm font-medium">Lignes de budget des produits</p>
-        <p className="text-[11px] text-muted-foreground">
-          Par défaut, tout le bon est sur la ligne « {ligneDuBon.designation} ». Un produit peut être réparti entre plusieurs lignes du budget{' '}
-          {ligneDuBon.budgetNumero} : chaque ligne paiera sa part (avances et solde répartis d&apos;office).
-        </p>
+    <div className="min-w-[240px] space-y-1">
+      {bs.map((b, k) => (
+        <div key={k} className="flex items-center gap-1">
+          <Select value={b.ligneBudgetId} onValueChange={(id) => modifier(k, { ligneBudgetId: id })}>
+            <SelectTrigger className="h-8 flex-1 text-xs"><SelectValue placeholder="Ligne" /></SelectTrigger>
+            <SelectContent>
+              {lignes.map((l) => (
+                <SelectItem key={l.id} value={l.id} disabled={bs.some((x, j) => j !== k && x.ligneBudgetId === l.id)}>
+                  {l.designation} · reste {fcfa(l.reste)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Input
+            type="number"
+            min={0}
+            step="1"
+            className="h-8 w-24 text-xs"
+            value={b.montantHT || ''}
+            placeholder="H.T."
+            onChange={(e) => modifier(k, { montantHT: Number(e.target.value) || 0 })}
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-8 w-7"
+            title="Retirer cette ligne"
+            onClick={() => onChange(bs.length > 2 ? bs.filter((_, j) => j !== k) : [{ ...bs[1 - k], montantHT }])}
+          >
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      ))}
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-6 px-1.5 text-[11px]"
+          disabled={bs.length >= lignes.length}
+          onClick={() => onChange([...bs, { ligneBudgetId: '', montantHT: resteARepartir > 0 ? resteARepartir : 0 }])}
+        >
+          <Plus className="mr-1 h-3 w-3" /> Ligne
+        </Button>
+        <span className={cn('text-[11px]', Math.abs(resteARepartir) > 1 ? 'text-destructive' : 'text-green-700')}>
+          {Math.abs(resteARepartir) > 1
+            ? resteARepartir > 0
+              ? `Reste ${fcfa(resteARepartir)} à répartir`
+              : `${fcfa(-resteARepartir)} de trop`
+            : 'Répartition complète'}
+        </span>
       </div>
-      {produits.map((p, i) => {
-        const bs = p.budgets ?? [];
-        const reparti = bs.length > 0;
-        const somme = bs.reduce((s, b) => s + (b.montantHT || 0), 0);
-        const resteARepartir = Math.round((p.montantHT - somme) * 100) / 100;
-        return (
-          <div key={i} className="rounded border bg-muted/20 p-2 space-y-1.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-              <span className="font-medium">
-                {p.designation || `Produit n° ${i + 1}`} <span className="font-normal text-muted-foreground">· {fcfa(p.montantHT)} H.T.</span>
-              </span>
-              {reparti ? (
-                <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => onChange(i, undefined)}>
-                  <X className="mr-1 h-3.5 w-3.5" /> Tout sur la ligne du bon
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-7 px-2 text-xs"
-                  disabled={!(p.montantHT > 0)}
-                  onClick={() => onChange(i, [{ ligneBudgetId: ligneDuBon.id, montantHT: p.montantHT }, { ligneBudgetId: '', montantHT: 0 }])}
-                >
-                  <Split className="mr-1 h-3.5 w-3.5" /> Répartir sur plusieurs lignes
-                </Button>
-              )}
-            </div>
-            {!reparti && <p className="text-xs text-muted-foreground">Ligne « {ligneDuBon.designation} »</p>}
-            {reparti && (
-              <div className="space-y-1.5">
-                {bs.map((b, k) => (
-                  <div key={k} className="flex items-center gap-2">
-                    <Select value={b.ligneBudgetId} onValueChange={(id) => modifier(i, k, { ligneBudgetId: id })}>
-                      <SelectTrigger className="h-8 flex-1 text-xs"><SelectValue placeholder="Ligne de budget" /></SelectTrigger>
-                      <SelectContent>
-                        {lignes.map((l) => (
-                          <SelectItem key={l.id} value={l.id} disabled={bs.some((x, j) => j !== k && x.ligneBudgetId === l.id)}>
-                            {l.designation} · reste à engager {fcfa(l.reste)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <Input
-                      type="number"
-                      min={0}
-                      step="1"
-                      className="h-8 w-32 text-xs"
-                      value={b.montantHT || ''}
-                      placeholder="Montant H.T."
-                      onChange={(e) => modifier(i, k, { montantHT: Number(e.target.value) || 0 })}
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8"
-                      disabled={bs.length <= 1}
-                      onClick={() => onChange(i, bs.filter((_, j) => j !== k))}
-                      title="Retirer cette ligne"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
-                ))}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-2 text-xs"
-                    disabled={bs.length >= lignes.length}
-                    onClick={() => onChange(i, [...bs, { ligneBudgetId: '', montantHT: resteARepartir > 0 ? resteARepartir : 0 }])}
-                  >
-                    <Plus className="mr-1 h-3.5 w-3.5" /> Ajouter une ligne
-                  </Button>
-                  <span className={cn('text-xs', Math.abs(resteARepartir) > 1 ? 'text-destructive' : 'text-green-700')}>
-                    {Math.abs(resteARepartir) > 1
-                      ? resteARepartir > 0
-                        ? `Reste à répartir : ${fcfa(resteARepartir)}`
-                        : `Répartition supérieure de ${fcfa(-resteARepartir)}`
-                      : 'Répartition complète'}
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
-        );
-      })}
-      {parLigne.length > 1 && (
-        <p className="text-xs text-muted-foreground">
-          Montant net du bon par ligne :{' '}
-          {parLigne.map((pl) => `${nom(pl.ligneBudgetId)} ${fcfa(pl.montant)}`).join(' · ')}
-        </p>
-      )}
     </div>
   );
 }
