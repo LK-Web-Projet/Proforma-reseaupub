@@ -25,6 +25,24 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-14 — Bon de commande : lignes de budget choisies produit par produit, sans « ligne du bon » obligatoire
+
+**Demande / Contexte**
+L'utilisateur ne trouvait pas en ligne comment lier un bon à plusieurs lignes de budget, et ne voyait pas pourquoi la « Ligne de budget du bon » restait obligatoire en haut. La production était pourtant à jour (fichiers servis du 11/12 à 11 h 18) : la colonne était cachée tant que cette ligne n'était pas choisie, la répartition était au bas d'une liste déroulante, et la fenêtre de la page des bons était trop étroite.
+
+**Modifications apportées**
+- `components/fournisseurs/RattachementCommandeField.tsx` : le champ « Ligne de budget du bon » est retiré (il ne reste que pour un ancien bon dont la ligne n'est plus proposée) ; les lignes du budget sont proposées dès que la campagne ou le budget est choisi ; la première ligne choisie est proposée d'office aux autres produits ; bouton visible « Répartir sur plusieurs lignes » sous chaque choix ; récapitulatif par ligne avec le reste à engager.
+- `CommandeFournisseurModal.tsx` (page des bons), `NewCommandeForm.tsx` (détail du prestataire), `EditCommandeFournisseurModal.tsx` (modification) : colonne « Ligne de budget » toujours affichée, avec la raison quand rien n'est à choisir ; fenêtres élargies.
+- `RattachementCommandeDialog.tsx` (fiche du bon) : même fonctionnement.
+- Aucun changement de base ni de règle côté serveur : toutes les lignes d'un bon restent dans le même budget.
+
+**Erreurs rencontrées & solutions**
+- Prix unitaire coupé dans la fenêtre → largeur minimale.
+
+**À tester / points d'attention**
+- Testé dans Chrome avec des données d'exemple (page des bons et détail du prestataire, hors campagne) : deux produits sur des lignes différentes, un produit réparti sur deux lignes, refus si la répartition est incomplète. À refaire en ligne avec un vrai bon, y compris pour une campagne et en modification.
+- Un bon déjà validé ne peut pas être réparti après coup : « Modifier » n'existe que pour un brouillon.
+
 ## 2026-12-11 — Bon de commande : colonne « Ligne de budget » dans le tableau des produits
 
 **Demande / Contexte**
