@@ -1,6 +1,6 @@
 import { OperationType, Prisma, StatutDemandeBudget, StatutDepassement, StatutLigneBudget } from "@prisma/client";
 import { montantAccordeLigne } from "@/lib/budgetSuivi";
-import { BUDGET_ANNULATION_SELECT, isEcritureBudgetAnnulee, isInternalTransferOut } from "@/lib/dashboardReporting";
+import { ANNULATION_SELECT, isEcritureAnnulee, isInternalTransferOut } from "@/lib/dashboardReporting";
 import {
   decalerMois,
   listeMois,
@@ -119,7 +119,7 @@ export async function chargerRapportDepensesDepartement(db: Db, from: string, to
     // Sorties de caisse de la période, pour isoler celles qui ne sont rattachées à aucun budget.
     db.cashJournal.findMany({
       where: { type: OperationType.DEPENSE, date_operation: periodeAffichee },
-      select: { id: true, libelle: true, montant: true, date_operation: true, isApportDeCaisse: true, ...BUDGET_ANNULATION_SELECT },
+      select: { id: true, libelle: true, montant: true, date_operation: true, isApportDeCaisse: true, budgetDepense: { select: { id: true } }, ...ANNULATION_SELECT },
     }),
     db.cashRegister.findMany({ select: { id: true } }),
   ]);
@@ -178,7 +178,7 @@ export async function chargerRapportDepensesDepartement(db: Db, from: string, to
   const toutesCaisses = new Set(caisses.map((c) => c.id));
   const horsBudget = new Map<string, HorsBudgetMois>();
   for (const e of ecritures) {
-    if (e.budgetDepense || isEcritureBudgetAnnulee(e) || e.isApportDeCaisse || isInternalTransferOut(e.libelle, toutesCaisses)) continue;
+    if (e.budgetDepense || isEcritureAnnulee(e) || e.isApportDeCaisse || isInternalTransferOut(e.libelle, toutesCaisses)) continue;
     const mois = moisCle(e.date_operation);
     const h = horsBudget.get(mois) ?? { mois, montant: 0, nb: 0 };
     h.montant += Number(e.montant);

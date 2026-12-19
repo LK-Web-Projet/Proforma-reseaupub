@@ -138,8 +138,8 @@ model Invoice {
   isTaxExempt                Boolean                       @default(false)
   isDiscountEnabled          Boolean                       @default(false)
   discountType               DiscountType                  @default(POURCENTAGE)
-  discountValue              Decimal                       @default(0) @db.Decimal(10, 2)
-  discountAmount             Decimal                       @default(0) @db.Decimal(10, 2)
+  discountValue              Decimal                       @default(0) @db.Decimal(14, 2)
+  discountAmount             Decimal                       @default(0) @db.Decimal(14, 2)
   // Nom de la campagne, demandé à la validation (fenêtre obligatoire, refus du serveur sans lui) avec
   // ses services (au moins un, pris dans la liste ServiceCampagne). Null sur les proformas validées
   // avant le 2026-12-07 : il s'ajoute depuis la fiche, ou à la création d'un budget de campagne.
@@ -298,27 +298,34 @@ model InvoiceGestionnaire {
 }
 
 model Paiement {
-  id                 String       @id @default(uuid())
+  id                 String              @id @default(uuid())
   montant            Decimal
-  datePaiement       DateTime     @default(now())
+  datePaiement       DateTime            @default(now())
   methode            String?
   reference          String?
   notes              String?
   invoiceId          String
-  cashJournalEntryId Int?         @unique
-  type               PaiementType @default(PAIEMENT)
+  cashJournalEntryId Int?                @unique
+  type               PaiementType        @default(PAIEMENT)
   createdById        String?
-  cashJournalEntry   CashJournal? @relation(fields: [cashJournalEntryId], references: [id])
-  invoice            Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
-  createdBy          User?        @relation("PaiementCreatedBy", fields: [createdById], references: [id])
+  cashJournalEntry   CashJournal?        @relation(fields: [cashJournalEntryId], references: [id])
+  invoice            Invoice             @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  createdBy          User?               @relation("PaiementCreatedBy", fields: [createdById], references: [id])
   // Dépense reçue de Camptrack (ancien appel, sans ligne de budget) sur une proforma qui a un
   // budget : à rattacher à une ligne de budget par le comptable (crée alors la BudgetDepense).
-  aRattacherBudget   Boolean      @default(false)
+  aRattacherBudget   Boolean             @default(false)
   // Encaissement d'un client : nature (paiement total, acompte, tranche, solde) et facture
   // normalisée correspondante (obligatoire depuis le 2026-12-02 ; null = encaissements antérieurs).
   natureEncaissement NatureEncaissement?
   factureDocumentId  String?
-  factureDocument    DocumentProforma? @relation("EncaissementFacture", fields: [factureDocumentId], references: [id], onDelete: SetNull)
+  factureDocument    DocumentProforma?   @relation("EncaissementFacture", fields: [factureDocumentId], references: [id], onDelete: SetNull)
+  // Encaissement d'une proforma en devise : montant réellement entré en caisse, en FCFA (null = FCFA,
+  // égal à `montant`).
+  montantFcfa        Decimal?            @db.Decimal(14, 2)
+  // Ligne de sens contraire (montant négatif) qui annule `paiementAnnule`.
+  paiementAnnuleId   String?             @unique
+  paiementAnnule     Paiement?           @relation("PaiementAnnulation", fields: [paiementAnnuleId], references: [id], onDelete: Cascade)
+  annulation         Paiement?           @relation("PaiementAnnulation")
 
   @@index([factureDocumentId])
   @@map("paiements")
@@ -333,6 +340,7 @@ model CashRegister {
   journals       CashJournal[]
   budgetDepenses BudgetDepense[]
   moyensPaiement MoyenPaiementCaisse[]
+  arretes        ArreteCaisse[]
 }
 
 model CashJournal {
@@ -360,6 +368,49 @@ model CashJournal {
   imputationsCommande  ImputationCommande[]
   lotPaiement          LotPaiement?
   paiementCampTrack    PaiementCampTrack?
+  // Transfert entre caisses : même valeur sur la sortie et sur l'entrée (null = pas un transfert).
+  transfertId          String?
+  // Contre-écriture : cette écriture annule `ecritureAnnulee` (même montant, sens inverse). Une
+  // écriture n'est jamais modifiée ni supprimée ; le couple est ignoré dans les rapports.
+  ecritureAnnuleeId    Int?                    @unique
+  ecritureAnnulee      CashJournal?            @relation("EcritureAnnulation", fields: [ecritureAnnuleeId], references: [id])
+  annulation           CashJournal?            @relation("EcritureAnnulation")
+  motifAnnulation      String?
+
+  @@index([transfertId])
+}
+
+// Clôture de période : aucune écriture de caisse datée du jour `dateVerrouillage` ou d'avant ne peut
+// être ajoutée. La dernière ligne fait foi (null = période rouverte) ; les précédentes sont
+// l'historique des clôtures et réouvertures.
+model VerrouillagePeriode {
+  id               Int       @id @default(autoincrement())
+  dateVerrouillage DateTime?
+  motif            String?
+  auteurEmail      String
+  auteurNom        String?
+  createdAt        DateTime  @default(now())
+}
+
+// Arrêté de caisse : argent compté à un moment donné, comparé au solde de l'application.
+model ArreteCaisse {
+  id                 Int          @id @default(autoincrement())
+  cashRegisterId     Int
+  soldeTheorique     Float
+  montantCompte      Float
+  // montantCompte − soldeTheorique (négatif = il manque de l'argent).
+  ecart              Float
+  // Billets et pièces comptés : { "10000": 12, "5000": 3, … } (vide pour une banque ou Mobile Money).
+  billets            Json?
+  commentaire        String?
+  // Dernière écriture prise en compte dans le solde théorique.
+  derniereEcritureId Int?
+  auteurEmail        String
+  auteurNom          String?
+  createdAt          DateTime     @default(now())
+  cashRegister       CashRegister @relation(fields: [cashRegisterId], references: [id])
+
+  @@index([cashRegisterId, createdAt])
 }
 
 model CashJournalAttachment {
@@ -477,8 +528,8 @@ model FournisseurDocument {
 
 model FactureFournisseur {
   id                      String                               @id @default(cuid())
-  reference               String                               @unique
-  montant                 Decimal                              @db.Decimal(10, 2)
+  reference               String
+  montant                 Decimal                              @db.Decimal(14, 2)
   date                    DateTime
   pieceJointe             String?
   status                  StatutFactureFournisseur             @default(EN_ATTENTE)
@@ -514,6 +565,9 @@ model FactureFournisseur {
   // seule, ou campagne sans budget) : l'écriture de caisse qui l'a payée. Protège son statut.
   paiementCaisseId        Int?                                 @unique
   paiementCaisse          CashJournal?                         @relation("FacturePaiementCaisse", fields: [paiementCaisseId], references: [id])
+
+  // Deux prestataires peuvent avoir le même numéro de facture ; le même prestataire, non.
+  @@unique([fournisseurId, reference])
 }
 
 // Changements de statut faits à la main sur une facture de prestataire (marquée payée hors
@@ -543,7 +597,7 @@ model ProduitFournisseur {
   id             String                     @id @default(uuid())
   designation    String
   description    String?
-  prixUnitaire   Decimal                    @db.Decimal(10, 2)
+  prixUnitaire   Decimal                    @db.Decimal(14, 2)
   typeUnite      TypeUnite
   fournisseurId  String
   createdAt      DateTime                   @default(now())
@@ -569,13 +623,13 @@ model CommandeFournisseur {
   dateCommande   DateTime                      @default(now())
   statut         StatutCommandeFournisseur     @default(BROUILLON)
   fournisseurId  String
-  totalHT        Decimal                       @db.Decimal(10, 2)
+  totalHT        Decimal                       @db.Decimal(14, 2)
   appliquerTva   Boolean                       @default(false)
-  tva            Decimal                       @default(0) @db.Decimal(10, 2)
+  tva            Decimal                       @default(0) @db.Decimal(14, 2)
   appliquerAib   Boolean                       @default(false)
-  montantAib     Decimal                       @default(0) @db.Decimal(10, 2)
-  totalTTC       Decimal                       @default(0) @db.Decimal(10, 2)
-  montantNet     Decimal                       @default(0) @db.Decimal(10, 2)
+  montantAib     Decimal                       @default(0) @db.Decimal(14, 2)
+  totalTTC       Decimal                       @default(0) @db.Decimal(14, 2)
+  montantNet     Decimal                       @default(0) @db.Decimal(14, 2)
   createdAt      DateTime                      @default(now())
   updatedAt      DateTime                      @updatedAt
   fournisseur    Fournisseur                   @relation(fields: [fournisseurId], references: [id])
@@ -632,18 +686,18 @@ model CommandeFournisseurProforma {
 }
 
 model LigneCommandeFournisseur {
-  id                   String               @id @default(uuid())
+  id                   String                @id @default(uuid())
   commandeId           String
   produitFournisseurId String
   designation          String
-  quantite             Decimal              @db.Decimal(10, 2)
-  largeur              Decimal?             @db.Decimal(10, 2)
-  hauteur              Decimal?             @db.Decimal(10, 2)
-  surface              Decimal?             @db.Decimal(10, 2)
-  prixUnitaire         Decimal              @db.Decimal(10, 2)
-  prixTotal            Decimal              @db.Decimal(10, 2)
-  commande             CommandeFournisseur  @relation(fields: [commandeId], references: [id], onDelete: Cascade)
-  produitFournisseur   ProduitFournisseur   @relation(fields: [produitFournisseurId], references: [id])
+  quantite             Decimal               @db.Decimal(10, 2)
+  largeur              Decimal?              @db.Decimal(10, 2)
+  hauteur              Decimal?              @db.Decimal(10, 2)
+  surface              Decimal?              @db.Decimal(10, 2)
+  prixUnitaire         Decimal               @db.Decimal(14, 2)
+  prixTotal            Decimal               @db.Decimal(14, 2)
+  commande             CommandeFournisseur   @relation(fields: [commandeId], references: [id], onDelete: Cascade)
+  produitFournisseur   ProduitFournisseur    @relation(fields: [produitFournisseurId], references: [id])
   imputations          ImputationCommande[]
   // Lignes de budget qui financent ce produit, avec le montant H.T. pris sur chacune (règle du
   // 2026-12-10). Aucune : bon sans budget, ou produit enregistré avant (financé par la ligne du bon).

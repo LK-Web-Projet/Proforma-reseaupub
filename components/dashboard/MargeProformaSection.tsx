@@ -14,7 +14,7 @@ export interface MargeProforma {
   client: string;
   objet: string;
   statut: string;
-  totalTTC: number;
+  caHT: number;
   encaisse: number;
   depense: number;
   margeBrute: number;
@@ -38,7 +38,7 @@ export function MargeProformaSection({ data, formatCurrency }: MargeProformaSect
       <div>
         <h2 className="text-lg font-semibold">Marge brute par proforma</h2>
         <p className="text-xs text-muted-foreground mt-1">
-          Proformas émises, validées, payées ou soldées — Marge = encaissements − dépenses directement liées.
+          Proformas validées, en paiement ou soldées. Marge = chiffre d&apos;affaires HT après remise − dépenses de la campagne.
         </p>
       </div>
 
@@ -74,6 +74,7 @@ export function MargeProformaSection({ data, formatCurrency }: MargeProformaSect
                   <TableHead>Proforma</TableHead>
                   <TableHead>Client</TableHead>
                   <TableHead>Statut</TableHead>
+                  <TableHead className="text-right">CA HT</TableHead>
                   <TableHead className="text-right">Encaissé</TableHead>
                   <TableHead className="text-right">Dépensé</TableHead>
                   <TableHead className="text-right">Marge brute</TableHead>
@@ -82,8 +83,8 @@ export function MargeProformaSection({ data, formatCurrency }: MargeProformaSect
               <TableBody>
                 {data.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={6} className="text-center h-24 text-muted-foreground">
-                      Aucune proforma émise, validée, payée ou soldée.
+                    <TableCell colSpan={7} className="text-center h-24 text-muted-foreground">
+                      Aucune proforma validée, en paiement ou soldée.
                     </TableCell>
                   </TableRow>
                 ) : (
@@ -97,6 +98,7 @@ export function MargeProformaSection({ data, formatCurrency }: MargeProformaSect
                       <TableCell>
                         <Badge variant="outline">{row.statut}</Badge>
                       </TableCell>
+                      <TableCell className="text-right">{formatCurrency(row.caHT)}</TableCell>
                       <TableCell className="text-right text-green-700">{formatCurrency(row.encaisse)}</TableCell>
                       <TableCell className="text-right text-red-700">{formatCurrency(row.depense)}</TableCell>
                       <TableCell className={`text-right font-semibold ${row.margeBrute >= 0 ? 'text-green-700' : 'text-red-700'}`}>

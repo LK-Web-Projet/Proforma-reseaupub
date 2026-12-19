@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { TAUX_TVA } from "@/lib/taxes";
+import { ENCAISSEMENT_ACTIF } from "@/lib/annulationEcriture";
 import { Prisma } from "@prisma/client";
 import { auth } from "@clerk/nextjs/server";
 import { getEntrepriseConfig } from "@/lib/entreprise";
@@ -77,7 +79,7 @@ export async function GET(request: Request) {
         servicesCampagne: SELECT_CAMPAGNE_PROFORMA.servicesCampagne,
         // Alertes de la liste (facture normalisée manquante, paiement à réclamer) : pièces et recettes.
         documents: { select: { id: true, type: true, numeroFacture: true, precision: true, dateEnvoiClient: true, delaiRelanceJours: true } },
-        _count: { select: { paiements: { where: { type: "PAIEMENT" } } } },
+        _count: { select: { paiements: { where: ENCAISSEMENT_ACTIF } } },
       },
     });
 
@@ -155,7 +157,7 @@ export async function POST(request: Request) {
           )
         : 0;
       const totalHTApresRemise = totalHT - discountAmount;
-      const tva = isTaxExempt ? 0 : totalHTApresRemise * 0.18;
+      const tva = isTaxExempt ? 0 : totalHTApresRemise * TAUX_TVA;
       const totalTTC = totalHTApresRemise + tva;
 
       // 3. Génération du numéro de facture

@@ -1,10 +1,13 @@
 import { Prisma } from "@prisma/client";
-import { getLigneDisponible } from "@/lib/budgetSuivi";
+import { BUDGET_EPSILON, etatDepensable, getLigneDisponible } from "@/lib/budgetSuivi";
 import { partsParLigneBudget, repartirParLigneBudget, type PartLigneBudget } from "@/lib/commandeFournisseurLiasse";
 import { partsDuBon, SELECT_PARTS_BON } from "@/lib/commandeFournisseurSuivi";
 import { DepenseError, enregistrerDepense, type EntreeDepense } from "@/lib/depenses/enregistrerDepense";
 
 type Db = Prisma.TransactionClient;
+
+/** Un paiement de bon enregistre une dépense par ligne de budget : plus long que les 30 s habituelles. */
+export const DUREE_PAIEMENT_BON = { maxWait: 10_000, timeout: 60_000 };
 
 const fmt = (n: number) => `${Math.max(n, 0).toLocaleString("fr-FR")} FCFA`;
 
@@ -51,6 +54,29 @@ export async function lignesBudgetDuBonDetail(db: Db, commandeId: string): Promi
     });
   }
   return resultat;
+}
+
+/**
+ * Ce qui empêche de payer, vérifié sur TOUTES les lignes de budget du bon (et pas seulement la
+ * première) : le paiement de sa facture les consomme toutes d'un coup, une seule bloquée arrête tout.
+ * `solde` : contrôle aussi que chaque ligne peut payer le reste de sa part.
+ */
+export async function blocagesLignesDuBon(db: Db, lignes: LigneBudgetDuBon[], opts: { solde: boolean }): Promise<string[]> {
+  const blocages = new Set<string>();
+  for (const l of lignes) {
+    if (l.resteBon <= BUDGET_EPSILON) continue;
+    const demande = await db.demandeBudget.findUnique({
+      where: { id: l.budgetId },
+      select: { id: true, numero: true, type: true, statut: true, validatedAt: true },
+    });
+    if (!demande) continue;
+    const etat = await etatDepensable(db, demande, l);
+    if (!etat.depensable && etat.motif) blocages.add(etat.motif);
+    if (opts.solde && l.resteBon > l.resteLigne + BUDGET_EPSILON) {
+      blocages.add(`Ligne de budget « ${l.designation} » : il reste ${fmt(l.resteLigne)} pour ${fmt(l.resteBon)} à payer. Demandez un dépassement.`);
+    }
+  }
+  return [...blocages];
 }
 
 /**

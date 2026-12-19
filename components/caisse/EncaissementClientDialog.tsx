@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { InvoiceCombobox } from '@/components/InvoiceCombobox';
 import { moyensProposes } from '@/lib/moyensPaiement';
 import { useMoyensPaiement } from '@/lib/useMoyensPaiement';
+import { versFcfa } from '@/lib/devises';
 import {
   erreurNatureEncaissement,
   NATURE_ENCAISSEMENT_LABELS,
@@ -75,6 +76,8 @@ export function EncaissementClientDialog({
   const [invoiceId, setInvoiceId] = useState('');
   const [nature, setNature] = useState<NatureEncaissementValue | ''>('');
   const [montant, setMontant] = useState('');
+  // Proforma dans une autre devise : FCFA réellement reçus, c'est ce montant qui entre en caisse.
+  const [montantFcfa, setMontantFcfa] = useState('');
   const [datePaiement, setDatePaiement] = useState(aujourdhui());
   const [methode, setMethode] = useState('VIREMENT');
   const [cashRegisterId, setCashRegisterId] = useState('');
@@ -117,6 +120,7 @@ export function EncaissementClientDialog({
     // Formulaire remis à zéro.
     setNature('');
     setMontant('');
+    setMontantFcfa('');
     setDatePaiement(aujourdhui());
     setReference('');
     setNotes('');
@@ -164,6 +168,7 @@ export function EncaissementClientDialog({
   const montantNum = Number(montant) || 0;
   const reste = proforma?.resteAPayer ?? 0;
   // Cet encaissement solde la proforma : la nouvelle facture n'a plus de date d'envoi ni de relance.
+  const enDevise = !!proforma && proforma.devise !== 'XOF';
   const soldeApres = !!proforma && montantNum >= reste - TOLERANCE_ENCAISSEMENT;
 
   const valider = async () => {
@@ -171,6 +176,7 @@ export function EncaissementClientDialog({
     if (!proforma) return setErreur('Choisissez la proforma encaissée.');
     const e = erreurNatureEncaissement(nature, montantNum, reste, proforma.nbEncaissements > 0);
     if (e) return setErreur(e);
+    if (enDevise && !(Number(montantFcfa) > 0)) return setErreur('Indiquez le montant reçu en FCFA : c\'est lui qui entre en caisse.');
     if (!cashRegisterId) return setErreur('Choisissez la caisse : seules les caisses liées au moyen de paiement sont proposées (Finance → Moyens de paiement).');
     if (modeFacture === 'EXISTANTE' && !factureDocumentId) return setErreur('Choisissez la facture normalisée de cet encaissement.');
     if (modeFacture === 'NOUVELLE') {
@@ -184,6 +190,7 @@ export function EncaissementClientDialog({
       JSON.stringify({
         type: 'PAIEMENT',
         montant: montantNum,
+        montantFcfa: enDevise ? Number(montantFcfa) : undefined,
         methode,
         reference: reference.trim() || undefined,
         notes: notes.trim() || undefined,
@@ -292,6 +299,19 @@ export function EncaissementClientDialog({
                     disabled={natureRegleLeReste(nature)}
                   />
                 </div>
+                {enDevise && (
+                  <div className="space-y-2">
+                    <Label htmlFor="enc-montant-fcfa">Montant reçu en FCFA *</Label>
+                    <Input
+                      id="enc-montant-fcfa"
+                      type="number"
+                      min={0}
+                      value={montantFcfa}
+                      onChange={(e) => setMontantFcfa(e.target.value)}
+                      placeholder={montantNum > 0 ? `environ ${Math.round(versFcfa(montantNum, proforma.devise)).toLocaleString('fr-FR')}` : undefined}
+                    />
+                  </div>
+                )}
                 <div className="space-y-2">
                   <Label htmlFor="enc-date">Date *</Label>
                   <Input id="enc-date" type="date" value={datePaiement} max={aujourdhui()} onChange={(e) => setDatePaiement(e.target.value)} />

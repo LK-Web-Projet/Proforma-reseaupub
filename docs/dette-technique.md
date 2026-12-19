@@ -91,7 +91,9 @@ Toute correction doit respecter ces principes :
 
 ## Priorité basse / à surveiller
 
-### ☐ 9. Dépense directe sur une proforma sans budget : pas d'annulation
+### ☑ 9. Dépense directe sur une proforma sans budget : pas d'annulation
+
+- **Fait le 2026-12-14** : `lib/annulationEcriture.ts` annule encaissement, dépense hors budget, transfert et facture payée par la caisse (droit « Annuler une écriture »). Reste volontairement refusé : ce qui vient de CampTrack.
 
 - **Risque** : une dépense de budget s'annule par contre-écriture (DG). En revanche, une dépense saisie directement sur une proforma **sans budget** (campagne sans budget), ou reçue de Camptrack sans ligne, n'a aucune annulation propre.
 - **Correction** : une route d'annulation pour les `Paiement` DEPENSE, qui passe une contre-écriture de caisse et un paiement négatif, annule les imputations du bon de commande (`annulerImputations`) et est réservée à la DG avec motif. Il faudrait la mettre en commun avec l'annulation existante (`app/api/demandes-budget/[id]/depenses/[depenseId]/annuler`).
@@ -121,7 +123,9 @@ Toute correction doit respecter ces principes :
 - **Risque** : la fiche proforma enregistre « Virement », « Espèces », « MobileMoney »… tandis que les dépenses de budget utilisent l'enum `ModePaiementDemande` (VIREMENT, ESPECES…). Les rapports par moyen de paiement doivent jongler entre les deux.
 - **Correction** : ajouter `Paiement.modePaiement ModePaiementDemande?` (reprise depuis `methode`), puis l'utiliser partout.
 
-### ☐ 14. Quelques routes anciennes créent leur propre client Prisma
+### ☑ 14. Quelques routes anciennes créent leur propre client Prisma
+
+- **Vérifié le 2026-12-14** : il n'en reste aucune hors `lib/prisma.ts`.
 
 - **Risque** : `new PrismaClient()` dans une route ouvre des connexions supplémentaires (limite Supabase). Il en reste **une** hors `lib/prisma`.
 - **Correction** : la trouver avec `grep -rln "new PrismaClient()" app lib`, puis utiliser `import prisma from "@/lib/prisma"`.

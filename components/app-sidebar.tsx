@@ -26,6 +26,7 @@ import {
   Settings,
   Loader2,
   ClipboardList,
+  ShieldCheck,
   Package,
   PiggyBank,
   FilePlus,
@@ -149,6 +150,11 @@ const finance = [
     url: "/journal-caisse/export",
     icon: FileDown,
     droit: "finance.exporter",
+  },
+  {
+    title: "Contrôle et clôture",
+    url: "/journal-caisse/controle",
+    icon: ShieldCheck,
   },
   {
     title: "Moyens de paiement",

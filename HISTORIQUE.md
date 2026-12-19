@@ -25,6 +25,85 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-19 — Revérification des corrections de la partie 3 de l'audit
+
+**Demande / Contexte**
+Revérifier que toutes les corrections de la partie 3 de l'audit (3.1 à 3.7) sont bien faites et sans erreur.
+
+**Modifications apportées**
+- Relecture point par point : une seule porte d'écriture de la caisse (3.1), accès au journal réservé à la finance (3.2), proforma verrouillée après encaissement, facture normalisée ou bon de commande (3.3), annulations par contre-écriture (3.4), encaissements simultanés (3.5), montant en FCFA exigé pour une devise étrangère (3.6), taux de taxe uniques, montants agrandis et numéro de facture unique par prestataire (3.7). Tout est en place.
+- `app/api/factures/[id]/send-email/route.ts` : l'envoi par e-mail ne passe plus le statut à « Envoyée » que pour un brouillon. Avant, renvoyer une proforma validée, payée ou soldée la faisait reculer en « Envoyée » : elle sortait des ventes, des créances et des encaissements possibles.
+- `app/(main)/facture/[id]/page.tsx` : la fiche se recharge après l'envoi de l'e-mail (le nouveau statut s'affiche tout de suite).
+- `lib/annulationEcriture.ts` : à l'annulation d'un transfert, les deux caisses sont verrouillées par numéro croissant, comme au transfert lui-même (évite un blocage si deux opérations touchent les mêmes caisses en même temps).
+
+**Erreurs rencontrées & solutions**
+- Recul de statut à l'envoi d'un e-mail (défaut ancien, non signalé par l'audit) → corrigé comme ci-dessus.
+
+**À tester / points d'attention**
+- Envoyer par e-mail une proforma validée : elle doit rester « Validée ».
+- Les champs quantité / largeur / hauteur / surface des lignes de bon de commande restent en Decimal(10, 2) : normal, ce ne sont pas des montants.
+
+## 2026-12-14 (suite 3) — Défauts de l'audit corrigés, annulations, documents PDF, arrêté de caisse et clôture
+
+**Demande / Contexte**
+Corriger les défauts relevés par l'audit et compléter la gestion financière pour se rapprocher d'Odoo.
+
+**Modifications apportées**
+- **Base de données** : migration `20261214100000_audit_caisse_annulation_cloture` (annulations, transferts liés, clôture, arrêtés, montant FCFA d'un encaissement en devise, numéro de facture unique par prestataire, montants jusqu'à 999 milliards). Trois droits ajoutés : annuler une écriture, clôturer une période, faire un arrêté de caisse.
+- **Caisse** : `lib/cashJournal.ts` est le seul endroit qui écrit au journal (solde de départ = celui de la caisse, contrôle du solde et de la période clôturée). Recalcul en une seule opération. Le journal n'est plus lisible sans l'accès Finance.
+- **Annulation** (`lib/annulationEcriture.ts`, fenêtre `AnnulerEcritureDialog`) : encaissement client, dépense hors budget, recette, transfert, facture payée par la caisse. Écriture inverse datée du jour, motif obligatoire, rien n'est effacé ; la proforma, la facture et le bon reviennent en arrière. Une dépense de budget s'annule toujours depuis son budget.
+- **Proforma** : contenu bloqué aussi par le serveur dès qu'il y a un paiement, un bon du client ou une facture normalisée (`lib/proformaVerrou.ts`). « Payée » et « Soldée » ne se choisissent plus à la main. La version d'avant est gardée et consultable dans l'historique. Deux encaissements simultanés ne peuvent plus dépasser le reste. Encaissement en devise : montant FCFA reçu obligatoire.
+- **PDF** (`lib/pdf/`) : reçu du client, pièce de caisse, arrêté de caisse, relevé de compte client et prestataire, créances et dettes par ancienneté.
+- **Écrans** : menu « … » sur chaque écriture du journal ; page « Contrôle et clôture » (comptage des billets, écart, clôture d'un mois avec points à vérifier, réouverture motivée) ; rapports « Ventes à percevoir » et « Achats fournisseurs » ; bouton « Relevé de compte » sur les fiches client et prestataire.
+- **Chiffres** : une seule définition. Chiffre d'affaires = HT après remise, à la date de validation (à défaut, de création) ; marge = ce chiffre moins les dépenses ; recettes et dépenses sans les transferts ni les écritures annulées ; une proforma soldée puis archivée reste comptée. Taux de TVA et d'AIB dans `lib/taxes.ts`, taux de change dans `lib/devises.ts`.
+
+**Erreurs rencontrées & solutions**
+- Connexion à la base de test coupée plusieurs fois pendant les essais → essais séparés en deux parties et relancés jusqu'au bout.
+- Le rapport par département comptait mal les dépenses hors budget après le changement de la recherche des annulations (erreur vue au contrôle du code) → corrigé.
+
+**À tester / points d'attention**
+- Essais sur la base de test, tout annulé à la fin : encaissement puis annulation, transfert, dépense libre, facture de prestataire, double annulation refusée, sortie au-delà du solde refusée, date clôturée refusée. Les 10 caisses sont justes ; total des créances égal à la somme des restes (142 993 515 F) ; relevés de 8 clients et 8 prestataires égaux à leur solde. Cinq PDF relus. Écrans du journal, du contrôle, du rapport, de l'encaissement et de l'historique essayés avec de fausses données. Contrôle du code : aucune erreur.
+- Non essayé : la fiche proforma en vrai, les routes avec un compte connecté, deux encaissements réellement simultanés.
+- **Mise en ligne** : la migration passera toute seule ; sauvegarder la base de production avant.
+- Les chiffres du tableau de bord et des statistiques vont changer (nouvelles définitions) : ce n'est pas une erreur.
+- Avant d'envoyer un relevé à un client, vérifier que ses anciens paiements ont bien été saisis sur ses proformas : sur la base de test, presque toutes les créances ont plus de 90 jours.
+- Reste à faire : rapprochement bancaire, échéancier et validité des proformas, retenues, taxes, export comptable, tests automatiques (voir `docs/audit-gestion-financiere.md`, partie 6).
+
+## 2026-12-14 (suite 2) — Audit de la gestion financière (comparaison avec Odoo)
+
+**Demande / Contexte**
+Audit complet de l'application par rapport à Odoo et aux grands logiciels de finance : processus, états, documents, rapports, enregistrements, proforma.
+
+**Modifications apportées**
+- `docs/audit-gestion-financiere.md` (nouveau) : points solides, défauts à corriger d'abord, comparaison processus par processus, documents à produire, feuille de route en 7 étapes, points à confirmer avec le comptable. Aucun code modifié.
+
+**Erreurs rencontrées & solutions**
+- Connexion à la base de test coupée pendant les mesures → mesures relancées, toutes obtenues.
+
+**À tester / points d'attention**
+- Mesures faites sur la base de test seulement. Règles fiscales (TVA, AIB) à confirmer avec le comptable.
+- Choisir l'étape de départ (conseillé : étape 1, corriger les défauts).
+
+## 2026-12-14 (suite) — Facture d'un bon : son paiement consomme d'un coup toutes les lignes de budget du bon
+
+**Demande / Contexte**
+Règle rappelée par l'utilisateur : on ne paie jamais un bon, on paie la facture qui lui est liée ; si le bon a plusieurs lignes de budget, toutes sont consommées directement par ce paiement.
+
+**Modifications apportées**
+- Déjà en place, vérifié : une facture par bon, de même montant ; « Appliquer le paiement » solde le bon et crée une dépense par ligne de budget, dans une seule transaction (avances déduites).
+- `app/api/demandes-budget/[id]/depenses/route.ts` : un bon de commande ne peut plus être payé depuis une ligne de budget (aucun écran ne le proposait, mais le serveur l'acceptait encore).
+- `lib/depenses/payerBon.ts` : `blocagesLignesDuBon` — toutes les lignes du bon sont contrôlées avant le paiement (budget ouvert et signé, reste suffisant), et pas seulement la première ; `DUREE_PAIEMENT_BON` (60 s au lieu de 30 s).
+- `payer/route.ts` et `avance/route.ts` : utilisent ces contrôles. `PayerFactureDialog.tsx` : montant pris sur chaque ligne affiché avant de payer, nombre de lignes rappelé après.
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Essai sur la base de test, entièrement annulé : bon de 400 F sur trois lignes (220 / 80 / 100) ; un paiement de 400 F → trois dépenses, reste nul sur chaque part, facture et bon « payés ». Base inchangée ensuite.
+- Le paiement écrit une sortie de caisse par ligne de budget (trois lignes au journal pour un seul virement).
+- L'avance reste un paiement fait sur le bon, avant sa facture : à confirmer par l'utilisateur.
+- Durée du paiement à surveiller en production pour un bon réparti sur beaucoup de lignes.
+
 ## 2026-12-14 — Bon de commande : lignes de budget choisies produit par produit, sans « ligne du bon » obligatoire
 
 **Demande / Contexte**

@@ -42,6 +42,7 @@ import { Badge } from '@/components/ui/badge';
 import { Plus, Trash2, Building2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ProduitFournisseur } from '@prisma/client';
+import { TAUX_AIB, TAUX_TVA } from '@/lib/taxes';
 
 const STATUTS_PROFORMA_ASSOCIABLES = ['Valider', 'Payer', 'Solde'];
 
@@ -85,8 +86,6 @@ interface EditCommandeFournisseurModalProps {
 const formatMontant = (value: number) =>
   new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'XOF' }).format(value);
 
-const TAUX_TVA = 0.18;
-const TAUX_AIB = 0.03;
 
 export function EditCommandeFournisseurModal({ commande, onClose, onSuccess }: EditCommandeFournisseurModalProps) {
   const [dateCommande, setDateCommande] = useState('');

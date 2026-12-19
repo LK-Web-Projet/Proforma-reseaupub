@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { ENCAISSEMENT_ACTIF } from "@/lib/annulationEcriture";
 import { reponseMigrationManquante, requirePermission } from "@/lib/authz";
 import { refusHorsPortee } from "@/lib/proformaPortee";
 import { getEntrepriseConfig } from "@/lib/entreprise";
@@ -80,7 +81,7 @@ export async function DELETE(_request: Request, { params }: Params) {
     const doc = await charger(id, documentId);
     if (!doc) return NextResponse.json({ error: "Pièce introuvable." }, { status: 404 });
     // Une facture normalisée liée à un encaissement en est la pièce : elle ne se retire pas.
-    const nbEncaissements = await prisma.paiement.count({ where: { factureDocumentId: documentId } });
+    const nbEncaissements = await prisma.paiement.count({ where: { factureDocumentId: documentId, ...ENCAISSEMENT_ACTIF } });
     if (nbEncaissements > 0) {
       return NextResponse.json(
         { error: `Cette facture est liée à ${nbEncaissements} encaissement(s) : elle ne peut pas être retirée. Modifiez-la si besoin.` },

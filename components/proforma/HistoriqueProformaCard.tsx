@@ -6,19 +6,46 @@ import { History } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { couleurActionProforma, libelleActionProforma } from '@/lib/proformaHistorique';
+import type { VersionProforma } from '@/lib/proformaVerrou';
 import { cn } from '@/lib/utils';
 
 interface EntreeHistorique {
   id: string;
   action: string;
   details: string | null;
-  donnees: { reprise?: boolean } | null;
+  donnees: { reprise?: boolean; versionAvant?: VersionProforma } | null;
   auteurEmail: string | null;
   auteurNom: string | null;
   createdAt: string;
 }
 
 const NB_VISIBLES = 8;
+
+/** Contenu de la proforma juste avant une modification. */
+function AncienneVersion({ v }: { v: VersionProforma }) {
+  const n = (x: number) => x.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
+  return (
+    <details className="mt-1 rounded border bg-slate-50 px-2 py-1.5 text-xs">
+      <summary className="cursor-pointer text-indigo-600">Voir la version d&apos;avant ({n(v.totalTTC)} {v.devise} TTC)</summary>
+      <p className="mt-2 font-medium">{v.objet}</p>
+      <ul className="mt-1 space-y-1">
+        {v.lignes.map((l, i) => (
+          <li key={i} className="flex justify-between gap-3">
+            <span className="min-w-0 break-words">
+              {l.designation} — {n(l.quantite)} × {n(l.prixUnitaire)}
+              {l.includeduree ? ` × ${n(l.duree)} ${l.uniteDuree.toLowerCase()}` : ''}
+            </span>
+            <span className="whitespace-nowrap tabular-nums">{n(l.montantTotal)}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-1.5 border-t pt-1.5 text-right tabular-nums">
+        HT {n(v.totalHT)}
+        {v.remise > 0 ? ` · remise ${n(v.remise)}` : ''} · TVA {n(v.tva)} · <strong>TTC {n(v.totalTTC)}</strong>
+      </p>
+    </details>
+  );
+}
 
 /**
  * Historique de la proforma : toutes les actions la concernant, de la plus récente à la plus
@@ -70,6 +97,7 @@ export function HistoriqueProformaCard({ invoiceId, version }: { invoiceId: stri
                     </span>
                   </div>
                   {h.details && <p className="mt-0.5 text-xs text-slate-700 break-words">{h.details}</p>}
+                  {h.donnees?.versionAvant && <AncienneVersion v={h.donnees.versionAvant} />}
                 </li>
               ))}
             </ol>

@@ -10,7 +10,7 @@ import { cloturerBudgetsMensuelsEchus, seuilsFranchis } from "@/lib/budgetSuivi"
 import { sendAlerteConsommationNotification } from "@/lib/email/demandeBudget";
 import { PaiementCommandeError } from "@/lib/commandeFournisseurSuivi";
 import { DepenseError, enregistrerDepense } from "@/lib/depenses/enregistrerDepense";
-import { isSoldeInsuffisantError } from "@/lib/cashJournal";
+import { isErreurCaisse } from "@/lib/cashJournal";
 
 const depenseSchema = z
   .object({
@@ -92,6 +92,15 @@ export async function POST(
     }
     const data = validation.data;
 
+    // On ne paie jamais un bon depuis une ligne de budget : c'est sa facture qui se paie, et elle consomme
+    // d'un coup toutes les lignes du bon (une avance se verse depuis la fiche du bon).
+    if (data.commandeId) {
+      return NextResponse.json(
+        { error: "Un bon de commande ne se paie pas depuis une ligne de budget : payez sa facture (liste des factures → « Appliquer le paiement »)." },
+        { status: 400 }
+      );
+    }
+
     // Receveur : facultatif pour un budget mensuel ou de campagne, obligatoire sinon.
     const demandeType = await prisma.demandeBudget.findUnique({ where: { id }, select: { type: true } });
     if (!data.nomReceveur && receveurObligatoire(demandeType?.type)) {
@@ -163,7 +172,7 @@ export async function POST(
 
     return NextResponse.json(resultat.budgetDepense, { status: 201 });
   } catch (error) {
-    if (error instanceof DepenseError || error instanceof UploadRejectedError || error instanceof PaiementCommandeError || isSoldeInsuffisantError(error)) {
+    if (error instanceof DepenseError || error instanceof UploadRejectedError || error instanceof PaiementCommandeError || isErreurCaisse(error)) {
       return NextResponse.json({ error: (error as Error).message }, { status: 400 });
     }
     console.error(`Erreur lors de l'enregistrement d'une dépense sur la demande ${id}:`, error);

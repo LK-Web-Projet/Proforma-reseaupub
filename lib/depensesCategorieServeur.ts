@@ -1,5 +1,5 @@
 import { OperationType, Prisma } from "@prisma/client";
-import { isEcritureBudgetAnnulee, isInternalTransferOut } from "@/lib/dashboardReporting";
+import { ANNULATION_SELECT, isEcritureAnnulee, isInternalTransferOut } from "@/lib/dashboardReporting";
 import { listeMois, moisCle, decalerMois } from "@/lib/depensesDepartement";
 import type { DepenseCaisse, OrigineDepenseCaisse, RapportDepensesCategorie } from "@/lib/depensesCategorie";
 
@@ -20,9 +20,9 @@ const ECRITURE_SELECT = {
   cashRegisterId: true,
   cashRegister: { select: { name: true } },
   budgetDepense: {
-    select: { annuleeAt: true, demandeBudget: { select: { id: true, numero: true } }, ligne: { select: { designation: true, categorie: true } } },
+    select: { demandeBudget: { select: { id: true, numero: true } }, ligne: { select: { designation: true, categorie: true } } },
   },
-  budgetDepenseAnnulee: { select: { id: true } },
+  ...ANNULATION_SELECT,
   facturePayee: { select: { reference: true, fournisseur: { select: { id: true, entreprise: true } } } },
   paiement: { select: { invoice: { select: { id: true, numero: true } } } },
   lotPaiement: { select: { reference: true, campagneNom: true, proformaId: true } },
@@ -77,11 +77,11 @@ export async function chargerRapportDepensesCategorie(
     db.cashRegister.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
   ]);
 
-  // Ni transfert vers une autre caisse, ni apport, ni dépense de budget annulée.
+  // Ni transfert vers une autre caisse, ni apport, ni écriture annulée.
   const toutesCaisses = new Set(caisses.map((c) => c.id));
   const depenses: DepenseCaisse[] = [];
   for (const e of ecritures) {
-    if (isEcritureBudgetAnnulee(e) || e.isApportDeCaisse || isInternalTransferOut(e.libelle, toutesCaisses)) continue;
+    if (isEcritureAnnulee(e) || e.isApportDeCaisse || isInternalTransferOut(e.libelle, toutesCaisses)) continue;
     const categorieLigne = e.budgetDepense?.ligne.categorie ?? null;
     depenses.push({
       id: e.id,

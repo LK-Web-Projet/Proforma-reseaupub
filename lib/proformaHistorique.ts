@@ -8,6 +8,7 @@ export const ACTIONS_PROFORMA = {
   MODIFICATION: { libelle: "Modification", couleur: "bg-blue-50 text-blue-700" },
   STATUT: { libelle: "Statut", couleur: "bg-indigo-50 text-indigo-700" },
   ENCAISSEMENT: { libelle: "Encaissement", couleur: "bg-green-50 text-green-700" },
+  ENCAISSEMENT_ANNULE: { libelle: "Encaissement annulé", couleur: "bg-orange-50 text-orange-700" },
   DEPENSE: { libelle: "Dépense", couleur: "bg-red-50 text-red-700" },
   DEPENSE_ANNULEE: { libelle: "Dépense annulée", couleur: "bg-orange-50 text-orange-700" },
   DEPENSE_RATTACHEE: { libelle: "Dépense rattachée au budget", couleur: "bg-orange-50 text-orange-700" },

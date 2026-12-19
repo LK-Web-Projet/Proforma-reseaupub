@@ -4,7 +4,7 @@ import { Prisma } from "@prisma/client";
 import { codeMoyenSchema } from "@/lib/moyensPaiement";
 import prisma from "@/lib/prisma";
 import { verifyIntegrationKey } from "@/lib/integrationAuth";
-import { isSoldeInsuffisantError } from "@/lib/cashJournal";
+import { isErreurCaisse } from "@/lib/cashJournal";
 import { DepenseError } from "@/lib/depenses/enregistrerDepense";
 import { enregistrerLotPaiement } from "@/lib/depenses/enregistrerLotPaiement";
 
@@ -146,7 +146,7 @@ export async function POST(request: NextRequest) {
       const deja = await reponseDeja(lot.reference);
       if (deja) return deja;
     }
-    if (error instanceof DepenseError || isSoldeInsuffisantError(error)) {
+    if (error instanceof DepenseError || isErreurCaisse(error)) {
       return NextResponse.json({ error: (error as Error).message }, { status: 400 });
     }
     console.error("Erreur API intégration - lot de paiement CampTrack:", error);

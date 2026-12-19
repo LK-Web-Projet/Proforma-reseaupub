@@ -18,28 +18,19 @@ import {
   type RecetteDetailLine,
   type DepenseDetailLine,
   type ProformaValideeDetailLine,
-  type BudgetAnnulationFields,
+  type AnnulationFields,
   isInternalTransferOut,
-  isEcritureBudgetAnnulee,
-  BUDGET_ANNULATION_SELECT,
+  isEcritureAnnulee,
+  ANNULATION_SELECT,
 } from '@/lib/dashboardReporting';
+import { EST_VENTE, ventesDeLaPeriode } from '@/lib/comptesTiersServeur';
+import { paiementEnFcfa, versFcfa } from '@/lib/devises';
 
-// Même table de conversion que app/api/statistiques/route.ts, pour rester cohérent
-// dans toute l'app quand on agrège des montants multi-devises.
-const EXCHANGE_RATES: Record<string, number> = { EUR: 655.957, USD: 615, XOF: 1 };
+// Marge d'une campagne : chiffre d'affaires HT (après remise) moins dépensé, sur les ventes réelles —
+// même définition que la carte « Rentabilité » de la proforma.
 
-// "Émise, validée ou payée" au sens de l'utilisateur = tous les statuts sauf Brouillon,
-// Annuler et Archiver (qui ne représentent pas une activité commerciale réelle à marger).
-const MARGE_STATUSES: StatusFacture[] = [
-  StatusFacture.Envoyer,
-  StatusFacture.Valider,
-  StatusFacture.Payer,
-  StatusFacture.Solde,
-];
-
-// Statuts pouvant avoir un reste à payer actif (exclut Solde/Annuler/Archiver/Brouillon).
+// Statuts pouvant avoir un reste à payer : le client a accepté (une proforma seulement envoyée n'est pas une créance).
 const IMPAYE_STATUSES: StatusFacture[] = [
-  StatusFacture.Envoyer,
   StatusFacture.Valider,
   StatusFacture.Payer,
 ];
@@ -80,7 +71,7 @@ async function getTresorerieSnapshot(now: Date) {
           },
         },
       },
-      ...BUDGET_ANNULATION_SELECT,
+      ...ANNULATION_SELECT,
     },
   });
 
@@ -150,7 +141,7 @@ async function getMonthlyEvolution(
     libelle: string;
     cashRegister: { name: string };
     paiement: { invoice: { resteAPayer: unknown; client: DetailClient | null } | null } | null;
-  } & BudgetAnnulationFields)[],
+  } & AnnulationFields)[],
   visibleIdsSet: Set<number>
 ) {
   const windowStart = startOfMonth(subMonths(now, 11));
@@ -159,13 +150,7 @@ async function getMonthlyEvolution(
   // classées sur dateValidation si connue, sinon dateCreation (proformas validées avant
   // l'ajout de ce champ — voir HISTORIQUE.md).
   const validatedInvoices = await prisma.invoice.findMany({
-    where: {
-      statut: { in: [StatusFacture.Valider, StatusFacture.Payer, StatusFacture.Solde] },
-      OR: [
-        { dateValidation: { gte: windowStart, lte: now } },
-        { dateValidation: null, dateCreation: { gte: windowStart, lte: now } },
-      ],
-    },
+    where: ventesDeLaPeriode({ gte: windowStart, lte: now }),
     select: {
       id: true,
       numero: true,
@@ -192,7 +177,7 @@ async function getMonthlyEvolution(
   let autresMouvementsTotal = 0;
   for (const e of entries13Mois) {
     const bucket = monthlyMap.get(format(e.date_operation, 'yyyy-MM'));
-    if (!bucket || isEcritureBudgetAnnulee(e)) continue;
+    if (!bucket || isEcritureAnnulee(e)) continue;
     const client = e.paiement?.invoice?.client ?? null;
 
     if (e.type === OperationType.RECETTE && !!e.paiement?.invoice) {
@@ -249,22 +234,25 @@ async function getMonthlyEvolution(
 async function getGlobalView(now: Date) {
   const [invoices, sums, statutCounts, debiteurs, soldees, impayesAnciens] = await Promise.all([
     prisma.invoice.findMany({
-      where: { statut: { in: MARGE_STATUSES } },
+      where: EST_VENTE,
       select: {
         id: true,
         numero: true,
         objet: true,
         dateCreation: true,
         statut: true,
+        totalHT: true,
         totalTTC: true,
+        isDiscountEnabled: true,
+        discountAmount: true,
         devise: true,
         client: { select: { nom: true } },
       },
       orderBy: { dateCreation: 'desc' },
     }),
-    prisma.paiement.groupBy({
-      by: ['invoiceId', 'type'],
-      _sum: { montant: true },
+    prisma.paiement.findMany({
+      where: { invoice: EST_VENTE },
+      select: { invoiceId: true, type: true, montant: true, montantFcfa: true, invoice: { select: { devise: true } } },
     }),
     prisma.invoice.groupBy({
       by: ['statut'],
@@ -301,30 +289,27 @@ async function getGlobalView(now: Date) {
     }),
   ]);
 
-  // Marge brute par proforma = Σ Paiement(PAIEMENT) − Σ Paiement(DEPENSE), par invoiceId.
-  const sumsByInvoice = new Map<string, { paiement: number; depense: number }>();
+  const sumsByInvoice = new Map<string, { encaisse: number; depense: number }>();
   for (const s of sums) {
-    const cur = sumsByInvoice.get(s.invoiceId) ?? { paiement: 0, depense: 0 };
-    if (s.type === PaiementType.PAIEMENT) cur.paiement += Number(s._sum.montant ?? 0);
-    else cur.depense += Number(s._sum.montant ?? 0);
+    const cur = sumsByInvoice.get(s.invoiceId) ?? { encaisse: 0, depense: 0 };
+    if (s.type === PaiementType.PAIEMENT) cur.encaisse += paiementEnFcfa(s, s.invoice.devise);
+    else cur.depense += paiementEnFcfa(s, s.invoice.devise);
     sumsByInvoice.set(s.invoiceId, cur);
   }
   const margeParProforma = invoices
     .map((inv) => {
-      const rate = EXCHANGE_RATES[inv.devise] ?? 1;
-      const { paiement = 0, depense = 0 } = sumsByInvoice.get(inv.id) ?? {};
-      const encaisse = paiement * rate;
-      const depenseXOF = depense * rate;
+      const { encaisse = 0, depense = 0 } = sumsByInvoice.get(inv.id) ?? {};
+      const caHT = versFcfa(Number(inv.totalHT) - (inv.isDiscountEnabled ? Number(inv.discountAmount) : 0), inv.devise);
       return {
         id: inv.id,
         numero: inv.numero,
         client: inv.client.nom,
         objet: inv.objet,
         statut: inv.statut,
-        totalTTC: Number(inv.totalTTC) * rate,
+        caHT,
         encaisse,
-        depense: depenseXOF,
-        margeBrute: encaisse - depenseXOF,
+        depense,
+        margeBrute: caHT - depense,
       };
     })
     .sort((a, b) => b.margeBrute - a.margeBrute);
@@ -408,25 +393,18 @@ async function getMonthView(now: Date, visibleIds: number[], visibleIdsSet: Set<
             },
           },
         },
-        ...BUDGET_ANNULATION_SELECT,
+        ...ANNULATION_SELECT,
       },
     }),
-    prisma.paiement.groupBy({
-      by: ['type'],
+    prisma.paiement.findMany({
       where: { datePaiement: { gte: monthStart, lte: monthEnd } },
-      _sum: { montant: true },
+      select: { type: true, montant: true, montantFcfa: true, invoice: { select: { devise: true } } },
     }),
     // Proformas ayant atteint "Valider" (même si elles ont depuis progressé vers
     // Payer/Solde), classées sur dateValidation si connue, sinon dateCreation
     // (proformas validées avant l'ajout de ce champ — voir HISTORIQUE.md).
     prisma.invoice.findMany({
-      where: {
-        statut: { in: [StatusFacture.Valider, StatusFacture.Payer, StatusFacture.Solde] },
-        OR: [
-          { dateValidation: { gte: monthStart, lte: monthEnd } },
-          { dateValidation: null, dateCreation: { gte: monthStart, lte: monthEnd } },
-        ],
-      },
+      where: ventesDeLaPeriode({ gte: monthStart, lte: monthEnd }),
       select: {
         id: true,
         numero: true,
@@ -443,7 +421,7 @@ async function getMonthView(now: Date, visibleIds: number[], visibleIdsSet: Set<
   // donc ce seul critère les exclut naturellement (plus fiable que la détection par regex
   // sur le libellé, encore utilisée côté dépenses où la notion ne s'applique pas).
   // Une dépense de budget annulée et sa contre-écriture s'annulent : exclues des deux côtés.
-  const reportingEntries = monthEntries.filter((e) => !isEcritureBudgetAnnulee(e));
+  const reportingEntries = monthEntries.filter((e) => !isEcritureAnnulee(e));
   const entreesLines = reportingEntries.filter(
     (e) => e.type === OperationType.RECETTE && !!e.paiement?.invoice
   );
@@ -526,8 +504,10 @@ async function getMonthView(now: Date, visibleIds: number[], visibleIdsSet: Set<
     });
   }
 
-  const paiementSum = monthPaiements.find((p) => p.type === PaiementType.PAIEMENT)?._sum.montant ?? 0;
-  const depenseSum = monthPaiements.find((p) => p.type === PaiementType.DEPENSE)?._sum.montant ?? 0;
+  const totalPaiements = (type: PaiementType) =>
+    monthPaiements.filter((p) => p.type === type).reduce((s, p) => s + paiementEnFcfa(p, p.invoice.devise), 0);
+  const paiementSum = totalPaiements(PaiementType.PAIEMENT);
+  const depenseSum = totalPaiements(PaiementType.DEPENSE);
 
   return {
     entreesLines: entreesLines.map((e) => ({

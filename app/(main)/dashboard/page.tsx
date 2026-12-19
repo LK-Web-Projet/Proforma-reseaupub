@@ -177,9 +177,9 @@ export default function DashboardPage() {
                   accent={{ bg: 'bg-red-100', text: 'text-red-700', border: 'border-t-red-500' }}
                 />
                 <StatCard
-                  title="Marge brute (paiements proforma) du mois"
+                  title="Encaissé moins dépensé (campagnes du mois)"
                   value={formatCurrency(monthData.margeProformaDuMois)}
-                  subValue="Basée sur les paiements liés aux proformas — peut différer de la caisse globale (loyer, salaires, etc.)"
+                  subValue="Argent reçu et sorti pour les proformas ce mois-ci — ce n'est pas la marge, qui se calcule sur le chiffre d'affaires HT"
                   icon={Wallet}
                   accent={{ bg: 'bg-blue-100', text: 'text-blue-700', border: 'border-t-blue-500' }}
                 />

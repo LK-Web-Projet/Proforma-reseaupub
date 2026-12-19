@@ -10,6 +10,12 @@ import { journaliserProforma, type AuteurHistorique } from "@/lib/proformaHistor
 import { fcfa, libelleStatutProforma } from "@/lib/proformaHistorique";
 import { libelleCampagne, SELECT_CAMPAGNE_PROFORMA } from "@/lib/campagneProforma";
 import { verifierCampagneProforma } from "@/lib/servicesCampagneServeur";
+import { ENCAISSEMENT_ACTIF, verrouillerProforma } from "@/lib/annulationEcriture";
+import { verrouProforma, type VersionProforma } from "@/lib/proformaVerrou";
+import { TAUX_TVA } from "@/lib/taxes";
+
+/** Modification refusée (proforma verrouillée, statut impossible) → 400, message tel quel. */
+class ModificationRefusee extends Error {}
 
 // ---------- Schéma de validation ----------
 const productSchema = z.object({
@@ -88,6 +94,7 @@ export async function GET(
           include: {
             // Encaissement : facture normalisée qu'il règle.
             factureDocument: { select: { id: true, numeroFacture: true, fileName: true, url: true } },
+            annulation: { select: { id: true, notes: true } },
             cashJournalEntry: {
               include: {
                 attachments: true,
@@ -173,9 +180,70 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
     const updatedFacture = await prisma.$transaction(async (tx) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const updatedFactureData: any = {};
-      const currentInvoice = await tx.invoice.findUnique({ where: { id } });
+      // Verrou : un encaissement enregistré au même moment ne peut pas se glisser pendant la modification.
+      await verrouillerProforma(tx, id);
+      const currentInvoice = await tx.invoice.findUnique({
+        where: { id },
+        include: {
+          produits: true,
+          documents: { select: { type: true } },
+          _count: { select: { paiements: { where: ENCAISSEMENT_ACTIF } } },
+        },
+      });
       if (!currentInvoice) throw new Error("Facture non trouvée pour la mise à jour");
       previousStatut = currentInvoice.statut;
+      const aRecette = currentInvoice._count.paiements > 0;
+
+      // Ce qui change vraiment dans le contenu chiffré (l'écran renvoie toujours toute la proforma).
+      const cleLigne = (l: { designation: string; quantite: unknown; prixUnitaire: unknown; duree?: unknown; uniteDuree?: string | null; includeduree?: boolean | null }, produitId: string) =>
+        [produitId, l.designation, toNumber(l.quantite), toNumber(l.prixUnitaire), toNumber(l.duree ?? 0), l.uniteDuree ?? "jour", !!l.includeduree].join("|");
+      const lignesChangent =
+        !!produits &&
+        produits.map((l) => cleLigne(l, l.produitId)).sort().join("\n") !== currentInvoice.produits.map((l) => cleLigne(l, l.productId)).sort().join("\n");
+      const contenuChange =
+        lignesChangent ||
+        (!!devise && devise !== currentInvoice.devise) ||
+        (!!objet && objet !== currentInvoice.objet) ||
+        (paymentConditionPercentage !== undefined && paymentConditionPercentage !== currentInvoice.paymentConditionPercentage) ||
+        (isTaxExempt !== undefined && isTaxExempt !== currentInvoice.isTaxExempt) ||
+        (isDiscountEnabled !== undefined && isDiscountEnabled !== currentInvoice.isDiscountEnabled) ||
+        ((isDiscountEnabled ?? currentInvoice.isDiscountEnabled) &&
+          ((discountType !== undefined && discountType !== currentInvoice.discountType) ||
+            (discountValue !== undefined && discountValue !== Number(currentInvoice.discountValue))));
+      if (contenuChange) {
+        const verrou = verrouProforma({ statut: currentInvoice.statut, documents: currentInvoice.documents, aRecette });
+        if (verrou) throw new ModificationRefusee(verrou);
+      }
+      if (statut && statut !== currentInvoice.statut) {
+        if (statut === "Payer" || statut === "Solde") {
+          throw new ModificationRefusee("« Payée » et « Soldée » sont posés par les encaissements : enregistrez le paiement du client.");
+        }
+        if (aRecette && !(statut === "Archiver" && currentInvoice.statut === "Solde")) {
+          throw new ModificationRefusee(
+            statut === "Archiver"
+              ? "Il reste un montant à recevoir sur cette proforma : elle ne peut être archivée qu'une fois soldée."
+              : "Cette proforma a reçu un paiement : annulez d'abord l'encaissement (journal de caisse) pour changer son statut."
+          );
+        }
+      }
+      // Copie de la version remplacée, gardée dans l'historique.
+      const versionAvant: VersionProforma = {
+        objet: currentInvoice.objet,
+        devise: currentInvoice.devise,
+        totalHT: Number(currentInvoice.totalHT),
+        remise: currentInvoice.isDiscountEnabled ? Number(currentInvoice.discountAmount) : 0,
+        tva: Number(currentInvoice.tva),
+        totalTTC: Number(currentInvoice.totalTTC),
+        lignes: currentInvoice.produits.map((l) => ({
+          designation: l.designation,
+          quantite: l.quantite,
+          prixUnitaire: Number(l.prixUnitaire),
+          duree: Number(l.duree),
+          uniteDuree: l.uniteDuree,
+          includeduree: l.includeduree,
+          montantTotal: Number(l.montantTotal),
+        })),
+      };
 
       if (statut) {
         updatedFactureData.statut = statut;
@@ -217,7 +285,12 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
 
 
       // Handle gestionnaire update
+      let commercialChange = false;
       if (gestionnaireId !== undefined) {
+        const avant = await tx.invoiceGestionnaire.findMany({ where: { invoiceId: id }, select: { gestionnaireId: true } });
+        commercialChange = avant.length !== (gestionnaireId ? 1 : 0) || avant.some((g) => g.gestionnaireId !== gestionnaireId);
+      }
+      if (gestionnaireId !== undefined && commercialChange) {
         await tx.invoiceGestionnaire.deleteMany({ where: { invoiceId: id } });
         if (gestionnaireId) { // if not null
           await tx.invoiceGestionnaire.create({
@@ -231,8 +304,9 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
       }
 
       if (
-        produits || isTaxExempt !== undefined ||
-        isDiscountEnabled !== undefined || discountType !== undefined || discountValue !== undefined
+        contenuChange &&
+        (produits || isTaxExempt !== undefined ||
+          isDiscountEnabled !== undefined || discountType !== undefined || discountValue !== undefined)
       ) {
         console.log("Mise à jour des produits, de l'exonération de taxe ou de la remise et calcul des totaux.");
 
@@ -250,7 +324,7 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
             )
           : 0;
         const totalHTApresRemise = totalHT - discountAmount;
-        const montantTVA = finalIsTaxExempt ? 0 : totalHTApresRemise * 0.18;
+        const montantTVA = finalIsTaxExempt ? 0 : totalHTApresRemise * TAUX_TVA;
         const totalTTC = totalHTApresRemise + montantTVA;
 
         console.log(`Nouveaux totaux calculés: HT=${totalHT}, Remise=${discountAmount}, TVA_amount=${montantTVA}, TTC=${totalTTC}`);
@@ -284,7 +358,7 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
         }
 
         // Product updates only if they are provided
-        if (produits) {
+        if (produits && lignesChangent) {
           await tx.invoiceProduit.deleteMany({ where: { invoiceId: id } });
 
           for (const p of produits) {
@@ -333,7 +407,7 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
         );
       }
       const libellesChamps: [boolean, string][] = [
-        [!!produits, "lignes"],
+        [lignesChangent, "lignes"],
         [!!objet && objet !== currentInvoice.objet, "objet"],
         [!!devise && devise !== currentInvoice.devise, "devise"],
         [!!info && info !== currentInvoice.info, "informations"],
@@ -345,7 +419,7 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
             (discountValue !== undefined && discountValue !== Number(currentInvoice.discountValue)),
           "remise",
         ],
-        [gestionnaireId !== undefined, "commercial"],
+        [gestionnaireId !== undefined && commercialChange, "commercial"],
       ];
       const champsModifies = libellesChamps.filter(([change]) => change).map(([, libelle]) => libelle);
       if (champsModifies.length > 0) {
@@ -357,7 +431,7 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
           "MODIFICATION",
           `Modifié : ${champsModifies.join(", ")}${Math.abs(totalApres - totalAvant) > 0.5 ? ` — total TTC ${fcfa(totalAvant)} → ${fcfa(totalApres)}` : ""}`,
           auteur,
-          { champs: champsModifies, totalAvant, totalApres }
+          { champs: champsModifies, totalAvant, totalApres, ...(contenuChange ? { versionAvant: { ...versionAvant, lignes: versionAvant.lignes.map((l) => ({ ...l })) } } : {}) }
         );
       }
       if (finalUpdate.statut !== currentInvoice.statut) {
@@ -373,7 +447,7 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
 
       return finalUpdate;
     }, {
-      timeout: 15000, // 15 seconds
+      timeout: 30000, // base distante : chaque requête peut prendre une seconde
     });
 
     console.log("Mise à jour de la facture réussie.");
@@ -395,6 +469,7 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
     return NextResponse.json(updatedFacture);
 
   } catch (error: Error | unknown) {
+    if (error instanceof ModificationRefusee) return NextResponse.json({ error: error.message }, { status: 400 });
     console.error("Erreur lors de la mise à jour de la facture :", error);
     return NextResponse.json(
       { error: "Erreur Interne du Serveur", details: (error as Error).message || error },
@@ -439,6 +514,9 @@ async function modifierAvecDroits(id: string, body: unknown) {
   }
   const cible = typeof donnees.statut === "string" ? (donnees.statut as StatusFacture) : null;
   const droitNecessaire = cible ? droitChangementStatutProforma(actuelle.statut, cible) : null;
+  if (cible && cible !== actuelle.statut && (cible === "Payer" || cible === "Solde")) {
+    return NextResponse.json({ error: "« Payée » et « Soldée » sont posés par les encaissements : enregistrez le paiement du client." }, { status: 400 });
+  }
   if (droitNecessaire && !peut(droits, droitNecessaire)) return refusDroit(droitNecessaire);
 
   const utilisateur = await prisma.user.findUnique({ where: { id: droits.userId }, select: { nom: true } });

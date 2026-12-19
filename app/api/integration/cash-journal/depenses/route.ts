@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { verifyIntegrationKey } from "@/lib/integrationAuth";
-import { isSoldeInsuffisantError, recordCashMovement } from "@/lib/cashJournal";
+import { isErreurCaisse, recordCashMovement } from "@/lib/cashJournal";
 import { budgetsDeLaProforma, DepenseError, enregistrerDepense } from "@/lib/depenses/enregistrerDepense";
 import {
   ConflitPaiementCampTrack,
@@ -123,7 +123,7 @@ export async function POST(request: NextRequest) {
 /** Refus « métier » (message pour l'utilisateur) ; null pour un conflit de référence ou une panne. */
 function refusDe(error: unknown): { message: string; status: 400 | 404 } | null {
   if (error instanceof RefusPaiementCampTrack) return { message: error.message, status: error.status };
-  if (error instanceof DepenseError || isSoldeInsuffisantError(error)) return { message: (error as Error).message, status: 400 };
+  if (error instanceof DepenseError || isErreurCaisse(error)) return { message: (error as Error).message, status: 400 };
   return null;
 }
 

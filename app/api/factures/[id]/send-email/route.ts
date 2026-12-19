@@ -120,14 +120,19 @@ export async function POST(
     await transporter.sendMail(mailOptions);
 
     // 📝 Mise à jour du statut
+    // Seul un brouillon devient « Envoyée » : renvoyer une proforma validée ou payée ne doit
+    // pas la faire reculer (elle sortirait des ventes et des encaissements).
     const statutAvant = facture.statut;
-    await prisma.invoice.update({
-      where: { id },
-      data: { statut: "Envoyer" },
-    });
+    const passeEnEnvoyee = statutAvant === "Brouillon";
+    if (passeEnEnvoyee) {
+      await prisma.invoice.update({
+        where: { id },
+        data: { statut: "Envoyer" },
+      });
+    }
     const auteurHisto = (await auteurDepuisUtilisateur(prisma, droitsAcces.userId)) ?? { email: droitsAcces.email };
     await journaliserProforma(prisma, id, "EMAIL_ENVOYE", `Proforma envoyée par e-mail à ${facture.client.email}`, auteurHisto, { destinataire: facture.client.email });
-    if (statutAvant !== "Envoyer") {
+    if (passeEnEnvoyee) {
       await journaliserProforma(prisma, id, "STATUT", `Statut : ${libelleStatutProforma(statutAvant)} → Envoyée (envoi par e-mail)`, auteurHisto, { ancien: statutAvant, nouveau: "Envoyer" });
     }
 

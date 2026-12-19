@@ -43,6 +43,7 @@ import { Badge } from '@/components/ui/badge';
 import { Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ProduitFournisseur } from '@prisma/client';
+import { TAUX_AIB, TAUX_TVA } from '@/lib/taxes';
 
 // Seules les proformas confirmées côté client peuvent être associées à un BCF.
 const STATUTS_PROFORMA_ASSOCIABLES = ['Valider', 'Payer', 'Solde'];
@@ -70,8 +71,6 @@ interface CommandeFournisseurModalProps {
 const formatMontant = (value: number) =>
   new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'XOF' }).format(value);
 
-const TAUX_TVA = 0.18;
-const TAUX_AIB = 0.03;
 
 export function CommandeFournisseurModal({
   isOpen,

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { ENCAISSEMENT_ACTIF } from "@/lib/annulationEcriture";
 import { Prisma } from "@prisma/client";
 import { requirePermission } from "@/lib/authz";
 import { filtrePorteeProformas } from "@/lib/proformaPortee";
@@ -32,7 +33,7 @@ export async function GET(request: Request) {
         totalTTC: true,
         resteAPayer: true,
         client: { select: { nom: true } },
-        _count: { select: { paiements: { where: { type: "PAIEMENT" } } } },
+        _count: { select: { paiements: { where: ENCAISSEMENT_ACTIF } } },
         documents: {
           where: { type: "FACTURE_NORMALISEE" },
           orderBy: { createdAt: "desc" },
@@ -44,7 +45,7 @@ export async function GET(request: Request) {
             precision: true,
             fileName: true,
             url: true,
-            encaissements: { select: { montant: true } },
+            encaissements: { where: ENCAISSEMENT_ACTIF, select: { montant: true } },
           },
         },
       },

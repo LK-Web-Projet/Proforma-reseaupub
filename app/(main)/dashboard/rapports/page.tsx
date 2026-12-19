@@ -58,15 +58,17 @@ const CARDS: RapportCardDef[] = [
   },
   {
     title: 'Ventes à percevoir',
-    description: 'Proformas avec un reste à payer, par client.',
+    description: 'Ce que chaque client doit encore, par ancienneté, avec relevé de compte.',
     icon: TrendingUp,
     color: 'orange',
+    href: '/dashboard/rapports/ventes-a-percevoir',
   },
   {
     title: 'Achats fournisseurs',
-    description: 'Bons de commande et factures fournisseurs à payer.',
+    description: 'Ce qui est dû à chaque prestataire, par ancienneté, avec relevé de compte.',
     icon: Package,
     color: 'orange',
+    href: '/dashboard/rapports/achats-fournisseurs',
   },
   {
     title: 'Suivi budgétaire',

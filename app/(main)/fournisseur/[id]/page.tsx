@@ -21,6 +21,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import FournisseurProduits from "@/components/fournisseurs/FournisseurProduits";
 import FournisseurCommandes from "@/components/fournisseurs/FournisseurCommandes";
 import FournisseurDocuments from "@/components/fournisseurs/FournisseurDocuments";
+import { ReleveCompteButton } from "@/components/ReleveCompteButton";
 import { AttachmentPreviewButton } from "@/components/AttachmentPreviewButton";
 import { PayerFactureDialog } from "@/components/fournisseurs/PayerFactureDialog";
 import { FactureFournisseurModal, FactureFournisseurData } from "@/components/FactureFournisseurModal";
@@ -128,6 +129,9 @@ export default function FournisseurDetailsPage() {
           actif={fournisseur.actif}
           onSuccess={fetchFournisseurDetails}
         />
+        <div className="ml-auto">
+          <ReleveCompteButton url={`/api/fournisseurs/${id}/releve`} />
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-4 text-sm text-muted-foreground mb-4">

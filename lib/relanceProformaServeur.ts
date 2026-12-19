@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
+import { ENCAISSEMENT_ACTIF } from "@/lib/annulationEcriture";
 import { getBudgetRecipients } from "@/lib/budgetDestinataires";
 import { escapeHtml } from "@/lib/email/sendEmail";
 import { notifier, texteBrut } from "@/lib/notifications/notifier";
@@ -39,7 +40,7 @@ export async function relancesEchues(db: Prisma.TransactionClient, maintenant: D
           statut: true,
           resteAPayer: true,
           client: { select: { nom: true } },
-          _count: { select: { paiements: { where: { type: "PAIEMENT" } } } },
+          _count: { select: { paiements: { where: ENCAISSEMENT_ACTIF } } },
         },
       },
     },

@@ -1,62 +1,27 @@
+import { NextResponse } from "next/server";
+import prisma from "@/lib/prisma";
 import { requirePermission } from "@/lib/authz";
-import { NextResponse } from 'next/server';
-import { OperationType } from '@prisma/client';
-import prisma from '@/lib/prisma';
+import { recalculerSoldesCaisse } from "@/lib/cashJournal";
 
-
-// Recalcule tous les soldes du journal : réservé au droit « Saisir au journal de caisse ».
+/**
+ * POST /api/cash-journal/recalculate — recalcule les soldes de toutes les caisses, une transaction par
+ * caisse (lib/cashJournal.ts, recalculerSoldesCaisse). Droit « Recalculer les soldes ». Renvoie ce qui
+ * a changé.
+ */
 export async function POST() {
   const droitsAcces = await requirePermission("finance.recalculer");
   if (droitsAcces instanceof NextResponse) return droitsAcces;
   try {
-    // Fetch all cash registers
-    const cashRegisters = await prisma.cashRegister.findMany();
-
-    for (const register of cashRegisters) {
-      let currentBalance = 0;
-
-      // Fetch all journal entries for the current register, ordered by date and creation time
-      const journalEntries = await prisma.cashJournal.findMany({
-        where: { cashRegisterId: register.id },
-        orderBy: [
-          { date_operation: 'asc' },
-          { createdAt: 'asc' },
-        ],
-      });
-
-      // Recalculate solde for each entry and update the entry
-    for (const entry of journalEntries) {
-      switch (entry.type) {
-        case OperationType.RECETTE:
-          currentBalance += entry.montant;
-          break;
-
-        case OperationType.DEPENSE:
-          currentBalance -= entry.montant;
-          break;
-
-        case OperationType.TRANSFERT:
-          // Aucun impact direct sur le solde
-          break;
-      }
-
-      await prisma.cashJournal.update({
-        where: { id: entry.id },
-        data: { solde: currentBalance },
-      });
-    }
-
-
-      // Update the final balance for the cash register
-      await prisma.cashRegister.update({
-        where: { id: register.id },
-        data: { balance: currentBalance },
-      });
-    }
-
-    return NextResponse.json({ message: 'Cash journal recalculation successful.' }, { status: 200 });
+    const caisses = await prisma.cashRegister.findMany({ select: { id: true }, orderBy: { id: "asc" } });
+    const resultats = [];
+    for (const { id } of caisses) resultats.push(await prisma.$transaction((tx) => recalculerSoldesCaisse(tx, id)));
+    const corrigees = resultats.filter((r) => r.ecrituresCorrigees > 0 || Math.abs(r.soldeApres - r.soldeAvant) > 0.004);
+    return NextResponse.json({
+      message: corrigees.length === 0 ? "Tous les soldes étaient justes." : `Soldes corrigés sur ${corrigees.length} caisse(s).`,
+      corrigees,
+    });
   } catch (error) {
-    console.error('Error during cash journal recalculation:', error);
-    return NextResponse.json({ error: 'An error occurred during cash journal recalculation.' }, { status: 500 });
+    console.error("Erreur lors du recalcul des soldes de caisse :", error);
+    return NextResponse.json({ error: "Le recalcul des soldes a échoué." }, { status: 500 });
   }
 }

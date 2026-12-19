@@ -285,6 +285,24 @@ export const MODULES_DROITS: ModuleDroits[] = [
         description: "Un moyen inactif n'est plus proposé, mais reste affiché sur les anciennes opérations.",
         groupe: "Moyens de paiement",
       },
+      {
+        key: "finance.annuler",
+        label: "Annuler une écriture",
+        description: "Encaissement, dépense hors budget, recette ou transfert saisi par erreur : contre-écriture du jour, rien n'est effacé.",
+        groupe: "Contrôle et clôture",
+      },
+      {
+        key: "finance.arrete",
+        label: "Faire un arrêté de caisse",
+        description: "Compter l'argent, le comparer au solde et imprimer le procès-verbal.",
+        groupe: "Contrôle et clôture",
+      },
+      {
+        key: "finance.cloturer",
+        label: "Clôturer ou rouvrir une période",
+        description: "Plus aucune opération de caisse à une date clôturée.",
+        groupe: "Contrôle et clôture",
+      },
       { key: "finance.recalculer", label: "Recalculer les soldes" },
       { key: "finance.justificatifs", label: "Joindre un justificatif à une écriture" },
       { key: "finance.exporter", label: "Exporter le journal (Excel)" },
@@ -420,6 +438,14 @@ export function permissionsAvantGrille(pages: string[], flags: Record<RoleFlag, 
         case "finance.recalculer":
           if (set.has("finance") && flags.canSaisirCaisse) cles.push(a.key);
           break;
+        // Miroir de la reprise de la migration 20261214100000_audit_caisse_annulation_cloture.
+        case "finance.annuler":
+        case "finance.cloturer":
+          if (set.has("finance") && flags.canValidateBudgetMensuel) cles.push(a.key);
+          break;
+        case "finance.arrete":
+          if (set.has("finance") && (flags.canSaisirCaisse || flags.canValidateBudgetMensuel)) cles.push(a.key);
+          break;
         case "parametres.reglages":
         case "parametres.notifications":
         case "parametres.servicesCampagne":
@@ -451,12 +477,14 @@ export function permissionsAvantGrille(pages: string[], flags: Record<RoleFlag, 
 }
 
 /**
+ * « Payée » et « Soldée » sont posés par les encaissements : aucun droit ne permet de les choisir.
  * Droit exigé pour faire passer une proforma du statut `actuel` au statut `cible` (null = aucun).
  * Validée → « Valider » ; Annulée, ou sortir d'Annulée → « Annuler » ; autres → « Changer le
  * statut ». Partagé par l'écran (liste des statuts proposés) et la route PUT/PATCH.
  */
 export function droitChangementStatutProforma(actuel: string, cible: string): string | null {
   if (cible === actuel) return null;
+  if (cible === "Payer" || cible === "Solde") return "statut-automatique";
   if (cible === "Valider") return "proforma.valider";
   if (cible === "Annuler" || actuel === "Annuler") return "proforma.annuler";
   return "proforma.changerStatut";

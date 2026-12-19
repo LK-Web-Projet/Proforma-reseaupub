@@ -18,6 +18,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { ReleveCompteButton } from "@/components/ReleveCompteButton";
 import { 
     Search, FileText, CheckCircle2, Wallet, 
     CheckSquare, AlertCircle, Archive, 
@@ -251,7 +252,8 @@ export default function ClientDetailPage() {
                 </div>
             </div>
         </div>
-        <div className="flex gap-2 relative">
+        <div className="flex flex-wrap gap-2 relative">
+            <ReleveCompteButton url={`/api/clients/${client.id}/releve`} />
             {peut("client.modifier") && (
             <Button onClick={() => setIsEditing(!isEditing)} variant={isEditing ? "destructive" : "outline"} size="sm">
                 {isEditing ? <><X className="w-4 h-4 mr-2" /> Annuler</> : <><Edit3 className="w-4 h-4 mr-2" /> Modifier</>}

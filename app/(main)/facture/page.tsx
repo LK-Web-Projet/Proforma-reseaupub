@@ -25,6 +25,7 @@ import { etatPiecesProforma, type EtatPiecesProforma } from '@/lib/proformaPiece
 import { ActionsProformaMenu, type MajProformaListe } from '@/components/proforma/ActionsProformaMenu';
 import { NomCampagne } from '@/components/proforma/NomCampagne';
 import { libelleCampagneProforma, texteRechercheCampagne } from '@/lib/campagneProforma';
+import { versFcfa } from '@/lib/devises';
 import { useRouter } from 'next-nprogress-bar';
 import { AlertTriangle, BellRing } from 'lucide-react';
 
@@ -43,14 +44,6 @@ function formatMoney(amount: number, currency: string) {
     minimumFractionDigits: 0,
   });
 }
-
-// Taux de conversion pour la synthèse (approximatifs pour USD)
-const CONVERSION_RATES: Record<string, number> = {
-  'EUR': 655.957,
-  'USD': 600,
-  'XAF': 1,
-  'XOF': 1,
-};
 
 export default function Home() {
   const { peut } = useDroits();
@@ -117,9 +110,8 @@ export default function Home() {
     };
 
     allFactures.forEach(f => {
-      const rate = CONVERSION_RATES[f.devise] || 1;
-      const totalTTC = Number(f.totalTTC) * rate;
-      const remaining = Number(f.resteAPayer) * rate;
+      const totalTTC = versFcfa(Number(f.totalTTC), f.devise);
+      const remaining = versFcfa(Number(f.resteAPayer), f.devise);
       const paid = totalTTC - remaining;
       
       if (initialStats[f.statut]) {

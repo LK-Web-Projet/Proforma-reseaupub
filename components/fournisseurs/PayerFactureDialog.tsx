@@ -147,7 +147,9 @@ export function PayerFactureDialog({
           ? `Avance de ${fcfa(r.montant)} versée.`
           : r.mode === 'CAISSE'
             ? `Paiement de ${fcfa(r.montant)} sorti de la caisse : facture payée.`
-            : `Paiement de ${fcfa(r.montant)} appliqué : facture payée.`
+            : r.nbDepenses > 1
+              ? `Paiement de ${fcfa(r.montant)} appliqué sur ${r.nbDepenses} lignes de budget : facture payée.`
+              : `Paiement de ${fcfa(r.montant)} appliqué : facture payée.`
       );
       onPaye();
       onClose();
@@ -218,8 +220,8 @@ export function PayerFactureDialog({
                     <li>sortir {infos.reste > 0 ? fcfa(infos.reste) : "l'argent"} de la caisse choisie ;</li>
                     {infos.mode === 'BUDGET' && infos.ligne && (infos.lignesBon?.length ?? 0) > 1 && (
                       <li>
-                        le répartir entre les {infos.lignesBon!.length} lignes du budget {infos.ligne.budgetNumero} (une dépense par ligne, pour le reste de
-                        sa part) ;
+                        consommer d&apos;un coup toutes les lignes de budget du bon (budget {infos.ligne.budgetNumero}) :{' '}
+                        {infos.lignesBon!.filter((l) => l.resteBon > 0.004).map((l) => `${l.designation} ${fcfa(l.resteBon)}`).join(', ')} ;
                       </li>
                     )}
                     {infos.mode === 'BUDGET' && infos.ligne && (infos.lignesBon?.length ?? 0) <= 1 && (

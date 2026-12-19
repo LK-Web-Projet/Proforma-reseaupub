@@ -34,9 +34,8 @@ import {
     type RattachementCommande,
     type RepartitionBudget,
 } from "@/components/fournisseurs/RattachementCommandeField";
+import { TAUX_AIB, TAUX_TVA } from '@/lib/taxes';
 
-const TAUX_TVA = 0.18;
-const TAUX_AIB = 0.03;
 
 // Seules les proformas confirmées côté client peuvent être associées à un BCF.
 const STATUTS_PROFORMA_ASSOCIABLES = ['Valider', 'Payer', 'Solde'];

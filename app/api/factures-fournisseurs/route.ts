@@ -209,13 +209,13 @@ export async function POST(req: NextRequest) {
     }
 
     const existing = await prisma.factureFournisseur.findUnique({
-      where: { reference },
+      where: { fournisseurId_reference: { fournisseurId, reference } },
       select: { id: true },
     });
     if (existing) {
       return NextResponse.json(
         {
-          message: `Une facture avec la référence "${reference}" existe déjà. Merci d'utiliser une référence unique.`,
+          message: `Ce prestataire a déjà une facture n° « ${reference} » : vérifiez qu'elle n'est pas saisie deux fois.`,
         },
         { status: 409 },
       );
@@ -250,7 +250,7 @@ export async function POST(req: NextRequest) {
     if (error instanceof Prisma.PrismaClientKnownRequestError) {
       if (error.code === "P2002") {
         return NextResponse.json(
-          { message: "Une facture avec cette référence existe déjà." },
+          { message: "Ce prestataire a déjà une facture avec ce numéro." },
           { status: 409 },
         );
       }

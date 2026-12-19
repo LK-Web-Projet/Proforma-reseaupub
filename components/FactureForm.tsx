@@ -1,5 +1,6 @@
 "use client";
 
+import { TAUX_TVA } from "@/lib/taxes";
 import React, { useState, useEffect } from "react";
 import {
   useForm,
@@ -199,7 +200,7 @@ export default function FactureForm() {
       )
     : 0;
   const totalHTApresRemise = totalHT - discountAmount;
-  const tva = watchedIsTaxExempt ? 0 : totalHTApresRemise * 0.18;
+  const tva = watchedIsTaxExempt ? 0 : totalHTApresRemise * TAUX_TVA;
   const totalTTC = totalHTApresRemise + tva;
 
   const onSubmit: SubmitHandler<FactureFormInput> = async (data) => {
