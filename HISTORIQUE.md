@@ -25,6 +25,58 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-20 (suite 7) — Lecture automatique des factures normalisées (audit 4.2)
+
+**Demande / Contexte**
+Ne plus saisir la facture normalisée à la main : on la dépose, tout se remplit, on vérifie et on corrige ce qui n'est pas sensible. Deux exemples fournis dans `docs/exemples/` : une facture de vente de ReseauPub et une facture d'un prestataire. Choix de l'utilisateur :
+- refus (avec message clair) si l'IFU de l'émetteur n'est pas celui de l'entreprise (Paramètres) ;
+- client différent : simple avertissement ;
+- lecture aux deux endroits : pièces de la proforma et encaissement client (fiche proforma et journal de caisse).
+
+**Modifications apportées**
+- `package.json` : outil de lecture de PDF `unpdf` (sans dépendance système, fonctionne dans Next.js).
+- `lib/factureNormalisee.ts` (nouveau, écran et serveur) : lecture du texte d'une facture e-MECeF :
+  - référence (tiret reconstruit, nom du fichier en appui), date, heure et code MECeF, compteurs ;
+  - émetteur et IFU, client et IFU, numéro de proforma (« RP-PRO-AA/MM-NNNN » reconstruit) ;
+  - total, lignes, taxes (groupe, HT, TVA), modes de paiement (reliés aux moyens de l'application), AIB déjà payé ;
+  - taux de détection sur 12 informations principales ; comparaison de noms tolérante.
+- `lib/factureNormaliseeServeur.ts` (nouveau) :
+  - contrôles : émetteur (IFU obligatoire), facture de vente seulement, proforma indiquée, client et IFU, montant comparé au total et au reste, TVA, doublon (même référence, tirets ignorés) ;
+  - `preparerFactureDeposee` : appelé à chaque enregistrement ; facture lue → numéro, montant et date pris du document ; scan ou photo → numéro et montant obligatoires, doublon refusé.
+- `app/api/factures-normalisees/lire/route.ts` (nouveau) : lecture sans enregistrement, pour les écrans (droit « pièces » ou « encaisser », portée respectée).
+- `prisma/schema.prisma` + migration `20261220160000_lecture_facture_normalisee` : sur la pièce, « lue automatiquement », code MECeF, avertissements du dépôt ; index sur le numéro. Appliquée sur la base de test seulement.
+- `app/api/factures/[id]/documents/route.ts`, `[documentId]/route.ts`, `app/api/factures/[id]/paiements/route.ts` : mêmes contrôles à l'enregistrement ; numéro, montant et date d'une facture lue non modifiables ; à l'encaissement, une facture déjà jointe à la proforma est reprise au lieu d'être rangée deux fois.
+- `components/proforma/LectureFactureNormalisee.tsx` (nouveau) : résultat de la lecture (taux, contrôles en vert / orange / rouge).
+- `components/proforma/PiecesProformaCard.tsx` : lecture dès le choix du fichier, champs remplis et verrouillés, enregistrement bloqué en cas de refus ; mention « lue automatiquement » et avertissements sur la liste des pièces.
+- `components/caisse/EncaissementClientDialog.tsx` : la facture passe en premier ; au journal de caisse, zone « Déposez la facture normalisée » qui choisit la proforma indiquée ; nature, montant, moyen de paiement (donc la caisse) et facture préremplis ; relecture si l'on choisit une autre proforma.
+- `docs/audit-gestion-financiere.md` : étape simple de la 4.2 marquée faite.
+
+**Erreurs rencontrées & solutions**
+- Le texte lu perd des tirets (« EM01019631734 », « RPPRO26/110383 ») et sort parfois lettre par lettre → reconstruction d'après le format fixe ; vérifié aussi avec un fichier renommé.
+- Montage d'essai : module de connexion et nom du fichier d'essai manquants, fausse caisse sans le champ « visible » → corrigés (rien à voir avec l'application).
+- Deux fichiers en fins de ligne Windows : mes remplacements ne les trouvaient pas → scripts adaptés.
+
+**Vérifications**
+- Lecture des deux exemples : 100 % des 12 informations, avec ou sans le nom d'origine du fichier.
+- 15 essais réels sur la base de test, tous bons :
+  - lecture, proforma retrouvée d'office, contrôles concordants ;
+  - autre proforma : avertissements sans refus ;
+  - facture du prestataire refusée (lecture, pièces, encaissement : rien d'enregistré) ;
+  - pièce jointe avec numéro, montant et date du document même si la saisie dit autre chose ;
+  - doublons refusés (même proforma, autre proforma, fichier renommé, numéro écrit autrement) ;
+  - modification : numéro, montant et date verrouillés, envoi et relance modifiables ;
+  - photo : numéro et montant exigés, puis jointe ;
+  - données et fichiers d'essai supprimés.
+- Essai d'écran dans un navigateur (fenêtre d'encaissement depuis le journal de caisse) : proforma choisie d'office, « Paiement total » 106 200, Mobile Money et sa caisse, champs verrouillés, envoi correct ; cas refusé : bouton bloqué.
+- Vérification du code : 0 erreur. Contrôle de style : propre.
+
+**À tester / points d'attention**
+- Mettre à jour la base de production (`migrate deploy`) au prochain déploiement, et installer les dépendances (`unpdf`).
+- Les anciennes factures jointes ne sont pas relues.
+- Le taux de 100 % vaut pour les PDF d'origine de la plateforme e-MECeF ; un scan ou une photo n'a pas de texte à lire (saisie à la main).
+- Factures d'avoir : refusées pour l'instant (à prévoir avec l'avoir de la 4.2).
+- Suite possible : même lecteur pour les factures des prestataires (IFU du prestataire, client = ReseauPub, AIB déjà payé).
+
 ## 2026-12-20 (suite 6) — Motif de perte des proformas (audit 4.1, ligne 6)
 
 **Demande / Contexte**

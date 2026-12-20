@@ -114,7 +114,7 @@ Le contrôle « ne pas dépasser le reste » se fait juste avant l'enregistremen
 
 Aujourd'hui, elle est faite ailleurs, puis jointe en fichier. La date d'émission est obligatoire, mais le numéro et le montant sont facultatifs, et le montant n'est pas comparé à la proforma.
 
-- **Étape simple** : rendre le numéro et le montant obligatoires, et signaler tout écart avec la proforma.
+- **Étape simple** : rendre le numéro et le montant obligatoires, et signaler tout écart avec la proforma. **Fait (20/12/2026), avec lecture automatique** : la facture normalisée (PDF e-MECeF) déposée sur la proforma ou à l'encaissement est lue (référence, date, émetteur et IFU, client et IFU, numéro de proforma, total, TVA, mode de paiement, code MECeF, AIB déjà payé) ; refus si l'IFU de l'émetteur n'est pas celui de l'entreprise ou si la facture est déjà jointe ; avertissements (autre proforma, autre client, montant, TVA) ; numéro, montant et date pris du document et verrouillés ; au journal de caisse, la proforma indiquée sur la facture est choisie d'office. Scan ou photo : saisie à la main, numéro et montant obligatoires. Même lecteur réutilisable plus tard pour les factures des prestataires.
 - **Étape complète** : émettre la facture depuis l'application, par la liaison que l'administration fiscale propose aux logiciels d'entreprise (e-MECeF). Elle évite une double saisie, mais demande un compte, un jeton et une validation de leur part.
 - **Avoir** : prévoir l'avoir qui annule ou réduit une facture déjà émise. Sans lui, la seule solution est de modifier la proforma.
 

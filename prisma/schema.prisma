@@ -322,6 +322,11 @@ model DocumentProforma {
   dateEnvoiClient   DateTime?
   delaiRelanceJours Int?
   relanceNotifieeAt DateTime?
+  // Lecture automatique du PDF (lib/factureNormalisee.ts) : numéro, montant et date d'émission viennent
+  // alors du document et ne se modifient plus ; code MECeF et avertissements du dépôt gardés.
+  lueAutomatiquement Boolean             @default(false)
+  codeMecef         String?
+  controlesLecture  Json?
   ajouteParEmail    String?
   ajouteParNom      String?
   createdAt         DateTime             @default(now())
@@ -331,6 +336,7 @@ model DocumentProforma {
   encaissements     Paiement[]           @relation("EncaissementFacture")
 
   @@index([invoiceId, type])
+  @@index([numeroFacture])
 }
 
 // Services de campagne : copie de la liste des services de CampTrack, seule source (2026-12-07).

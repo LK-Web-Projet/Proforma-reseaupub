@@ -25,6 +25,7 @@ import { getEntrepriseConfig } from "@/lib/entreprise";
 import { descriptionDocument, validerChampsDocument, type ChampsDocument } from "@/lib/documentProformaServeur";
 import { saveDocumentProforma } from "@/lib/uploadDocumentProforma";
 import { UploadRejectedError } from "@/lib/uploadSecurity";
+import { preparerFactureDeposee, type FactureDeposee } from "@/lib/factureNormaliseeServeur";
 
 // ✅ Schéma de validation
 const paiementSchema = z.object({
@@ -197,7 +198,7 @@ export async function POST(
     }
 
     // Encaissement : nature contrôlée, et facture normalisée obligatoire (déjà jointe, ou jointe ici).
-    let nouvelleFacture: { fichier: { url: string; fileName: string; fileType: string }; champs: ChampsDocument } | null = null;
+    let nouvelleFacture: { fichier: { url: string; fileName: string; fileType: string }; champs: ChampsDocument & Partial<FactureDeposee["extra"]> } | null = null;
     let factureExistante: { id: string; numeroFacture: string | null; fileName: string | null } | null = null;
     if (type === "PAIEMENT") {
       const reste = parseFloat(invoice.resteAPayer.toString());
@@ -214,14 +215,25 @@ export async function POST(
         const config = await getEntrepriseConfig();
         // Encaissement qui solde la proforma : la facture n'a plus de délai de relance.
         const soldee = montantDecimal >= reste - TOLERANCE_ENCAISSEMENT;
-        const champs = validerChampsDocument("FACTURE_NORMALISEE", champsFacture ?? {}, config.delaiRelanceFactureClient, { soldee });
-        if ("erreur" in champs) return NextResponse.json({ error: champs.erreur }, { status: 400 });
-        try {
-          const fichier = await saveDocumentProforma(factureFile, "FACTURE_NORMALISEE", invoice.numero);
-          nouvelleFacture = { fichier, champs };
-        } catch (e) {
-          if (e instanceof UploadRejectedError) return NextResponse.json({ error: e.message }, { status: 400 });
-          throw e;
+        // Lue dans le PDF : émetteur contrôlé, doublon refusé, numéro / montant / date pris du document.
+        const depot = await preparerFactureDeposee(factureFile, invoiceId, (champsFacture ?? {}) as Record<string, unknown>);
+        if ("erreur" in depot) return NextResponse.json({ error: depot.erreur }, { status: 400 });
+        const champs = depot.documentExistantId
+          ? null
+          : validerChampsDocument("FACTURE_NORMALISEE", depot.brut, config.delaiRelanceFactureClient, { soldee });
+        if (champs && "erreur" in champs) return NextResponse.json({ error: champs.erreur }, { status: 400 });
+        if (depot.documentExistantId) {
+          // La même facture est déjà jointe à la proforma : on la reprend, sans la ranger une 2e fois.
+          const doc = await prisma.documentProforma.findUnique({ where: { id: depot.documentExistantId }, select: { id: true, numeroFacture: true, fileName: true } });
+          if (doc) factureExistante = doc;
+        } else {
+          try {
+            const fichier = await saveDocumentProforma(factureFile, "FACTURE_NORMALISEE", invoice.numero);
+            nouvelleFacture = { fichier, champs: { ...(champs as ChampsDocument), ...depot.extra } };
+          } catch (e) {
+            if (e instanceof UploadRejectedError) return NextResponse.json({ error: e.message }, { status: 400 });
+            throw e;
+          }
         }
       } else {
         return NextResponse.json(

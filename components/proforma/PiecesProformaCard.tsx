@@ -20,6 +20,7 @@ import {
   type TypeDocumentProformaValue,
 } from '@/lib/proformaPieces';
 import { cn } from '@/lib/utils';
+import { LectureFactureApercu, lectureBloquante, lireFactureNormalisee, type ResultatLecture } from '@/components/proforma/LectureFactureNormalisee';
 
 export interface DocumentProforma {
   id: string;
@@ -32,6 +33,10 @@ export interface DocumentProforma {
   dateEmission: string | null;
   dateEnvoiClient: string | null;
   delaiRelanceJours: number | null;
+  /** Lue dans le PDF : numéro, montant et date d'émission verrouillés. */
+  lueAutomatiquement?: boolean;
+  codeMecef?: string | null;
+  controlesLecture?: { niveau: string; message: string }[] | null;
   ajouteParNom: string | null;
   ajouteParEmail: string | null;
   createdAt: string;
@@ -81,10 +86,14 @@ function DocumentProformaDialog({
   const [dateEnvoiClient, setDateEnvoiClient] = useState(aujourdhui());
   const [delai, setDelai] = useState(String(DELAI_RELANCE_DEFAUT));
   const [envoi, setEnvoi] = useState(false);
+  // Lecture automatique de la facture normalisée déposée (PDF e-MECeF).
+  const [lecture, setLecture] = useState<ResultatLecture | null>(null);
+  const [lectureEnCours, setLectureEnCours] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setFichier(null);
+    setLecture(null);
     if (document) {
       setType(document.type);
       setPrecision(document.precision ?? '');
@@ -109,6 +118,34 @@ function DocumentProformaDialog({
   }, [open, document, typeInitial, invoiceId]);
 
   const facture = type === 'FACTURE_NORMALISEE';
+  // Numéro, montant et date d'émission lus dans le document (ou déjà lus) : non modifiables.
+  const verrouille = facture && (document ? !!document.lueAutomatiquement : !!lecture?.lisible);
+  const bloquant = facture && !document ? lectureBloquante(lecture) : null;
+
+  // Facture choisie : lue tout de suite, le formulaire se remplit.
+  useEffect(() => {
+    if (!open || document || !fichier || type !== 'FACTURE_NORMALISEE') {
+      setLecture(null);
+      return;
+    }
+    let annule = false;
+    setLectureEnCours(true);
+    lireFactureNormalisee(fichier, invoiceId)
+      .then((r) => {
+        if (annule) return;
+        setLecture(r);
+        if (r.lisible && r.lecture) {
+          setNumeroFacture(r.lecture.reference ?? '');
+          setMontant(r.lecture.total === null ? '' : String(r.lecture.total));
+          if (r.lecture.dateEmission) setDateEmission(r.lecture.dateEmission);
+        }
+      })
+      .catch((e) => !annule && toast.error(e instanceof Error ? e.message : 'Lecture impossible.'))
+      .finally(() => !annule && setLectureEnCours(false));
+    return () => {
+      annule = true;
+    };
+  }, [open, document, fichier, type, invoiceId]);
   /** Suivi d'envoi et de relance : seulement tant que la proforma n'est pas soldée. */
   const avecRelance = facture && !soldee;
   const echeance = avecRelance && dateEnvoiClient && Number(delai) > 0 ? echeanceRelance(dateEnvoiClient, Number(delai)) : null;
@@ -117,6 +154,11 @@ function DocumentProformaDialog({
     e.preventDefault();
     if (!document && !fichier) return void toast.error('Choisissez le fichier à joindre.');
     if (facture && !dateEmission) return void toast.error("Indiquez la date d'émission de la facture.");
+    if (bloquant) return void toast.error(bloquant);
+    if (lectureEnCours) return void toast.error('Lecture de la facture en cours…');
+    if (facture && !document && !verrouille && (!numeroFacture.trim() || !montant)) {
+      return void toast.error('Indiquez le numéro et le montant de la facture.');
+    }
     setEnvoi(true);
     try {
       const champs: Record<string, string> = avecRelance
@@ -187,20 +229,24 @@ function DocumentProformaDialog({
           </div>
           {facture && (
             <>
+              {!document && <LectureFactureApercu resultat={lecture} enCours={lectureEnCours} />}
+              {document?.lueAutomatiquement && (
+                <p className="text-xs text-muted-foreground">Facture lue dans le document : le numéro, le montant et la date d&apos;émission ne se modifient pas.</p>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <Label htmlFor="piece-numero">N° de facture (facultatif)</Label>
-                  <Input id="piece-numero" value={numeroFacture} maxLength={80} onChange={(e) => setNumeroFacture(e.target.value)} />
+                  <Label htmlFor="piece-numero">N° de facture{document ? '' : ' *'}</Label>
+                  <Input id="piece-numero" value={numeroFacture} maxLength={80} disabled={verrouille} onChange={(e) => setNumeroFacture(e.target.value)} />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="piece-montant">Montant facturé (facultatif)</Label>
-                  <Input id="piece-montant" type="number" min={0} value={montant} onChange={(e) => setMontant(e.target.value)} />
+                  <Label htmlFor="piece-montant">Montant facturé{document ? '' : ' *'}</Label>
+                  <Input id="piece-montant" type="number" min={0} value={montant} disabled={verrouille} onChange={(e) => setMontant(e.target.value)} />
                 </div>
               </div>
               <div className={cn('grid grid-cols-1 gap-4', avecRelance && 'sm:grid-cols-3')}>
                 <div className="space-y-1.5">
                   <Label htmlFor="piece-emission">Émise le *</Label>
-                  <Input id="piece-emission" type="date" value={dateEmission} max={aujourdhui()} onChange={(e) => setDateEmission(e.target.value)} required />
+                  <Input id="piece-emission" type="date" value={dateEmission} max={aujourdhui()} disabled={verrouille} onChange={(e) => setDateEmission(e.target.value)} required />
                 </div>
                 {avecRelance && (
                 <>
@@ -226,7 +272,7 @@ function DocumentProformaDialog({
           )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Annuler</Button>
-            <Button type="submit" loading={envoi} disabled={envoi}>Enregistrer</Button>
+            <Button type="submit" loading={envoi} disabled={envoi || lectureEnCours || !!bloquant}>Enregistrer</Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -401,6 +447,7 @@ export function PiecesProformaCard({
                         {d.numeroFacture ? `N° ${d.numeroFacture} · ` : ''}
                         {d.montant !== null && d.montant !== '' ? `${fcfa(Number(d.montant))} · ` : ''}
                         émise le {jourFr(d.dateEmission)}
+                        {d.lueAutomatiquement ? ' · lue automatiquement' : ''}
                         {/* Proforma soldée (ou facture jointe sans délai) : ni envoi ni relance à suivre. */}
                         {!soldee && (d.dateEnvoiClient || d.delaiRelanceJours) && (
                           <> · {d.dateEnvoiClient ? `envoyée le ${jourFr(d.dateEnvoiClient)}` : 'pas encore envoyée'} · relance à {d.delaiRelanceJours ?? DELAI_RELANCE_DEFAUT} j</>
@@ -411,6 +458,13 @@ export function PiecesProformaCard({
                           </span>
                         )}
                       </p>
+                    )}
+                    {d.type === 'FACTURE_NORMALISEE' && (d.controlesLecture ?? []).length > 0 && (
+                      <ul className="text-[11px] text-amber-700">
+                        {(d.controlesLecture ?? []).map((c, i) => (
+                          <li key={i} className="flex items-start gap-1"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" /> {c.message}</li>
+                        ))}
+                      </ul>
                     )}
                     <p className="text-[11px] text-muted-foreground">
                       Ajoutée le {jourFr(d.createdAt)}{d.ajouteParNom || d.ajouteParEmail ? ` par ${d.ajouteParNom ?? d.ajouteParEmail}` : ''}

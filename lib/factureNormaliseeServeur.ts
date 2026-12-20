@@ -1,0 +1,204 @@
+import type { Prisma } from "@prisma/client";
+import prisma from "@/lib/prisma";
+import { getEntrepriseConfig } from "@/lib/entreprise";
+import { TAUX_TVA } from "@/lib/taxes";
+import {
+  champsTrouves,
+  cleReference,
+  estFactureNormaliseeLue,
+  lireTexteFactureNormalisee,
+  nomsCorrespondent,
+  type LectureFactureNormalisee,
+} from "@/lib/factureNormalisee";
+
+/** Texte d'un PDF (vide si ce n'est pas un PDF ou s'il ne contient qu'une image : scan, photo). */
+export async function textePdf(octets: Uint8Array): Promise<string> {
+  try {
+    const { extractText, getDocumentProxy } = await import("unpdf");
+    const pdf = await getDocumentProxy(octets);
+    const { text } = await extractText(pdf, { mergePages: true });
+    return text;
+  } catch {
+    return "";
+  }
+}
+
+export interface ControleFacture {
+  /** BLOQUANT : enregistrement refusé ; AVERTISSEMENT : à vérifier ; OK : concordance confirmée. */
+  niveau: "BLOQUANT" | "AVERTISSEMENT" | "OK";
+  message: string;
+}
+
+export interface ResultatLecture {
+  lisible: boolean;
+  lecture: LectureFactureNormalisee | null;
+  detection: { trouves: string[]; manquants: string[]; taux: number } | null;
+  controles: ControleFacture[];
+  /** Proforma désignée par la facture (numéro imprimé), si elle existe dans l'application. */
+  proformaTrouvee: { id: string; numero: string } | null;
+  /** La même facture est déjà jointe à la proforma contrôlée (à reprendre telle quelle). */
+  documentExistantId: string | null;
+}
+
+const fcfa = (n: number) => `${Math.round(n).toLocaleString("fr-FR")} FCFA`;
+
+/**
+ * Lit une facture normalisée déposée et la compare à l'entreprise (Paramètres), à la proforma
+ * (numéro, client, montant, TVA) et aux factures déjà enregistrées (doublon).
+ * `invoiceId` absent : la proforma est cherchée d'après le numéro imprimé sur la facture.
+ */
+export async function lireFactureNormalisee(
+  fichier: { octets: Uint8Array; nom: string | null; type: string | null },
+  invoiceId?: string | null,
+  options: { chercherProforma?: boolean } = {}
+): Promise<ResultatLecture> {
+  const vide: ResultatLecture = { lisible: false, lecture: null, detection: null, controles: [], proformaTrouvee: null, documentExistantId: null };
+  const estPdf = (fichier.type ?? "").includes("pdf") || /\.pdf$/i.test(fichier.nom ?? "");
+  if (!estPdf) return vide;
+  const texte = await textePdf(fichier.octets);
+  if (!texte.trim()) return vide;
+  const lecture = lireTexteFactureNormalisee(texte, fichier.nom);
+  if (!estFactureNormaliseeLue(lecture)) return { ...vide, lecture, detection: champsTrouves(lecture) };
+
+  const controles: ControleFacture[] = [];
+  const config = await getEntrepriseConfig();
+
+  // 1. Émise par l'entreprise ? (IFU obligatoirement identique ; nom comparé pour information)
+  const ifuEntreprise = (config.ifu ?? "").replace(/\s/g, "");
+  if (!lecture.emetteur.ifu) {
+    controles.push({ niveau: "AVERTISSEMENT", message: "IFU de l'émetteur non lu : vérifiez que la facture vient bien de l'entreprise." });
+  } else if (ifuEntreprise && lecture.emetteur.ifu !== ifuEntreprise) {
+    controles.push({
+      niveau: "BLOQUANT",
+      message: `Cette facture n'a pas été émise par ${config.nom} : IFU de l'émetteur ${lecture.emetteur.ifu} (${lecture.emetteur.nom ?? "nom non lu"}) au lieu de ${ifuEntreprise} (Paramètres).`,
+    });
+  } else {
+    controles.push({ niveau: "OK", message: `Émise par ${config.nom} (IFU ${ifuEntreprise}).` });
+    if (lecture.emetteur.nom && !nomsCorrespondent(lecture.emetteur.nom, config.nom)) {
+      controles.push({ niveau: "AVERTISSEMENT", message: `Nom de l'émetteur « ${lecture.emetteur.nom} » différent de « ${config.nom} » (Paramètres), même IFU.` });
+    }
+  }
+  if (lecture.nature && lecture.nature !== "FV") {
+    controles.push({ niveau: "BLOQUANT", message: `Ce n'est pas une facture de vente (type « ${lecture.nature} ») : les factures d'avoir ne sont pas encore prises en charge.` });
+  }
+
+  // 2. Proforma : celle où l'on joint la facture, sinon celle désignée par la facture.
+  const trouvee = lecture.proforma && options.chercherProforma !== false ? await prisma.invoice.findUnique({ where: { numero: lecture.proforma }, select: { id: true, numero: true } }) : null;
+  const cibleId = invoiceId ?? trouvee?.id ?? null;
+  const proforma = cibleId
+    ? await prisma.invoice.findUnique({
+        where: { id: cibleId },
+        select: { id: true, numero: true, totalTTC: true, resteAPayer: true, devise: true, isTaxExempt: true, client: { select: { nom: true, ifu: true } } },
+      })
+    : null;
+  if (proforma) {
+    if (!lecture.proforma) {
+      controles.push({ niveau: "AVERTISSEMENT", message: "Aucun numéro de proforma sur la facture : vérifiez qu'elle correspond bien à cette proforma." });
+    } else if (lecture.proforma !== proforma.numero) {
+      controles.push({ niveau: "AVERTISSEMENT", message: `La facture indique la proforma ${lecture.proforma}, pas ${proforma.numero}.` });
+    } else {
+      controles.push({ niveau: "OK", message: `Proforma ${proforma.numero} indiquée sur la facture.` });
+    }
+    // Client : nom et IFU comparés à la fiche client (différence = avertissement seulement).
+    if (lecture.client.nom) {
+      if (nomsCorrespondent(lecture.client.nom, proforma.client.nom)) controles.push({ niveau: "OK", message: `Client : ${proforma.client.nom}.` });
+      else controles.push({ niveau: "AVERTISSEMENT", message: `Client de la facture « ${lecture.client.nom} » différent du client de la proforma « ${proforma.client.nom} ».` });
+    }
+    if (lecture.client.ifu && proforma.client.ifu && lecture.client.ifu !== proforma.client.ifu) {
+      controles.push({ niveau: "AVERTISSEMENT", message: `IFU du client sur la facture (${lecture.client.ifu}) différent de celui de sa fiche (${proforma.client.ifu}).` });
+    } else if (lecture.client.ifu && !proforma.client.ifu) {
+      controles.push({ niveau: "AVERTISSEMENT", message: `La fiche du client n'a pas d'IFU : celui de la facture est ${lecture.client.ifu}.` });
+    }
+    // Montant : comparé au total et au reste à payer (proforma en FCFA seulement).
+    if (lecture.total !== null && proforma.devise === "XOF") {
+      const ttc = Number(proforma.totalTTC);
+      const reste = Number(proforma.resteAPayer);
+      if (Math.abs(lecture.total - ttc) <= 1) controles.push({ niveau: "OK", message: `Montant ${fcfa(lecture.total)} = total de la proforma.` });
+      else if (lecture.total > ttc + 1) controles.push({ niveau: "AVERTISSEMENT", message: `Montant de la facture (${fcfa(lecture.total)}) supérieur au total de la proforma (${fcfa(ttc)}).` });
+      else if (lecture.total > reste + 1) controles.push({ niveau: "AVERTISSEMENT", message: `Montant de la facture (${fcfa(lecture.total)}) supérieur au reste à payer (${fcfa(reste)}).` });
+      else controles.push({ niveau: "AVERTISSEMENT", message: `Facture partielle : ${fcfa(lecture.total)} sur un total de ${fcfa(ttc)} (acompte ou tranche ?).` });
+    }
+    // TVA : facture exonérée (groupe A) ou taxée, comme la proforma ?
+    if (lecture.taxes.length > 0) {
+      const taxee = lecture.taxes.some((t) => (t.impot ?? 0) > 0);
+      if (taxee === proforma.isTaxExempt) {
+        controles.push({
+          niveau: "AVERTISSEMENT",
+          message: proforma.isTaxExempt ? "La facture compte de la TVA alors que la proforma est exonérée." : `La facture est exonérée de TVA alors que la proforma compte ${Math.round(TAUX_TVA * 100)} % de TVA.`,
+        });
+      }
+    }
+  }
+
+  // 3. Doublon : la même facture ne se joint qu'une fois.
+  let documentExistantId: string | null = null;
+  if (lecture.reference) {
+    const deja = await factureDejaJointe(lecture.reference);
+    if (deja && proforma && deja.invoiceId === proforma.id) {
+      documentExistantId = deja.id;
+      controles.push({ niveau: "AVERTISSEMENT", message: `Cette facture (${lecture.reference}) est déjà jointe à cette proforma.` });
+    } else if (deja) {
+      controles.push({ niveau: "BLOQUANT", message: `Cette facture (${lecture.reference}) est déjà jointe à la proforma ${deja.numero}.` });
+    }
+  }
+
+  return {
+    lisible: true,
+    lecture,
+    detection: champsTrouves(lecture),
+    controles,
+    proformaTrouvee: trouvee,
+    documentExistantId,
+  };
+}
+
+/** Premier refus bloquant, ou null. */
+export const refusLecture = (r: ResultatLecture) => r.controles.find((c) => c.niveau === "BLOQUANT")?.message ?? null;
+
+export interface FactureDeposee {
+  /** Champs à valider (validerChampsDocument) : numéro, montant et date d'émission lus remplacent la saisie. */
+  brut: Record<string, unknown>;
+  /** À enregistrer sur la pièce. */
+  extra: { lueAutomatiquement: boolean; codeMecef: string | null; controlesLecture: Prisma.InputJsonValue | undefined };
+  /** La même facture est déjà jointe à cette proforma. */
+  documentExistantId: string | null;
+}
+
+/**
+ * Facture normalisée déposée sur une proforma (pièces ou encaissement) : lue si c'est un PDF e-MECeF.
+ *  - lisible : refus si elle n'est pas émise par l'entreprise ou déjà jointe ailleurs ; numéro, montant
+ *    et date d'émission pris dans le document (pas dans la saisie) ;
+ *  - illisible (scan, photo) : numéro et montant saisis obligatoires, et pas de doublon.
+ */
+export async function preparerFactureDeposee(file: File, invoiceId: string, brut: Record<string, unknown>): Promise<{ erreur: string } | FactureDeposee> {
+  const r = await lireFactureNormalisee({ octets: new Uint8Array(await file.arrayBuffer()), nom: file.name, type: file.type }, invoiceId);
+  if (r.lisible && r.lecture) {
+    const refus = refusLecture(r);
+    if (refus) return { erreur: refus };
+    return {
+      brut: { ...brut, numeroFacture: r.lecture.reference ?? brut.numeroFacture, montant: r.lecture.total ?? brut.montant, dateEmission: r.lecture.dateEmission ?? brut.dateEmission },
+      extra: { lueAutomatiquement: true, codeMecef: r.lecture.codeMecef, controlesLecture: r.controles.filter((c) => c.niveau !== "OK") as unknown as Prisma.InputJsonValue },
+      documentExistantId: r.documentExistantId,
+    };
+  }
+  const numero = typeof brut.numeroFacture === "string" ? brut.numeroFacture.trim() : "";
+  const montant = brut.montant === undefined || brut.montant === null ? "" : String(brut.montant).trim();
+  if (!numero || !montant) {
+    return { erreur: "Cette facture n'a pas pu être lue automatiquement (scan ou photo) : indiquez son numéro et son montant." };
+  }
+  const deja = await factureDejaJointe(numero);
+  if (deja && deja.invoiceId !== invoiceId) return { erreur: `Cette facture (${numero}) est déjà jointe à la proforma ${deja.numero}.` };
+  return { brut, extra: { lueAutomatiquement: false, codeMecef: null, controlesLecture: undefined }, documentExistantId: deja?.id ?? null };
+}
+
+/** Facture normalisée déjà jointe (même référence, tirets et espaces ignorés), avec sa proforma. */
+export async function factureDejaJointe(reference: string, sauf?: string): Promise<{ id: string; invoiceId: string; numero: string } | null> {
+  const cle = cleReference(reference);
+  if (!cle) return null;
+  const docs = await prisma.documentProforma.findMany({
+    where: { type: "FACTURE_NORMALISEE", numeroFacture: { not: null }, ...(sauf ? { id: { not: sauf } } : {}) },
+    select: { id: true, invoiceId: true, numeroFacture: true, invoice: { select: { numero: true } } },
+  });
+  const d = docs.find((x) => cleReference(x.numeroFacture) === cle);
+  return d ? { id: d.id, invoiceId: d.invoiceId, numero: d.invoice.numero } : null;
+}
