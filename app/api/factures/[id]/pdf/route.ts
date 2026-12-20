@@ -22,7 +22,7 @@ export async function GET(
     if (horsPortee) return horsPortee;
     const facture = await prisma.invoice.findUnique({
       where: { id }, // Utilise l'ID extrait des paramètres de la route pour la recherche
-      include: { client: true, produits: true },
+      include: { client: true, produits: true, echeances: { orderBy: { ordre: "asc" } } },
     });
 
     // Si aucune facture n'est trouvée avec l'ID donné

@@ -1,3 +1,5 @@
+import { acompteDe, echeancierParDefaut, lireEcheancier, refusEcheancier } from "@/lib/echeancier";
+import { enregistrerEcheancier } from "@/lib/echeancierServeur";
 import { dateValiditeParDefaut, lireJour, refusDateValidite } from "@/lib/validiteProforma";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
@@ -81,6 +83,7 @@ export async function GET(request: Request) {
         // Alertes de la liste (facture normalisée manquante, paiement à réclamer) : pièces et recettes.
         documents: { select: { id: true, type: true, numeroFacture: true, precision: true, dateEnvoiClient: true, delaiRelanceJours: true } },
         _count: { select: { paiements: { where: ENCAISSEMENT_ACTIF } } },
+        echeances: { orderBy: { ordre: "asc" } },
       },
     });
 
@@ -102,7 +105,7 @@ export async function POST(request: Request) {
     const { userId } = await auth();
     const {
       clientNom, objet, produits, gestionnaireId, devise, paymentConditionPercentage, info, isTaxExempt,
-      isDiscountEnabled, discountType, discountValue, dateValidite: jourValiditeSaisi,
+      isDiscountEnabled, discountType, discountValue, dateValidite: jourValiditeSaisi, echeancier: echeancierSaisi,
     } = await request.json();
 
     if (!clientNom || !objet || !produits || !produits.length) {
@@ -116,6 +119,10 @@ export async function POST(request: Request) {
     const dateValidite = jourValiditeSaisi ? lireJour(String(jourValiditeSaisi)) : dateValiditeParDefaut();
     const refusValidite = refusDateValidite(dateValidite);
     if (refusValidite) return NextResponse.json({ error: refusValidite }, { status: 400 });
+    // Échéancier de paiement : celui saisi, sinon celui qui découle de l'acompte.
+    const echeancier = Array.isArray(echeancierSaisi) ? lireEcheancier(echeancierSaisi) : echeancierParDefaut(paymentConditionPercentage);
+    const refusEch = refusEcheancier(echeancier);
+    if (refusEch) return NextResponse.json({ error: refusEch }, { status: 400 });
 
     // Vérification : un produit existant (produitId) est requis pour chaque ligne.
     const produitIds = produits.map((p: { produitId?: string }) => p.produitId);
@@ -207,7 +214,7 @@ export async function POST(request: Request) {
           societeIFU: entreprise.ifu,
           societeAdresse: entreprise.adresse,
           devise: devise || "XOF",
-          paymentConditionPercentage: paymentConditionPercentage,
+          paymentConditionPercentage: acompteDe(echeancier),
           dateValidite,
           info,
           isTaxExempt: isTaxExempt || false,
@@ -218,6 +225,8 @@ export async function POST(request: Request) {
           createdById,
         },
       });
+
+      await enregistrerEcheancier(tx, facture.id, echeancier);
 
       // 4. Création des lignes de produits (séquentiel : une transaction interactive Prisma
       // est liée à une seule connexion, donc des requêtes concurrentes via Promise.all ne

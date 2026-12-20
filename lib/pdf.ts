@@ -1,5 +1,6 @@
 import { PDFDocument, rgb, StandardFonts, PDFFont, PDFPage } from "pdf-lib";
-import { Invoice, InvoiceProduit, Client, Devise } from "@prisma/client";
+import { Invoice, InvoiceProduit, Client, Devise, EcheanceProforma } from "@prisma/client";
+import { calculerEcheancier, echeancierParDefaut, lireEcheancier, texteEcheancierPdf } from "@/lib/echeancier";
 import * as fs from "fs";
 import * as path from "path";
 import writtenNumber from "written-number";
@@ -27,6 +28,8 @@ export type InvoiceWithDetails = Invoice & {
   client: Client | null;
   produits: InvoiceProduit[];
   devise: Devise;
+  // Échéancier de paiement ; à défaut, celui qui découle du pourcentage d'acompte.
+  echeances?: Pick<EcheanceProforma, "libelle" | "pourcentage" | "type" | "jours" | "dateFixe" | "ordre">[];
 };
 
 const colorPrimary = rgb(0.937, 0.043, 0.325); // #ef0b53
@@ -306,17 +309,16 @@ export async function generateInvoicePdf(
   }
   y.value -= 25; // space after the block
   
-  if (facture.paymentConditionPercentage && facture.paymentConditionPercentage > 0) {
+  // Conditions de paiement : tirées de l'échéancier (tranches, échéances et montants).
+  const echeancierPdf = facture.echeances?.length ? lireEcheancier(facture.echeances) : echeancierParDefaut(facture.paymentConditionPercentage);
+  const tranchesPdf = calculerEcheancier(echeancierPdf, { totalTTC, resteAPayer: totalTTC, statut: "Brouillon" });
+  {
     y.value -= 20;
 
-    const pct = facture.paymentConditionPercentage;
-    const isFullUpfront = pct >= 100;
-    const acompteAmount = Math.round(totalTTC * pct / 100);
-    const soldeAmount = totalTTC - acompteAmount;
-
+    const isFullUpfront = tranchesPdf.length === 1 && tranchesPdf[0].type === "COMMANDE";
     const paiementRest = isFullUpfront
-      ? `Règlement intégral (100 % à la commande, soit ${formatNumber(acompteAmount)} ${facture.devise}). Aucun démarrage de fabrication, réservation ou déploiement terrain sans encaissement préalable.`
-      : `Acompte de ${pct} % à la commande, soit ${formatNumber(acompteAmount)} ${facture.devise} (condition obligatoire de démarrage) — Solde de ${100 - pct} % sur rapport d'exécution, soit ${formatNumber(soldeAmount)} ${facture.devise} (sauf dispositions spécifiques prévues au contrat cadre historique).`;
+      ? `Règlement intégral (100 % à la commande, soit ${formatNumber(tranchesPdf[0].montant)} ${facture.devise}). Aucun démarrage de fabrication, réservation ou déploiement terrain sans encaissement préalable.`
+      : `${texteEcheancierPdf(tranchesPdf, facture.devise, formatNumber).slice(0, -1)} (sauf dispositions spécifiques prévues au contrat cadre historique).`;
 
     const validationsRest = isFullUpfront
       ? "Éléments techniques et visuels à valider au moins 3 jours ouvrés avant l'opération."

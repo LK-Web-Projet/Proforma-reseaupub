@@ -20,6 +20,8 @@ export function verrouProforma(p: { statut: string; documents?: { type: string }
   return null;
 }
 
+import type { Echeance } from "@/lib/echeancier";
+
 /** Copie du contenu d'une proforma, gardée dans l'historique avant chaque modification. */
 export interface VersionProforma {
   objet: string;
@@ -37,4 +39,5 @@ export interface VersionProforma {
   discountValue?: number;
   info?: string | null;
   dateValidite?: string | null;
+  echeancier?: Echeance[];
 }

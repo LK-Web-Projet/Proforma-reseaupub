@@ -23,12 +23,13 @@ import { toast } from 'sonner';
 import * as XLSX from 'xlsx';
 import { useDroits } from '@/components/DroitsProvider';
 import { etatPiecesProforma, type EtatPiecesProforma } from '@/lib/proformaPieces';
+import { calculerEcheancier, echeancierParDefaut, lireEcheancier } from '@/lib/echeancier';
 import { ActionsProformaMenu, type MajProformaListe } from '@/components/proforma/ActionsProformaMenu';
 import { NomCampagne } from '@/components/proforma/NomCampagne';
 import { libelleCampagneProforma, texteRechercheCampagne } from '@/lib/campagneProforma';
 import { versFcfa } from '@/lib/devises';
 import { useRouter } from 'next-nprogress-bar';
-import { AlertTriangle, BellRing } from 'lucide-react';
+import { AlertTriangle, BellRing, CalendarClock } from 'lucide-react';
 
 function formatDateFR(dateStr: string) {
   return new Date(dateStr).toLocaleDateString('fr-FR', {
@@ -62,10 +63,10 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [filtersVisible, setFiltersVisible] = useState(false);
   // Alertes des pièces : facture normalisée manquante, paiement à réclamer (lien des notifications : ?alerte=reclamer).
-  const [alerte, setAlerte] = useState<'' | 'manquante' | 'reclamer'>('');
+  const [alerte, setAlerte] = useState<'' | 'manquante' | 'reclamer' | 'echeance'>('');
   useEffect(() => {
     const a = new URLSearchParams(window.location.search).get('alerte');
-    if (a === 'manquante' || a === 'reclamer') setAlerte(a);
+    if (a === 'manquante' || a === 'reclamer' || a === 'echeance') setAlerte(a);
   }, []);
   const [visibleCardLabels, setVisibleCardLabels] = useState<string[]>([
     "Valider & payer", "Brouillon", "Envoyée", "Validée", "Paiement en cours", "Soldée"
@@ -144,6 +145,18 @@ export default function Home() {
     setAllFactures((prev) => prev.map((f) => (f.id === id ? { ...f, ...maj } : f)));
   const nbManquantes = Array.from(alertes.values()).filter((a) => a.factureManquante).length;
   const nbAReclamer = Array.from(alertes.values()).filter((a) => a.aReclamer).length;
+  // Échéancier : plus grand retard (jours) des tranches dues, par proforma validée ou en paiement.
+  const retardsEcheance = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const f of allFactures) {
+      if (f.statut !== 'Valider' && f.statut !== 'Payer') continue;
+      const e = f.echeances?.length ? lireEcheancier(f.echeances) : echeancierParDefaut(f.paymentConditionPercentage);
+      const retard = Math.max(0, ...calculerEcheancier(e, f).filter((t) => t.statut === 'EN_RETARD').map((t) => t.joursRetard));
+      if (retard > 0) m.set(f.id, retard);
+    }
+    return m;
+  }, [allFactures]);
+  const nbEcheancesRetard = retardsEcheance.size;
 
   // Filtrage final pour le tableau (Objet + Statut sélectionné via les cartes)
   const filteredFactures = useMemo(() => {
@@ -153,6 +166,7 @@ export default function Home() {
       // Filtre d'alerte : tous statuts confondus (les alertes ignorent déjà brouillons, annulées, archivées).
       if (alerte === 'manquante' && !alertes.get(f.id)?.factureManquante) return false;
       if (alerte === 'reclamer' && !alertes.get(f.id)?.aReclamer) return false;
+      if (alerte === 'echeance' && !retardsEcheance.has(f.id)) return false;
       const matchStatut = alerte !== '' || statut === '' 
         ? (f.statut !== 'Brouillon' && f.statut !== 'Annuler' && f.statut !== 'Archiver') 
         : f.statut === statut;
@@ -175,7 +189,7 @@ export default function Home() {
         campagne.includes(sansAccent(term))
       );
     });
-  }, [allFactures, statut, objet, alerte, alertes]);
+  }, [allFactures, statut, objet, alerte, alertes, retardsEcheance]);
 
   const cards = [
     { label: "Valider & payer", value: "", stats: stats["Total"], icon: Wallet },
@@ -333,7 +347,7 @@ export default function Home() {
       </div>
 
       {/* Alertes : facture normalisée manquante, paiement à réclamer */}
-      {(nbManquantes > 0 || nbAReclamer > 0 || alerte !== '') && (
+      {(nbManquantes > 0 || nbAReclamer > 0 || nbEcheancesRetard > 0 || alerte !== '') && (
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <Button
             size="sm"
@@ -350,6 +364,14 @@ export default function Home() {
             onClick={() => setAlerte(alerte === 'reclamer' ? '' : 'reclamer')}
           >
             <BellRing className={cn('h-3.5 w-3.5', nbAReclamer > 0 && 'animate-pulse')} /> Paiement à réclamer ({nbAReclamer})
+          </Button>
+          <Button
+            size="sm"
+            variant={alerte === 'echeance' ? 'destructive' : 'outline'}
+            className={cn('h-8 gap-1.5', alerte !== 'echeance' && nbEcheancesRetard > 0 && 'border-red-300 text-red-700')}
+            onClick={() => setAlerte(alerte === 'echeance' ? '' : 'echeance')}
+          >
+            <CalendarClock className="h-3.5 w-3.5" /> Échéance en retard ({nbEcheancesRetard})
           </Button>
           {alerte !== '' && (
             <Button size="sm" variant="ghost" className="h-8" onClick={() => setAlerte('')}>Retirer le filtre</Button>
@@ -540,7 +562,7 @@ export default function Home() {
                   onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && ouvrirProforma(e, facture.id)}
                   className={cn(
                     "group/ligne cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
-                    etat?.alerteRouge ? "bg-red-50/70 hover:bg-red-100" : "hover:bg-blue-50"
+                    etat?.alerteRouge || retardsEcheance.has(facture.id) ? "bg-red-50/70 hover:bg-red-100" : "hover:bg-blue-50"
                   )}
                 >
                   <TableCell>
@@ -600,6 +622,10 @@ export default function Home() {
                     ) : etat?.factureManquante ? (
                       <span className="mt-1 flex items-center justify-center gap-1 text-[10px] font-semibold leading-tight text-red-700" title="Facture normalisée manquante">
                         <AlertTriangle className="h-3 w-3 shrink-0 animate-pulse" /> Facture manquante
+                      </span>
+                    ) : retardsEcheance.has(facture.id) ? (
+                      <span className="mt-1 flex items-center justify-center gap-1 text-[10px] font-semibold leading-tight text-red-700" title="Une tranche de l'échéancier n'est pas payée à temps">
+                        <CalendarClock className="h-3 w-3 shrink-0" /> Échéance en retard ({retardsEcheance.get(facture.id)} j)
                       </span>
                     ) : etat?.relanceProche ? (
                       <span className="mt-1 block text-[10px] font-semibold leading-tight text-amber-700">Échéance proche</span>

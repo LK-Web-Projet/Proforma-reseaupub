@@ -105,7 +105,7 @@ Le contrôle « ne pas dépasser le reste » se fait juste avant l'enregistremen
 |---|---|---|
 | Le devis a une date de validité | Non. À la place, un brouillon de plus de 30 jours est archivé automatiquement, sans trace dans l'historique ; une proforma « Envoyée » n'expire jamais ; le PDF n'indique aucune validité | **Fait (20/12/2026)** : date « valable jusqu'au » (30 jours par défaut) imprimée, prolongation tracée, archivage à l'expiration avec motif dans l'historique |
 | Un devis accepté ne change plus, on fait une nouvelle version | En partie : bloquée dès un encaissement, une facture normalisée ou un bon de commande ; l'historique garde désormais l'ancienne version complète (lignes comprises). Mais une proforma validée sans pièce reste modifiable, sans numéro de version | **Fait (20/12/2026)** : numéro de version (v2, v3…) dès qu'une proforma envoyée ou validée change, motif obligatoire, revalidation, PDF des anciennes versions |
-| Conditions de paiement avec échéances | Un seul pourcentage d'acompte (0, 50, 60, 70, 80 ou 100 % sur la base de test) ; le PDF écrit « acompte à la commande, solde sur rapport d'exécution », sans date | Échéancier (ex. 50 % à la commande, 50 % à 30 jours) avec dates, suivi des retards |
+| Conditions de paiement avec échéances | Un seul pourcentage d'acompte (0, 50, 60, 70, 80 ou 100 % sur la base de test) ; le PDF écrit « acompte à la commande, solde sur rapport d'exécution », sans date | **Fait (20/12/2026)** : échéancier en tranches (commande, X jours après validation, fin de prestation + X jours, date fixe), retards à l'écran et le matin, état « Encaissements attendus » |
 | Fiche client complète | Nom, adresse, téléphone, e-mail (19 clients sur 119 sans e-mail) | IFU, RCCM, contact, délai de paiement habituel |
 | Remise encadrée | Libre et sans plafond (un pourcentage peut dépasser 100 %) ; peu utilisée (5 proformas, de 5 à 20 %) | Plafond, et accord demandé au-delà d'un seuil |
 | Motif de perte | Non. Les 246 proformas archivées (sur 366) n'ont jamais été validées : ce sont des brouillons archivés automatiquement après 30 jours, sans motif ni trace. L'annulation (19) se fait aussi sans motif | Motif obligatoire à l'archivage et à l'annulation (prix, délai, concurrent, sans réponse) |
@@ -205,7 +205,7 @@ Point à régler avant : sur la base de test, **94 proformas validées, payées 
 | Relevé de compte prestataire | Prestataire | 1 | Oui |
 | Arrêté de caisse | Caissier, comptable | 2 | Comptage à créer |
 | État de rapprochement bancaire | Comptable | 2 | Relevé à importer |
-| Prévision de trésorerie à 30, 60 et 90 jours | Direction | 2 | Échéancier à créer |
+| Prévision de trésorerie à 30, 60 et 90 jours | Direction | 2 | Entrées faites (« Encaissements attendus », 20/12/2026) ; sorties à ajouter |
 | Rapport mensuel de direction (2 pages) | Direction | 2 | Après 4.10 |
 | État mensuel de TVA | Comptable | 3 | Détail des factures à créer |
 | État mensuel d'AIB et attestation de retenue | Comptable, prestataire | 3 | Détail des factures à créer |

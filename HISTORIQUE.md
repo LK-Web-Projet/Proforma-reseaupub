@@ -25,6 +25,60 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-20 (suite 3) — Échéancier de paiement des proformas (audit 4.1, ligne 3)
+
+**Demande / Contexte**
+Remplacer le seul pourcentage d'acompte par un vrai échéancier, avec des dates et le suivi des retards. Choix de l'utilisateur :
+- quatre types d'échéance : à la commande, X jours après validation, fin de prestation + X jours, date fixe ;
+- retards signalés à l'écran et dans l'alerte du matin ;
+- état « Encaissements attendus » à 30, 60 et 90 jours dans les Rapports.
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20261220120000_echeancier_proforma` :
+  - table `EcheanceProforma` (tranches : nom, %, type, jours, date fixe, retard déjà signalé) ;
+  - champ `dateFinPrestation` sur la proforma.
+  - Reprise des proformas existantes d'après leur acompte, comme leur PDF : 100 % → paiement intégral à la commande ; 1 à 99 % → acompte à la commande et solde à la fin de la prestation ; 0 % → tout à la fin de la prestation.
+  - Appliquée sur la base de test seulement.
+- `lib/echeancier.ts` (nouveau, écran et serveur) :
+  - contrôles : 1 à 6 tranches, total 100 %, date fixe obligatoire ;
+  - date de chaque tranche ;
+  - répartition de ce qui est encaissé dans l'ordre des tranches ;
+  - état de chaque tranche : payée, payée en partie, à venir, en retard, date à préciser ;
+  - texte du PDF.
+- `lib/echeancierServeur.ts` (nouveau) : enregistrement de l'échéancier, état « Encaissements attendus » (en FCFA, client par client), alerte du matin des tranches en retard (une seule fois par tranche, aux comptables et à la direction, notée dans l'historique).
+- `lib/taches/planificateur.ts` : tâche « echeances-clients » à 8 h les jours ouvrés.
+- `app/api/factures/route.ts` : la création enregistre l'échéancier saisi (sinon celui de l'acompte) ; l'acompte de la proforma suit les tranches « à la commande ».
+- `app/api/factures/[id]/route.ts` :
+  - l'échéancier fait partie du contenu (refusé si la proforma est verrouillée ; nouvelle version avec motif si le client l'a vu) ;
+  - la date de fin de prestation se saisit à tout moment, sans nouvelle version, et est notée dans l'historique ;
+  - les tranches qui en dépendent pourront de nouveau être signalées.
+  - La fiche reçoit les tranches.
+- `lib/pdf.ts` : les conditions de paiement du PDF sont écrites d'après l'échéancier (tranches, échéances, montants). Le PDF d'une ancienne version reprend son échéancier.
+- `components/proforma/EcheancierEditeur.tsx` (nouveau) : saisie des tranches, modèles en un clic (100 %, 50/50, 50 % + 30 jours, 30/40/30), montant de chaque tranche, total à 100 %.
+- `components/proforma/EcheancierCard.tsx` (nouveau) : carte de la fiche (tranches, échéance, reste, état ; retard en rouge) et saisie de la fin de prestation.
+- `components/FactureForm.tsx` : carte « Échéancier de paiement » à la place du choix d'acompte.
+- `app/(main)/facture/[id]/page.tsx` : carte d'échéancier ; l'ancien choix d'acompte et la ligne « Acompte requis » sont retirés.
+- `app/(main)/facture/page.tsx` : filtre « Échéance en retard (n) » et mention sur la ligne.
+- `app/api/rapports/encaissements-attendus/route.ts` + `app/(main)/dashboard/rapports/encaissements-attendus/page.tsx` (nouveaux) et carte dans Rapports.
+- `lib/proformaVerrou.ts` : l'ancienne version garde son échéancier. `lib/proformaHistorique.ts` : action « Fin de prestation ».
+
+**Erreurs rencontrées & solutions**
+- Les libellés des périodes du rapport étaient dans un fichier serveur → déplacés dans le fichier commun pour l'écran.
+- Vérification des types : la copie de l'échéancier dans l'historique n'était pas acceptée comme donnée enregistrable → déclaration de l'échéancier changée (même contenu).
+
+**À tester / points d'attention**
+- Essais réels sur la base de test (24 contrôles réussis) :
+  - reprise : 367 proformas, toutes à 100 % ;
+  - calculs : retard, part payée, date à préciser, arrondis ;
+  - modification : total faux refusé, enregistrement, date fixe, historique ;
+  - fin de prestation saisie sans nouvelle version ;
+  - changement d'échéancier d'une proforma validée → motif demandé ;
+  - rapport : total = total des restes à payer, 143 111 515 FCFA ;
+  - PDF.
+- Sur la base de test, 141 218 795 FCFA sont « date à préciser » : les soldes « à la fin de la prestation » des proformas existantes attendent leur date de fin de prestation.
+- Le premier matin après la mise en ligne, l'alerte listera d'un coup tous les acomptes déjà en retard (une seule notification).
+- L'alerte du matin n'a pas été déclenchée pendant les essais (elle envoie de vrais e-mails).
+
 ## 2026-12-20 (suite 2) — Versions des proformas (audit 4.1, ligne 2)
 
 **Demande / Contexte**

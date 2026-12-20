@@ -39,8 +39,10 @@ import { Textarea } from "./ui/textarea";
 import { 
     User, Info, Settings, Package, 
     Plus, Calculator, Receipt, 
-    Coins, Percent, Tag, ShieldCheck, CalendarClock
+    Coins, Tag, ShieldCheck, CalendarClock
 } from "lucide-react";
+import { EcheancierEditeur } from "./proforma/EcheancierEditeur";
+import { echeancierParDefaut, refusEcheancier } from "@/lib/echeancier";
 import { DUREE_VALIDITE_JOURS, dateValiditeParDefaut, estExpiree, jourValidite, lireJour } from "@/lib/validiteProforma";
 import { Badge } from "./ui/badge";
 
@@ -86,6 +88,9 @@ const schema = z.object({
   gestionnaireId: z.string().optional(),
   devise: z.enum(deviseKeys).default("XOF"),
   paymentConditionPercentage: z.number().optional(),
+  echeancier: z
+    .array(z.object({ libelle: z.string(), pourcentage: z.number(), type: z.enum(["COMMANDE", "JOURS_APRES_VALIDATION", "FIN_PRESTATION", "DATE_FIXE"]), jours: z.number(), dateFixe: z.string().nullable() }))
+    .superRefine((e, ctx) => { const refus = refusEcheancier(e); if (refus) ctx.addIssue({ code: z.ZodIssueCode.custom, message: refus }); }),
   dateValidite: z
     .string()
     .refine((j) => lireJour(j) !== null, "Indiquez la date de validité de l'offre.")
@@ -170,6 +175,7 @@ export default function FactureForm() {
       gestionnaireId: "",
       devise: "XOF",
       paymentConditionPercentage: 50,
+      echeancier: echeancierParDefaut(50),
       dateValidite: jourValidite(dateValiditeParDefaut()),
       isTaxExempt: false,
       isDiscountEnabled: false,
@@ -374,7 +380,7 @@ export default function FactureForm() {
                   )} />
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4">
                 <div className="space-y-2">
                     <label className="text-sm font-bold uppercase text-muted-foreground flex items-center gap-2">
                     <Coins className="w-3 h-3" /> Devise
@@ -386,23 +392,6 @@ export default function FactureForm() {
                         <Select onValueChange={field.onChange} defaultValue={field.value}>
                         <SelectTrigger><SelectValue /></SelectTrigger>
                         <SelectContent>{DEVISE_OPTIONS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
-                        </Select>
-                    )}
-                    />
-                </div>
-                <div className="space-y-2">
-                    <label className="text-sm font-bold uppercase text-muted-foreground flex items-center gap-2">
-                    <Percent className="w-3 h-3" /> Acompte
-                    </label>
-                    <Controller
-                    name="paymentConditionPercentage"
-                    control={control}
-                    render={({ field }) => (
-                        <Select onValueChange={(v) => field.onChange(Number(v))} defaultValue={String(field.value)}>
-                        <SelectTrigger><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                            {[0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map((v) => <SelectItem key={v} value={String(v)}>{v}%</SelectItem>)}
-                        </SelectContent>
                         </Select>
                     )}
                     />
@@ -486,6 +475,7 @@ export default function FactureForm() {
       </div>
 
           {/* Section Produits */}
+
           <Card className="border-none shadow-md overflow-hidden">
             <CardHeader className="bg-slate-50 border-b flex flex-row items-center justify-between">
               <div>
@@ -512,6 +502,25 @@ export default function FactureForm() {
                   setActiveProductRowIndex(index);
                   setIsProduitModalOpen(true);
                 }}
+              />
+            </CardContent>
+          </Card>
+
+          {/* Échéancier de paiement */}
+          <Card className="border-none shadow-md overflow-hidden">
+            <CardHeader className="bg-slate-50 border-b">
+              <CardTitle className="flex items-center gap-2 text-lg">
+                <CalendarClock className="w-5 h-5 text-primary" /> Échéancier de paiement
+              </CardTitle>
+              <CardDescription>Tranches attendues du client (acompte, tranches, solde) : imprimées sur la proforma et suivies après validation.</CardDescription>
+            </CardHeader>
+            <CardContent className="p-4 md:p-6 bg-slate-50/40">
+              <Controller
+                name="echeancier"
+                control={control}
+                render={({ field }) => (
+                  <EcheancierEditeur value={field.value ?? []} onChange={field.onChange} totalTTC={totalTTC} devise={watchedDevise ?? "XOF"} />
+                )}
               />
             </CardContent>
           </Card>

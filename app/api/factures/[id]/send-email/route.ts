@@ -37,6 +37,7 @@ export async function POST(
       include: {
         client: true,
         produits: true,
+        echeances: { orderBy: { ordre: "asc" } },
         gestionnaires: {
           select: {
             gestionnaire: {

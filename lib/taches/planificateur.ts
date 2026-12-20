@@ -4,6 +4,7 @@ import { cloturerBudgetsMensuelsEchus } from "@/lib/budgetSuivi";
 import { construireEtatSoir, envoyerEtatSoir } from "@/lib/rapports/etatSoir";
 import { notifierRetardsPaiement } from "@/lib/retardPaiementServeur";
 import { notifierRelancesProforma } from "@/lib/relanceProformaServeur";
+import { notifierEcheancesEnRetard } from "@/lib/echeancierServeur";
 import { notifierRappelsSaisie } from "@/lib/budgetCollectifServeur";
 
 /**
@@ -52,6 +53,13 @@ const TACHES: Tache[] = [
     heure: 8,
     joursOuvresSeulement: true,
     executer: () => notifierRelancesProforma(),
+  },
+  {
+    // Tranches d'échéancier client passées en retard : une notification, une seule fois par tranche.
+    nom: "echeances-clients",
+    heure: 8,
+    joursOuvresSeulement: true,
+    executer: () => notifierEcheancesEnRetard(),
   },
   {
     // Budgets collectifs : rappel aux départements invités la veille de la date limite de saisie.

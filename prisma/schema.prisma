@@ -129,6 +129,10 @@ model Invoice {
   version                    Int                           @default(1)
   // Vrai quand le client a pu voir la version en cours (envoyée par e-mail, Envoyée ou Validée).
   versionPartagee            Boolean                       @default(false)
+  // Fin de la prestation (rapport d'exécution remis), saisie sur la fiche quand elle est connue : point
+  // de départ des tranches « fin de prestation + X jours » de l'échéancier.
+  dateFinPrestation          DateTime?
+  echeances                  EcheanceProforma[]
   objet                      String
   clientId                   String
   totalHT                    Decimal
@@ -171,6 +175,34 @@ model Invoice {
 // Anciennes tables des pièces de la proforma (une seule pièce par sorte) : reprises dans
 // DocumentProforma par la mise à jour 20261125100000_pieces_historique_proforma. Plus écrites ni
 // lues par l'application ; à supprimer par une mise à jour suivante, après vérification en ligne.
+/// Échéancier de paiement d'une proforma : tranches dans l'ordre (acompte, tranches, solde), en
+/// pourcentage du total TTC (somme = 100). Les encaissements remplissent les tranches dans l'ordre
+/// (lib/echeancier.ts) ; une tranche dont l'échéance est passée sans être payée est « en retard ».
+model EcheanceProforma {
+  id                String        @id @default(uuid())
+  invoiceId         String
+  ordre             Int
+  libelle           String
+  pourcentage       Decimal       @db.Decimal(5, 2)
+  type              TypeEcheance
+  // Jours après la validation ou après la fin de prestation (selon le type).
+  jours             Int           @default(0)
+  // Date fixe (minuit UTC du jour), pour le type DATE_FIXE.
+  dateFixe          DateTime?
+  // Retard déjà signalé dans l'alerte du matin (une seule fois par tranche).
+  retardNotifieAt   DateTime?
+  invoice           Invoice       @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId, ordre])
+}
+
+enum TypeEcheance {
+  COMMANDE
+  JOURS_APRES_VALIDATION
+  FIN_PRESTATION
+  DATE_FIXE
+}
+
 model BonCommande {
   id        String   @id @default(uuid())
   invoiceId String   @unique

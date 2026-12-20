@@ -14,6 +14,8 @@ import { ENCAISSEMENT_ACTIF, verrouillerProforma } from "@/lib/annulationEcritur
 import { verrouProforma, type VersionProforma } from "@/lib/proformaVerrou";
 import { TAUX_TVA } from "@/lib/taxes";
 import { MOTIF_REVISION_MIN, versionVueParLeClient } from "@/lib/proformaVersion";
+import { acompteDe, cleEcheancier, echeancierParDefaut, lireEcheancier, refusEcheancier } from "@/lib/echeancier";
+import { enregistrerEcheancier } from "@/lib/echeancierServeur";
 import { dateValiditeParDefaut, enAttenteClient, estExpiree, jourValidite, libelleJour, lireJour, refusDateValidite, validiteEffective } from "@/lib/validiteProforma";
 
 /** Modification refusée (proforma verrouillée, statut impossible) → 400, message tel quel. */
@@ -57,6 +59,12 @@ const updateInvoiceSchema = z.object({
   dateValidite: z.string().transform((j) => j.slice(0, 10)).optional(),
   // Motif de la révision, exigé quand la modification crée une nouvelle version (v2, v3…).
   motifRevision: z.string().trim().max(500).optional(),
+  // Échéancier de paiement (tranches) : fait partie du contenu, comme l'acompte qu'il remplace.
+  echeancier: z
+    .array(z.object({ libelle: z.string(), pourcentage: z.coerce.number(), type: z.string(), jours: z.coerce.number().optional(), dateFixe: z.string().nullish() }))
+    .optional(),
+  // Fin de la prestation (« AAAA-MM-JJ », vide pour l'effacer) : modifiable à tout moment, sans nouvelle version.
+  dateFinPrestation: z.string().nullable().optional(),
 });
 
 // ---------- Helpers ----------
@@ -130,6 +138,7 @@ export async function GET(
             },
           },
         }, // Added to include payment history
+        echeances: { orderBy: { ordre: "asc" } },
       },
     });
 
@@ -170,7 +179,7 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
   console.log("Validation réussie. Données validées:", validation.data);
   const {
     statut, produits, devise, paymentConditionPercentage, objet, gestionnaireId, info, isTaxExempt,
-    isDiscountEnabled, discountType, discountValue, nomCampagne, servicesCampagneIds, dateValidite, motifRevision,
+    isDiscountEnabled, discountType, discountValue, nomCampagne, servicesCampagneIds, dateValidite, motifRevision, echeancier, dateFinPrestation,
   } = validation.data;
 
   let previousStatut: StatusFacture | undefined;
@@ -199,6 +208,7 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
         include: {
           produits: true,
           documents: { select: { type: true } },
+          echeances: { orderBy: { ordre: "asc" } },
           _count: { select: { paiements: { where: ENCAISSEMENT_ACTIF }, demandesBudget: true } },
         },
       });
@@ -212,11 +222,23 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
       const lignesChangent =
         !!produits &&
         produits.map((l) => cleLigne(l, l.produitId)).sort().join("\n") !== currentInvoice.produits.map((l) => cleLigne(l, l.productId)).sort().join("\n");
+      // Échéancier : celui envoyé, ou celui qui découle d'un nouvel acompte (ancien écran).
+      const echeancierAvant = currentInvoice.echeances.length > 0 ? lireEcheancier(currentInvoice.echeances) : echeancierParDefaut(currentInvoice.paymentConditionPercentage);
+      const echeancierDemande = echeancier
+        ? lireEcheancier(echeancier)
+        : paymentConditionPercentage !== undefined && paymentConditionPercentage !== currentInvoice.paymentConditionPercentage
+          ? echeancierParDefaut(paymentConditionPercentage)
+          : null;
+      if (echeancierDemande) {
+        const refus = refusEcheancier(echeancierDemande);
+        if (refus) throw new ModificationRefusee(refus);
+      }
+      const echeancierChange = !!echeancierDemande && cleEcheancier(echeancierDemande) !== cleEcheancier(echeancierAvant);
       const contenuChange =
         lignesChangent ||
+        echeancierChange ||
         (!!devise && devise !== currentInvoice.devise) ||
         (!!objet && objet !== currentInvoice.objet) ||
-        (paymentConditionPercentage !== undefined && paymentConditionPercentage !== currentInvoice.paymentConditionPercentage) ||
         (isTaxExempt !== undefined && isTaxExempt !== currentInvoice.isTaxExempt) ||
         (isDiscountEnabled !== undefined && isDiscountEnabled !== currentInvoice.isDiscountEnabled) ||
         ((isDiscountEnabled ?? currentInvoice.isDiscountEnabled) &&
@@ -279,6 +301,22 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
         );
       }
 
+      // Fin de prestation : point de départ des tranches « fin de prestation + X jours ». Elle se saisit à
+      // tout moment (même proforma payée en partie) et ne crée pas de nouvelle version.
+      const finAvant = currentInvoice.dateFinPrestation;
+      let finApres = finAvant;
+      if (dateFinPrestation !== undefined) {
+        const jour = dateFinPrestation ? dateFinPrestation.slice(0, 10) : null;
+        const nouvelle = jour ? lireJour(jour) : null;
+        if (jour && !nouvelle) throw new ModificationRefusee("Date de fin de prestation invalide.");
+        if ((finAvant ? jourValidite(finAvant) : null) !== (nouvelle ? jourValidite(nouvelle) : null)) {
+          finApres = nouvelle;
+          updatedFactureData.dateFinPrestation = nouvelle;
+          // Les tranches qui en dépendent changent de date : un nouveau retard pourra être signalé.
+          await tx.echeanceProforma.updateMany({ where: { invoiceId: id, type: "FIN_PRESTATION" }, data: { retardNotifieAt: null } });
+        }
+      }
+
       // Copie de la version remplacée, gardée dans l'historique.
       const versionAvant: VersionProforma = {
         objet: currentInvoice.objet,
@@ -298,6 +336,7 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
         })),
         version: currentInvoice.version,
         paymentConditionPercentage: currentInvoice.paymentConditionPercentage,
+        echeancier: echeancierAvant,
         isTaxExempt: currentInvoice.isTaxExempt,
         discountType: currentInvoice.discountType,
         discountValue: Number(currentInvoice.discountValue),
@@ -326,8 +365,9 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
         updatedFactureData.devise = devise;
       }
 
-      if (paymentConditionPercentage !== undefined) {
-        updatedFactureData.paymentConditionPercentage = paymentConditionPercentage;
+      if (echeancierChange && echeancierDemande) {
+        updatedFactureData.paymentConditionPercentage = acompteDe(echeancierDemande);
+        await enregistrerEcheancier(tx, id, echeancierDemande);
       }
 
       if (objet) {
@@ -476,7 +516,7 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
         [!!objet && objet !== currentInvoice.objet, "objet"],
         [!!devise && devise !== currentInvoice.devise, "devise"],
         [!!info && info !== currentInvoice.info, "informations"],
-        [paymentConditionPercentage !== undefined && paymentConditionPercentage !== currentInvoice.paymentConditionPercentage, "conditions de paiement"],
+        [echeancierChange, "échéancier de paiement"],
         [isTaxExempt !== undefined && isTaxExempt !== currentInvoice.isTaxExempt, "exonération de TVA"],
         [
           (isDiscountEnabled !== undefined && isDiscountEnabled !== currentInvoice.isDiscountEnabled) ||
@@ -495,6 +535,18 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
           `Validité : jusqu'au ${libelleJour(validiteAvant)} → jusqu'au ${libelleJour(validiteApres)}`,
           auteur,
           { avant: jourValidite(validiteAvant), apres: jourValidite(validiteApres) }
+        );
+      }
+      if (updatedFactureData.dateFinPrestation !== undefined) {
+        await journaliserProforma(
+          tx,
+          id,
+          "FIN_PRESTATION",
+          finApres
+            ? `Fin de prestation : ${libelleJour(finApres)}${finAvant ? ` (au lieu du ${libelleJour(finAvant)})` : ""}`
+            : "Date de fin de prestation effacée",
+          auteur,
+          { avant: finAvant ? jourValidite(finAvant) : null, apres: finApres ? jourValidite(finApres) : null }
         );
       }
       const budgetLie = currentInvoice._count.demandesBudget > 0;
@@ -576,7 +628,7 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
 // demandent aucun droit : ils découlent de l'enregistrement.
 const CHAMPS_CONTENU = [
   "produits", "tva", "devise", "paymentConditionPercentage", "objet", "gestionnaireId", "info",
-  "isTaxExempt", "isDiscountEnabled", "discountType", "discountValue",
+  "isTaxExempt", "isDiscountEnabled", "discountType", "discountValue", "echeancier",
 ] as const;
 // Nom de campagne : donné à la validation, corrigé ensuite par qui peut valider ou modifier.
 const CHAMPS_CAMPAGNE = ["nomCampagne", "servicesCampagneIds"] as const;
@@ -609,6 +661,13 @@ async function modifierAvecDroits(id: string, body: unknown) {
     return NextResponse.json({ error: "« Payée » et « Soldée » sont posés par les encaissements : enregistrez le paiement du client." }, { status: 400 });
   }
   if (droitNecessaire && !peut(droits, droitNecessaire)) return refusDroit(droitNecessaire);
+  // Fin de prestation : droit de modifier la proforma ou d'en changer le statut.
+  if (
+    donnees.dateFinPrestation !== undefined &&
+    !["proforma.modifier", "proforma.changerStatut", "proforma.valider"].some((k) => peut(droits, k))
+  ) {
+    return refusDroit("proforma.modifier");
+  }
   // Prolonger la validité : droit de modifier, ou nouvelle date donnée en reprenant / validant la proforma.
   if (donnees.dateValidite !== undefined && !peut(droits, "proforma.modifier") && !(cible && cible !== actuelle.statut)) {
     return refusDroit("proforma.modifier");

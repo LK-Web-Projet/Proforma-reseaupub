@@ -24,11 +24,13 @@ import {
     Clock, Ban,
     History, Landmark, CheckCircle2, ChevronLeft,
     AlertCircle, ExternalLink, Calculator,
-    Edit3, Save, X, Info, Package, Wallet, CheckSquare, Archive, Percent, LucideIcon,
+    Edit3, Save, X, Info, Package, Wallet, CheckSquare, Archive, LucideIcon,
     Megaphone, Undo2, CalendarClock
 } from "lucide-react";
 import { MotifRevisionDialog, type RevisionDemandee } from "@/components/proforma/MotifRevisionDialog";
 import { numeroAvecVersion } from "@/lib/proformaVersion";
+import { EcheancierCard } from "@/components/proforma/EcheancierCard";
+import { echeancierParDefaut, lireEcheancier, type Echeance } from "@/lib/echeancier";
 import { dateValiditeParDefaut, enAttenteClient, estExpiree, jourValidite, libelleJour, validiteEffective } from "@/lib/validiteProforma";
 import {
   Dialog,
@@ -159,6 +161,8 @@ type Facture = CampagneDeProforma & {
   dateValidation?: string | null;
   version?: number;
   versionPartagee?: boolean;
+  dateFinPrestation?: string | null;
+  echeances?: { libelle: string; pourcentage: number | string; type: string; jours: number; dateFixe: string | null; ordre: number }[];
   objet: string;
   statut: StatutFacture;
   totalHT: number;
@@ -243,9 +247,19 @@ export default function FactureDetailPage() {
   const [jourValiditeSaisi, setJourValiditeSaisi] = useState("");
   // Modification d'une proforma déjà vue par le client : le serveur demande le motif de la nouvelle version.
   const [revision, setRevision] = useState<RevisionDemandee | null>(null);
+  // Échéancier en vigueur (celui qui découle de l'acompte pour une proforma sans tranches) et sa saisie.
+  const echeancier: Echeance[] = facture
+    ? facture.echeances?.length
+      ? lireEcheancier(facture.echeances)
+      : echeancierParDefaut(facture.paymentConditionPercentage)
+    : [];
+  const [echeancierSaisi, setEcheancierSaisi] = useState<Echeance[]>([]);
   // À l'ouverture du mode modification, le champ part de la date en vigueur.
   useEffect(() => {
-    if (isEditing && facture) setJourValiditeSaisi(jourValidite(validiteEffective(facture)));
+    if (isEditing && facture) {
+      setJourValiditeSaisi(jourValidite(validiteEffective(facture)));
+      setEcheancierSaisi(facture.echeances?.length ? lireEcheancier(facture.echeances) : echeancierParDefaut(facture.paymentConditionPercentage));
+    }
   }, [isEditing, facture]);
   const [aAnnuler, setAAnnuler] = useState<EcritureAAnnuler | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -436,7 +450,7 @@ export default function FactureDetailPage() {
     const { dateValidite: _dateFiche, ...donneesFiche } = formData;
     const updatedData = {
       ...(editionContenu
-        ? { ...donneesFiche, totalHT, tva, totalTTC, produits: formData.produits?.map(p => ({...p, montantTotal: computeLineTotal(p)})) }
+        ? { ...donneesFiche, totalHT, tva, totalTTC, produits: formData.produits?.map(p => ({...p, montantTotal: computeLineTotal(p)})), echeancier: echeancierSaisi }
         : { statut: formData.statut }),
       ...(validite && jourValiditeSaisi && jourValiditeSaisi !== jourValidite(validite) ? { dateValidite: jourValiditeSaisi } : {}),
     };
@@ -458,6 +472,20 @@ export default function FactureDetailPage() {
     setIsEditing(false);
     setRevision(null);
     toast.success(campagne ? "Proforma validée." : motifRevision ? "Nouvelle version enregistrée." : "Facture mise à jour avec succès !");
+  };
+
+  const enregistrerFinPrestation = async (jour: string | null) => {
+    const res = await fetch(`/api/factures/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dateFinPrestation: jour }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      throw new Error(data?.error || "Erreur lors de l'enregistrement.");
+    }
+    await fetchFacture();
+    toast.success(jour ? "Date de fin de prestation enregistrée." : "Date de fin de prestation effacée.");
   };
 
   const handleUpdateFacture = async () => {
@@ -742,21 +770,6 @@ export default function FactureDetailPage() {
                                         <Switch checked={formData.isTaxExempt || false} onCheckedChange={(v) => setFormData(p => ({...p, isTaxExempt: v}))} />
                                         <span className="text-xs font-bold uppercase">Exonérer TVA</span>
                                     </div>
-                                    <div className="flex items-center gap-2">
-                                        <Percent className="w-4 h-4 text-muted-foreground" />
-                                        <Select
-                                            value={String(formData.paymentConditionPercentage ?? 0)}
-                                            onValueChange={(v) => setFormData(p => ({...p, paymentConditionPercentage: Number(v)}))}
-                                        >
-                                            <SelectTrigger className="h-8 w-20 font-bold"><SelectValue /></SelectTrigger>
-                                            <SelectContent>
-                                                {[0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map((v) => (
-                                                    <SelectItem key={v} value={String(v)}>{v}%</SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                        <span className="text-xs font-bold uppercase">Acompte</span>
-                                    </div>
                                 </div>
                                 <div className="flex items-center gap-2">
                                     <Switch checked={formData.isDiscountEnabled || false} onCheckedChange={(v) => setFormData(p => ({...p, isDiscountEnabled: v}))} />
@@ -872,6 +885,17 @@ export default function FactureDetailPage() {
                     )}
                 </CardContent>
             </Card>
+
+            <EcheancierCard
+              proforma={{ ...facture, devise: facture.devise, dateValidation: facture.dateValidation ?? null, dateFinPrestation: facture.dateFinPrestation ?? null }}
+              echeancier={echeancier}
+              edition={editionContenu}
+              echeancierSaisi={echeancierSaisi}
+              onEcheancierSaisi={setEcheancierSaisi}
+              totalEdition={currentTotalTTC}
+              peutSaisirFin={peutModifierContenu || peutChangerUnStatut}
+              onFinPrestation={enregistrerFinPrestation}
+            />
 
             {/* Financial History */}
             <Card className="border-none shadow-md">
@@ -1119,12 +1143,6 @@ export default function FactureDetailPage() {
                         <span>TVA (18%)</span>
                         <span className="font-mono">{formatMoney(currentTVA)}</span>
                     </div>
-                    {(editionContenu ? formData.paymentConditionPercentage : facture.paymentConditionPercentage) ? (
-                        <div className="flex justify-between text-xs font-bold text-yellow-200 bg-yellow-900/30 p-2 rounded-lg border border-yellow-700/50">
-                            <span className="flex items-center gap-1"><Percent className="w-3 h-3" /> Acompte requis ({(editionContenu ? formData.paymentConditionPercentage : facture.paymentConditionPercentage)}%)</span>
-                            <span className="font-mono">{formatMoney(currentTotalTTC * ((editionContenu ? formData.paymentConditionPercentage : facture.paymentConditionPercentage) || 0) / 100)}</span>
-                        </div>
-                    ) : null}
                     <div className="py-4 border-y border-white/10">
                         <div className="flex justify-between items-end">
                             <span className="text-xs font-bold uppercase opacity-60">Total TTC</span>

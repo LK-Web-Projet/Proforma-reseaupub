@@ -58,6 +58,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
       info: v.info !== undefined ? v.info : facture.info,
       dateValidite: lireJour(v.dateValidite) ?? facture.dateValidite,
       produits,
+      // Échéancier de cette version (copies d’avant le 20/12/2026 : celui qui découle de l’acompte).
+      echeances: v.echeancier ? v.echeancier.map((t, i) => ({ ...t, ordre: i + 1 })) : undefined,
     } as unknown as Parameters<typeof generateInvoicePdf>[0];
 
     const { getEntrepriseConfig } = await import("@/lib/entreprise");

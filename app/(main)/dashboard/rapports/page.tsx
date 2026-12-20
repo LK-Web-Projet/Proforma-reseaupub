@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 import {
   Receipt,
   Landmark,
+  CalendarClock,
   TrendingUp,
   Package,
   Wallet,
@@ -62,6 +63,13 @@ const CARDS: RapportCardDef[] = [
     icon: TrendingUp,
     color: 'orange',
     href: '/dashboard/rapports/ventes-a-percevoir',
+  },
+  {
+    title: 'Encaissements attendus',
+    description: "Ce qui doit rentrer d'après les échéanciers : en retard, à 30, 60 et 90 jours, client par client.",
+    icon: CalendarClock,
+    color: 'orange',
+    href: '/dashboard/rapports/encaissements-attendus',
   },
   {
     title: 'Achats fournisseurs',
