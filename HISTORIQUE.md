@@ -25,6 +25,49 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-20 (suite 2) — Versions des proformas (audit 4.1, ligne 2)
+
+**Demande / Contexte**
+Un devis vu par le client ne doit plus changer en silence : on fait une nouvelle version. Choix de l'utilisateur : nouvelle version dès que la proforma a été envoyée ou validée ; une proforma validée qu'on modifie doit être validée de nouveau ; PDF des anciennes versions téléchargeable.
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20261220110000_versions_proforma` :
+  - `version` (1 au départ) ;
+  - `versionPartagee` (vrai quand le client a vu la version en cours). Reprise : vrai pour les proformas envoyées, validées, payées, soldées ou déjà envoyées par e-mail.
+  - Appliquée sur la base de test seulement.
+- `lib/proformaVersion.ts` (nouveau) : numéro affiché « RP-PRO-26/12-0191 v2 » (rien à ajouter tant qu'on est en v1), et règle « le client a vu cette version ».
+- `app/api/factures/[id]/route.ts` :
+  - **Quand une nouvelle version se crée** : modifier le contenu chiffré d'une proforma vue par le client crée une version v+1. Le motif est obligatoire : sans motif, le serveur répond « motif demandé » et rien n'est enregistré.
+  - **Ce qui change pour la proforma** : elle repasse en « Brouillon », date de validation effacée, à renvoyer ou à faire valider de nouveau. Si son offre avait expiré, elle reçoit 30 jours de plus.
+  - **Ce qui est gardé dans l'historique** : l'ancienne version complète (lignes, totaux, remise, conditions, exonération, notes, date de validité, numéro de version), avec le motif et une alerte si un budget est lié.
+  - **Ce qui est refusé** : modifier et changer de statut en même temps.
+  - **Ce qui ne crée pas de version** : en brouillon pas encore vu, on corrige librement.
+- `app/api/factures/[id]/send-email/route.ts` : l'envoi par e-mail marque la version comme vue ; le numéro avec version figure dans l'objet, le texte et le nom du PDF.
+- `app/api/factures/[id]/historique/[entreeId]/pdf/route.ts` (nouveau) : PDF d'une ancienne version, avec la mention « Ancienne version, remplacée le … ».
+- `lib/pdf.ts` : numéro avec version ; mention facultative en rouge. `app/api/factures/[id]/pdf/route.ts` : nom du fichier avec la version.
+- `components/proforma/MotifRevisionDialog.tsx` (nouveau) : fenêtre « Nouvelle version v2 » avec motif obligatoire, rappel de la revalidation et alerte si un budget est lié.
+- `app/(main)/facture/[id]/page.tsx` : numéro avec version dans le titre ; ouvre la fenêtre du motif quand le serveur le demande, puis renvoie la modification.
+- `app/(main)/facture/page.tsx` : numéro avec version dans la liste et l'export.
+- `components/proforma/HistoriqueProformaCard.tsx` : « Voir la version d'avant (v1) » et lien « PDF de cette version ».
+- `lib/proformaVerrou.ts` : la copie d'une version garde aussi conditions, exonération, remise, notes, date de validité et numéro.
+
+**Erreurs rencontrées & solutions**
+- Écriture du script de modification cassée (guillemets) → rien n'avait été modifié ; refait en deux temps.
+- Suppression des proformas d'essai refusée (lignes rattachées) → lignes supprimées d'abord ; 3 restes d'essai supprimés.
+
+**À tester / points d'attention**
+- Essai réel de la modification sur la base de test (connexion simulée) : 14 contrôles réussis :
+  - motif demandé, et rien changé sans lui ;
+  - v2 en brouillon, nouveau total et nouvelle date ;
+  - historique complet et statut expliqué ;
+  - correction libre d'un brouillon pas encore vu ;
+  - « Envoyée » marquée vue ;
+  - v3 demandée ensuite ;
+  - PDF de l'ancienne version.
+- Essai écran de la fenêtre du motif réussi.
+- Une proforma envoyée au client « à la main » (PDF par WhatsApp) sans passer par « Envoyée » ni l'e-mail n'est pas reconnue comme vue : passer son statut à « Envoyée ».
+- Les copies d'historique antérieures au 20/12/2026 n'ont pas les conditions de paiement : leur PDF reprend celles d'aujourd'hui.
+
 ## 2026-12-20 (suite) — Date de validité des proformas (audit 4.1, ligne 1)
 
 **Demande / Contexte**

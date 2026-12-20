@@ -27,6 +27,8 @@ import {
     Edit3, Save, X, Info, Package, Wallet, CheckSquare, Archive, Percent, LucideIcon,
     Megaphone, Undo2, CalendarClock
 } from "lucide-react";
+import { MotifRevisionDialog, type RevisionDemandee } from "@/components/proforma/MotifRevisionDialog";
+import { numeroAvecVersion } from "@/lib/proformaVersion";
 import { dateValiditeParDefaut, enAttenteClient, estExpiree, jourValidite, libelleJour, validiteEffective } from "@/lib/validiteProforma";
 import {
   Dialog,
@@ -155,6 +157,8 @@ type Facture = CampagneDeProforma & {
   dateCreation: string;
   dateValidite?: string | null;
   dateValidation?: string | null;
+  version?: number;
+  versionPartagee?: boolean;
   objet: string;
   statut: StatutFacture;
   totalHT: number;
@@ -237,6 +241,8 @@ export default function FactureDetailPage() {
   const validite = facture ? validiteEffective(facture) : null;
   const validiteExpiree = !!validite && estExpiree(validite);
   const [jourValiditeSaisi, setJourValiditeSaisi] = useState("");
+  // Modification d'une proforma déjà vue par le client : le serveur demande le motif de la nouvelle version.
+  const [revision, setRevision] = useState<RevisionDemandee | null>(null);
   // À l'ouverture du mode modification, le champ part de la date en vigueur.
   useEffect(() => {
     if (isEditing && facture) setJourValiditeSaisi(jourValidite(validiteEffective(facture)));
@@ -423,7 +429,7 @@ export default function FactureDetailPage() {
 
   // Enregistre la modification ; avec le nom de campagne quand elle passe à « Validée ». Lève une
   // erreur portant le message du serveur.
-  const envoyerMiseAJour = async (campagne?: SaisieCampagne) => {
+  const envoyerMiseAJour = async (campagne?: SaisieCampagne, motifRevision?: string) => {
     const totalHT = formData.produits?.reduce((acc, p) => acc + computeLineTotal(p), 0) || 0;
     const tva = formData.isTaxExempt ? 0 : totalHT * TAUX_TVA;
     const totalTTC = totalHT + tva;
@@ -438,15 +444,20 @@ export default function FactureDetailPage() {
     const res = await fetch(`/api/factures/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...updatedData, ...(campagne ?? {}) }),
+      body: JSON.stringify({ ...updatedData, ...(campagne ?? {}), ...(motifRevision ? { motifRevision } : {}) }),
     });
     if (!res.ok) {
       const data = await res.json().catch(() => null);
+      if (res.status === 409 && data?.motifRequis) {
+        setRevision({ revalidation: !!data.revalidation, budgetLie: !!data.budgetLie, versionSuivante: Number(data.versionSuivante) || 2 });
+        return;
+      }
       throw new Error(data?.error || "Erreur lors de la mise à jour.");
     }
     await fetchFacture();
     setIsEditing(false);
-    toast.success(campagne ? "Proforma validée." : "Facture mise à jour avec succès !");
+    setRevision(null);
+    toast.success(campagne ? "Proforma validée." : motifRevision ? "Nouvelle version enregistrée." : "Facture mise à jour avec succès !");
   };
 
   const handleUpdateFacture = async () => {
@@ -609,6 +620,7 @@ export default function FactureDetailPage() {
         onClose={() => setIsProduitModalOpen(false)}
         onSuccess={handleProduitCreated}
       />
+      <MotifRevisionDialog revision={revision} onFermer={() => setRevision(null)} onConfirmer={(motif) => envoyerMiseAJour(undefined, motif)} />
       <CampagneProformaDialog
         open={fenetreCampagne !== null}
         onOpenChange={(o) => !o && setFenetreCampagne(null)}
@@ -624,7 +636,7 @@ export default function FactureDetailPage() {
             </Button>
             <div>
                 <div className="flex items-center gap-2 mb-1">
-                    <h1 className="text-2xl font-extrabold tracking-tight">Facture {facture.numero}</h1>
+                    <h1 className="text-2xl font-extrabold tracking-tight">Facture {numeroAvecVersion(facture.numero, facture.version)}</h1>
                     {isEditing ? (
                         <div className="flex items-center gap-2">
                              <Select value={formData.statut} onValueChange={(v: StatutFacture) => {

@@ -16,6 +16,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Eye, Filter, Wallet, Send, CheckCircle, Banknote, XCircle, Archive, Check, EyeOff, Download, Copy } from 'lucide-react';
 import { FactureTableSkeleton } from '@/components/FactureTableSkeleton';
 import { FactureStatusBadge, FACTURE_STATUS_META } from '@/components/FactureStatusBadge';
+import { numeroAvecVersion } from '@/lib/proformaVersion';
 import { cn } from '@/lib/utils';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from 'sonner';
@@ -238,7 +239,7 @@ export default function Home() {
         .join(', ');
 
       return {
-        'Numéro': f.numero,
+        'Numéro': numeroAvecVersion(f.numero, f.version),
         'Date': formatDateFR(f.dateCreation),
         'Client': f.client?.nom || '-',
         'Objet': f.objet,
@@ -549,7 +550,7 @@ export default function Home() {
                       title="Cliquer pour copier le numéro"
                       className="group inline-flex items-center gap-1 whitespace-nowrap rounded px-1 -mx-1 font-mono text-sm group-hover/ligne:text-primary hover:bg-white hover:shadow-sm"
                     >
-                      <span>{facture.numero}</span>
+                      <span>{numeroAvecVersion(facture.numero, facture.version)}</span>
                       <Copy className="h-3 w-3 shrink-0 opacity-0 group-hover:opacity-100" />
                     </button>
                     <NomCampagne proforma={facture} className="max-w-[11rem]" />
