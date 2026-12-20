@@ -25,6 +25,50 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-20 (suite 6) — Motif de perte des proformas (audit 4.1, ligne 6)
+
+**Demande / Contexte**
+Savoir pourquoi les affaires sont perdues : un motif demandé quand une proforma est archivée ou annulée. Sur la base de test, 265 proformas archivées ou annulées n'avaient aucun motif ni trace. Choix retenus (les mêmes que d'habitude, recommandés) :
+- liste fixe : prix trop élevé, délai ne convient pas, concurrent retenu (nom facultatif), sans réponse du client, projet abandonné ou reporté, erreur ou doublon, autre (précision obligatoire) ;
+- même liste pour l'archivage et l'annulation ;
+- pas de motif pour ranger une proforma soldée (ce n'est pas une perte), ni pour archiver une proforma déjà annulée ;
+- les anciennes restent « non renseigné », sauf celles archivées automatiquement avec une trace (« sans réponse du client »).
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20261220150000_motif_perte` : motif, précision, date et auteur de la perte sur la proforma. Appliquée sur la base de test seulement (0 ancienne proforma avec trace d'archivage automatique : rien n'a été repris).
+- `lib/motifPerte.ts` (nouveau, écran et serveur) : liste et libellés, quand le motif est demandé, contrôle de la précision, résumé.
+- `app/api/factures/[id]/route.ts` :
+  - archivage (sauf proforma soldée) ou annulation sans motif → réponse « motif demandé » ; « Autre » sans précision → refus ;
+  - motif, date et auteur enregistrés, ajoutés à la ligne « Statut » de l'historique ;
+  - proforma reprise (repasse dans un autre statut) → motif effacé, l'historique le garde.
+- `lib/archive-service.ts` : l'archivage automatique des offres expirées note « Sans réponse du client » (offre expirée le …).
+- `components/proforma/MotifPerteDialog.tsx` (nouveau) : fenêtre de choix du motif, et rappel du motif sur la fiche.
+- `app/(main)/facture/[id]/page.tsx` : la fenêtre s'ouvre avant d'archiver ou d'annuler ; rappel « Motif de perte » sur la fiche d'une proforma archivée ou annulée.
+- `app/(main)/facture/page.tsx` : cartes « Annulée » / « Archivée » → répartition par motif cliquable (avec « Non renseigné ») ; motif sous le statut de chaque ligne ; colonne « Motif de perte » dans l'export Excel.
+- `docs/audit-gestion-financiere.md` : ligne « Motif de perte » marquée faite.
+
+**Erreurs rencontrées & solutions**
+- Première série d'essais coupée par mon délai d'attente (base de test lente) → relancée sans limite.
+- Dans mon montage d'essai, le bloc « lancement direct » de `lib/archive-service.ts` s'est déclenché et a arrêté l'essai : aucune proforma n'a été archivée (vérifié dans l'historique), rien n'est resté. Montage corrigé (bloc neutralisé pour l'essai seulement).
+- Une coupure de la base de test au démarrage d'un essai → relancé.
+- Vérification du code : 2 erreurs (filtre par motif déclaré avant le filtre d'alerte dont il dépend sur la liste, statut possiblement vide sur la fiche) → corrigées. Message d'erreur en anglais pour un motif inconnu → en français.
+
+**Vérifications**
+- 15 essais réels sur la base de test, tous bons :
+  - règles (quand le motif est demandé, précision de « Autre », résumé) ;
+  - archiver sans motif → motif demandé ; « Autre » sans précision et motif inconnu → refusés ;
+  - archivée avec « Concurrent retenu (Agence X) » : motif, auteur, date et ligne d'historique ;
+  - reprise en brouillon : motif effacé, historique conservé ;
+  - annuler sans motif → motif demandé ; annulée « Prix trop élevé » ; puis archivée sans nouveau motif ;
+  - archivage automatique d'une offre expirée : « Sans réponse du client » ;
+  - données d'essai supprimées.
+- Vérification du code : 0 erreur. Contrôle de style : propre.
+
+**À tester / points d'attention**
+- Mettre à jour la base de production (`migrate deploy`) au prochain déploiement.
+- La liste des motifs est fixe pour garder des chiffres comparables ; on pourra la rendre réglable dans Paramètres si besoin.
+- Un rapport « Affaires perdues » (montants par motif, par client, par commercial, taux de transformation) pourra venir avec le suivi commercial (CRM).
+
 ## 2026-12-20 (suite 5) — Remise encadrée des proformas (audit 4.1, ligne 5)
 
 **Demande / Contexte**

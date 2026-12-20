@@ -17,6 +17,7 @@ import { MOTIF_REVISION_MIN, versionVueParLeClient } from "@/lib/proformaVersion
 import { acompteDe, cleEcheancier, echeancierParDefaut, lireEcheancier, refusEcheancier } from "@/lib/echeancier";
 import { enregistrerEcheancier } from "@/lib/echeancierServeur";
 import { appliquerRegleRemise, calculerRemiseServeur, lireReglesRemise, MotifRemiseRequis, notifierRemiseAApprouver, RefusRemise, refusParRemise, type ResultatRemise } from "@/lib/remiseProformaServeur";
+import { MOTIFS_PERTE, perteDemandee, refusMotifPerte, resumeMotifPerte } from "@/lib/motifPerte";
 import { dateValiditeParDefaut, enAttenteClient, estExpiree, jourValidite, libelleJour, lireJour, refusDateValidite, validiteEffective } from "@/lib/validiteProforma";
 
 /** Modification refusée (proforma verrouillée, statut impossible) → 400, message tel quel. */
@@ -25,6 +26,13 @@ class ModificationRefusee extends Error {}
 class MotifRevisionRequis extends Error {
   constructor(readonly revalidation: boolean, readonly budgetLie: boolean, readonly versionSuivante: number) {
     super(`Cette proforma a déjà été ${revalidation ? "validée" : "envoyée au client"} : la modification crée la version v${versionSuivante}. Indiquez le motif de la révision.`);
+  }
+}
+
+/** Archivage ou annulation sans motif de perte : l'écran demande le motif puis renvoie le changement. */
+class MotifPerteRequis extends Error {
+  constructor(readonly cible: string) {
+    super(`Indiquez pourquoi cette proforma est ${cible === "Annuler" ? "annulée" : "archivée"} (motif de perte).`);
   }
 }
 
@@ -68,6 +76,9 @@ const updateInvoiceSchema = z.object({
   dateFinPrestation: z.string().nullable().optional(),
   // Motif d'une remise au-dessus du seuil des réglages (remise encadrée).
   motifRemise: z.string().trim().max(500).optional(),
+  // Motif de perte, exigé quand la proforma est archivée ou annulée sans avoir été soldée.
+  motifPerte: z.enum(MOTIFS_PERTE, { message: "Motif de perte inconnu." }).optional(),
+  motifPerteDetail: z.string().trim().max(500).optional(),
 });
 
 // ---------- Helpers ----------
@@ -183,7 +194,7 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
   const {
     statut, produits, devise, paymentConditionPercentage, objet, gestionnaireId, info, isTaxExempt,
     isDiscountEnabled, discountType, discountValue, nomCampagne, servicesCampagneIds, dateValidite, motifRevision, echeancier, dateFinPrestation,
-    motifRemise,
+    motifRemise, motifPerte, motifPerteDetail,
   } = validation.data;
   // Remise encadrée : réglages lus avant la transaction.
   const reglesRemise = await lireReglesRemise();
@@ -282,6 +293,28 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
           );
         }
       }
+      // Motif de perte : archivage (sauf proforma soldée) ou annulation. Effacé si la proforma est reprise.
+      let perte: string | null = null;
+      if (!repasseEnBrouillon && perteDemandee(currentInvoice.statut, statut)) {
+        if (motifPerte === undefined) throw new MotifPerteRequis(statut!);
+        const refus = refusMotifPerte(motifPerte, motifPerteDetail);
+        if (refus) throw new ModificationRefusee(refus);
+        updatedFactureData.motifPerte = motifPerte;
+        updatedFactureData.motifPerteDetail = motifPerteDetail || null;
+        updatedFactureData.perteLe = new Date();
+        updatedFactureData.perteParNom = auteur?.nom ?? auteur?.email ?? null;
+        perte = resumeMotifPerte(motifPerte, motifPerteDetail);
+      } else if (
+        statut && statut !== currentInvoice.statut &&
+        (currentInvoice.statut === "Archiver" || currentInvoice.statut === "Annuler") &&
+        statut !== "Archiver" && statut !== "Annuler"
+      ) {
+        updatedFactureData.motifPerte = null;
+        updatedFactureData.motifPerteDetail = null;
+        updatedFactureData.perteLe = null;
+        updatedFactureData.perteParNom = null;
+      }
+
       // Date de validité : une offre en attente de réponse (ou qu'on valide) doit être encore valable.
       // Une proforma expirée (archivée automatiquement) se reprend en lui donnant une nouvelle date.
       const validiteAvant = validiteEffective(currentInvoice);
@@ -632,9 +665,9 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
               : statut === finalUpdate.statut
                 ? ""
                 : " (recalcul des encaissements)"
-          }`,
+          }${perte ? ` — motif de perte : ${perte}` : ""}`,
           auteur,
-          { ancien: currentInvoice.statut, nouveau: finalUpdate.statut }
+          { ancien: currentInvoice.statut, nouveau: finalUpdate.statut, ...(perte ? { motifPerte, motifPerteDetail: motifPerteDetail || null } : {}) }
         );
       }
 
@@ -670,6 +703,9 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
     if (error instanceof RefusRemise) return NextResponse.json({ error: error.message }, { status: 400 });
     if (error instanceof MotifRemiseRequis) {
       return NextResponse.json({ error: error.message, motifRemiseRequis: true, taux: error.taux, seuil: error.seuil }, { status: 409 });
+    }
+    if (error instanceof MotifPerteRequis) {
+      return NextResponse.json({ error: error.message, motifPerteRequis: true, cible: error.cible }, { status: 409 });
     }
     if (error instanceof MotifRevisionRequis) {
       return NextResponse.json(

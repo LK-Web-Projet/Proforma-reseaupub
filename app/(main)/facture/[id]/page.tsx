@@ -28,6 +28,8 @@ import {
     Megaphone, Undo2, CalendarClock
 } from "lucide-react";
 import { MotifRevisionDialog, type RevisionDemandee } from "@/components/proforma/MotifRevisionDialog";
+import { MotifPerteBanniere, MotifPerteDialog, type SaisiePerte } from "@/components/proforma/MotifPerteDialog";
+import { perteDemandee } from "@/lib/motifPerte";
 import { numeroAvecVersion } from "@/lib/proformaVersion";
 import { EcheancierCard } from "@/components/proforma/EcheancierCard";
 import { echeancierParDefaut, lireEcheancier, type Echeance } from "@/lib/echeancier";
@@ -190,6 +192,10 @@ type Facture = CampagneDeProforma & {
   remiseDecidePar?: EtatRemiseProforma["remiseDecidePar"];
   remiseDecideLe?: EtatRemiseProforma["remiseDecideLe"];
   remiseDecisionCommentaire?: EtatRemiseProforma["remiseDecisionCommentaire"];
+  motifPerte?: string | null;
+  motifPerteDetail?: string | null;
+  perteLe?: string | null;
+  perteParNom?: string | null;
   client: {
     id: string;
     nom: string;
@@ -257,6 +263,8 @@ export default function FactureDetailPage() {
   const [jourValiditeSaisi, setJourValiditeSaisi] = useState("");
   // Modification d'une proforma déjà vue par le client : le serveur demande le motif de la nouvelle version.
   const [revision, setRevision] = useState<RevisionDemandee | null>(null);
+  // Archivage ou annulation (affaire perdue) : statut demandé, en attente du motif.
+  const [perteCible, setPerteCible] = useState<string | null>(null);
   // Motif d'une remise au-dessus du seuil (remise encadrée), envoyé avec la modification.
   const [motifRemise, setMotifRemise] = useState("");
   // Échéancier en vigueur (celui qui découle de l'acompte pour une proforma sans tranches) et sa saisie.
@@ -458,7 +466,7 @@ export default function FactureDetailPage() {
 
   // Enregistre la modification ; avec le nom de campagne quand elle passe à « Validée ». Lève une
   // erreur portant le message du serveur.
-  const envoyerMiseAJour = async (campagne?: SaisieCampagne, motifRevision?: string) => {
+  const envoyerMiseAJour = async (campagne?: SaisieCampagne, motifRevision?: string, perte?: SaisiePerte) => {
     const totalHT = formData.produits?.reduce((acc, p) => acc + computeLineTotal(p), 0) || 0;
     const tva = formData.isTaxExempt ? 0 : totalHT * TAUX_TVA;
     const totalTTC = totalHT + tva;
@@ -477,6 +485,7 @@ export default function FactureDetailPage() {
         ...updatedData,
         ...(campagne ?? {}),
         ...(motifRevision ? { motifRevision } : {}),
+        ...(perte ?? {}),
         ...(editionContenu && motifRemise.trim() ? { motifRemise: motifRemise.trim() } : {}),
       }),
     });
@@ -486,13 +495,20 @@ export default function FactureDetailPage() {
         setRevision({ revalidation: !!data.revalidation, budgetLie: !!data.budgetLie, versionSuivante: Number(data.versionSuivante) || 2 });
         return;
       }
+      if (res.status === 409 && data?.motifPerteRequis) {
+        setPerteCible(String(data.cible || formData.statut));
+        return;
+      }
       throw new Error(data?.error || "Erreur lors de la mise à jour.");
     }
     await fetchFacture();
     setIsEditing(false);
     setRevision(null);
+    setPerteCible(null);
     setMotifRemise("");
-    toast.success(campagne ? "Proforma validée." : motifRevision ? "Nouvelle version enregistrée." : "Facture mise à jour avec succès !");
+    toast.success(
+      campagne ? "Proforma validée." : motifRevision ? "Nouvelle version enregistrée." : perte ? (formData.statut === "Annuler" ? "Proforma annulée." : "Proforma archivée.") : "Facture mise à jour avec succès !"
+    );
   };
 
   const enregistrerFinPrestation = async (jour: string | null) => {
@@ -514,6 +530,11 @@ export default function FactureDetailPage() {
     // Passage à « Validée » : le nom de campagne est demandé d'abord (fenêtre obligatoire).
     if (formData.statut === "Valider" && facture?.statut !== "Valider") {
       setFenetreCampagne("VALIDATION");
+      return;
+    }
+    // Archivage (sauf proforma soldée) ou annulation : le motif de perte est demandé d'abord.
+    if (facture && perteDemandee(facture.statut, formData.statut)) {
+      setPerteCible(formData.statut ?? null);
       return;
     }
     setIsSaving(true);
@@ -670,6 +691,7 @@ export default function FactureDetailPage() {
         onSuccess={handleProduitCreated}
       />
       <MotifRevisionDialog revision={revision} onFermer={() => setRevision(null)} onConfirmer={(motif) => envoyerMiseAJour(undefined, motif)} />
+      <MotifPerteDialog cible={perteCible} onFermer={() => setPerteCible(null)} onConfirmer={(saisie) => envoyerMiseAJour(undefined, undefined, saisie)} />
       <CampagneProformaDialog
         open={fenetreCampagne !== null}
         onOpenChange={(o) => !o && setFenetreCampagne(null)}
@@ -775,6 +797,7 @@ export default function FactureDetailPage() {
       </div>
 
       {/* Remise encadrée : accord en cours ou donné (lecture), contrôle du seuil (modification). */}
+      {!isEditing && <MotifPerteBanniere proforma={facture} soldee={aRecette && Number(facture.resteAPayer) <= 0} />}
       {!editionContenu && <RemiseAccordBanniere proformaId={facture.id} etat={facture} onDecision={fetchFacture} />}
       {editionContenu && (
         <RemiseControle

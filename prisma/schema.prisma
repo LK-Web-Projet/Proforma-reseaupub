@@ -149,6 +149,16 @@ enum AccordRemise {
   REFUSEE
 }
 
+enum MotifPerte {
+  PRIX
+  DELAI
+  CONCURRENT
+  SANS_REPONSE
+  ABANDON
+  ERREUR
+  AUTRE
+}
+
 enum TypeClient {
   ENTREPRISE
   INSTITUTION
@@ -210,6 +220,12 @@ model Invoice {
   remiseDecidePar            String?
   remiseDecideLe             DateTime?
   remiseDecisionCommentaire  String?
+  // Motif de perte (lib/motifPerte.ts) : demandé quand la proforma est archivée ou annulée sans avoir
+  // été soldée. Effacé si elle est reprise ; l'historique garde la trace. Null sur les anciennes.
+  motifPerte                 MotifPerte?
+  motifPerteDetail           String?
+  perteLe                    DateTime?
+  perteParNom                String?
   // Nom de la campagne, demandé à la validation (fenêtre obligatoire, refus du serveur sans lui) avec
   // ses services (au moins un, pris dans la liste ServiceCampagne). Null sur les proformas validées
   // avant le 2026-12-07 : il s'ajoute depuis la fiche, ou à la création d'un budget de campagne.

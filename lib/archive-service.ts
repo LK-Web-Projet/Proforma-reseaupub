@@ -7,7 +7,7 @@ import { DUREE_VALIDITE_JOURS, libelleJour, lireJour, STATUTS_EN_ATTENTE_CLIENT,
 /**
  * Archivage automatique des proformas expirées : une proforma Brouillon ou Envoyée dont la date de
  * validité est passée est archivée, avec une ligne dans son historique (motif « expirée sans
- * réponse »). Lancé au plus une fois par heure depuis app/layout.tsx.
+ * réponse ») et le motif de perte « Sans réponse du client ». Lancé au plus une fois par heure depuis app/layout.tsx.
  */
 export async function archiveOldInvoices() {
   const aujourdhui = lireJour(jourBenin(new Date()))!;
@@ -30,7 +30,14 @@ export async function archiveOldInvoices() {
         // Seulement si personne ne l'a validée ou prolongée entre-temps.
         const { count } = await tx.invoice.updateMany({
           where: { id: p.id, statut: { in: statuts }, OR: [{ dateValidite: { lt: aujourdhui } }, { dateValidite: null }] },
-          data: { statut: 'Archiver' },
+          // Motif de perte « Sans réponse du client » (lib/motifPerte.ts).
+          data: {
+            statut: 'Archiver',
+            motifPerte: 'SANS_REPONSE',
+            motifPerteDetail: `Offre expirée le ${libelleJour(validite)} sans réponse (archivage automatique)`,
+            perteLe: new Date(),
+            perteParNom: 'Archivage automatique',
+          },
         });
         if (count === 0) return;
         archivees++;
@@ -40,7 +47,7 @@ export async function archiveOldInvoices() {
           'STATUT',
           `Statut : ${libelleStatutProforma(p.statut)} → Archivée (offre expirée le ${libelleJour(validite)} sans réponse du client)`,
           { email: null, nom: 'Archivage automatique' },
-          { ancien: p.statut, nouveau: 'Archiver', motif: 'EXPIREE', validite: jourBenin(validite) }
+          { ancien: p.statut, nouveau: 'Archiver', motif: 'EXPIREE', motifPerte: 'SANS_REPONSE', validite: jourBenin(validite) }
         );
       });
     }

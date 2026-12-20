@@ -31,6 +31,7 @@ import { versFcfa } from '@/lib/devises';
 import { useRouter } from 'next-nprogress-bar';
 import { AlertTriangle, BadgePercent, BellRing, CalendarClock } from 'lucide-react';
 import { pourcent } from '@/lib/remiseProforma';
+import { LIBELLES_MOTIF_PERTE, MOTIFS_PERTE, libelleMotifPerte, resumeMotifPerte } from '@/lib/motifPerte';
 
 function formatDateFR(dateStr: string) {
   return new Date(dateStr).toLocaleDateString('fr-FR', {
@@ -60,6 +61,8 @@ export default function Home() {
   const [dateMax, setDateMax] = useState('');
   const [objet, setObjet] = useState('');
   const [statut, setStatut] = useState(''); // Utilisé pour filtrer la liste locale
+  // Motif de perte (cartes « Annulée » / « Archivée ») : '' = tous, 'NON_RENSEIGNE' = anciennes sans motif.
+  const [motifFiltre, setMotifFiltre] = useState('');
   const [year, setYear] = useState(new Date().getFullYear().toString());
   const [loading, setLoading] = useState(true);
   const [filtersVisible, setFiltersVisible] = useState(false);
@@ -69,6 +72,7 @@ export default function Home() {
     const a = new URLSearchParams(window.location.search).get('alerte');
     if (a === 'manquante' || a === 'reclamer' || a === 'echeance' || a === 'remise') setAlerte(a);
   }, []);
+  const listePerdues = alerte === '' && (statut === 'Annuler' || statut === 'Archiver');
   const [visibleCardLabels, setVisibleCardLabels] = useState<string[]>([
     "Valider & payer", "Brouillon", "Envoyée", "Validée", "Paiement en cours", "Soldée"
   ]);
@@ -176,6 +180,7 @@ export default function Home() {
         : f.statut === statut;
       
       if (!matchStatut) return false;
+      if (listePerdues && motifFiltre !== '' && (f.motifPerte ?? 'NON_RENSEIGNE') !== motifFiltre) return false;
 
       if (searchTerms.length === 0) return true;
 
@@ -193,7 +198,7 @@ export default function Home() {
         campagne.includes(sansAccent(term))
       );
     });
-  }, [allFactures, statut, objet, alerte, alertes, retardsEcheance]);
+  }, [allFactures, statut, objet, alerte, alertes, retardsEcheance, listePerdues, motifFiltre]);
 
   const cards = [
     { label: "Valider & payer", value: "", stats: stats["Total"], icon: Wallet },
@@ -272,6 +277,7 @@ export default function Home() {
         'Payé': totalTTC - resteAPayer,
         'Reste à payer': resteAPayer,
         'Statut': FACTURE_STATUS_META[f.statut as keyof typeof FACTURE_STATUS_META]?.label || f.statut,
+        'Motif de perte': f.statut === 'Annuler' || f.statut === 'Archiver' ? (f.motifPerte ? resumeMotifPerte(f.motifPerte, f.motifPerteDetail) : '') : '',
       };
     });
 
@@ -292,6 +298,7 @@ export default function Home() {
       { wch: 14 }, // Payé
       { wch: 14 }, // Reste à payer
       { wch: 14 }, // Statut
+      { wch: 30 }, // Motif de perte
     ];
 
     const workbook = XLSX.utils.book_new();
@@ -406,7 +413,7 @@ export default function Home() {
                   ? "border-primary/50 ring-1 ring-primary/30 bg-primary/[0.03]"
                   : "border-border/60 hover:border-border hover:shadow-sm"
               )}
-              onClick={() => setStatut(card.value)}
+              onClick={() => { setStatut(card.value); setMotifFiltre(""); }}
             >
               <CardContent className="p-3.5">
                 <div className="flex items-center gap-2 mb-2">
@@ -431,6 +438,29 @@ export default function Home() {
           );
         })}
       </div>
+
+      {/* Affaires perdues : répartition par motif, cliquable pour filtrer. */}
+      {listePerdues && (() => {
+        const perdues = allFactures.filter((f) => f.statut === statut);
+        const choix = [...MOTIFS_PERTE, 'NON_RENSEIGNE'] as const;
+        return (
+          <div className="mb-6 flex flex-wrap items-center gap-2" aria-label="Filtrer par motif de perte">
+            <span className="text-xs font-medium text-muted-foreground">Motif de perte :</span>
+            <Button size="sm" variant={motifFiltre === '' ? 'default' : 'outline'} className="h-7 text-xs" onClick={() => setMotifFiltre('')}>
+              Tous ({perdues.length})
+            </Button>
+            {choix.map((m) => {
+              const n = perdues.filter((f) => (f.motifPerte ?? 'NON_RENSEIGNE') === m).length;
+              if (n === 0 && motifFiltre !== m) return null;
+              return (
+                <Button key={m} size="sm" variant={motifFiltre === m ? 'default' : 'outline'} className="h-7 text-xs" onClick={() => setMotifFiltre(motifFiltre === m ? '' : m)}>
+                  {m === 'NON_RENSEIGNE' ? 'Non renseigné' : LIBELLES_MOTIF_PERTE[m]} ({n})
+                </Button>
+              );
+            })}
+          </div>
+        );
+      })()}
 
       {/* Filtres de recherche */}
       <div className="w-full">
@@ -627,7 +657,11 @@ export default function Home() {
                           : undefined
                       }
                     />
-                    {facture.remiseAccord === 'EN_ATTENTE' || facture.remiseAccord === 'REFUSEE' ? (
+                    {(facture.statut === 'Annuler' || facture.statut === 'Archiver') && facture.motifPerte ? (
+                      <span className="mt-1 block text-[10px] font-medium leading-tight text-muted-foreground" title={resumeMotifPerte(facture.motifPerte, facture.motifPerteDetail)}>
+                        {libelleMotifPerte(facture.motifPerte)}
+                      </span>
+                    ) : facture.remiseAccord === 'EN_ATTENTE' || facture.remiseAccord === 'REFUSEE' ? (
                       <span className="mt-1 flex items-center justify-center gap-1 text-[10px] font-semibold leading-tight text-amber-700" title={facture.remiseMotif ? `Motif : ${facture.remiseMotif}` : undefined}>
                         <BadgePercent className="h-3 w-3 shrink-0" /> Remise {pourcent(Number(facture.remiseTaux) || 0)} {facture.remiseAccord === 'EN_ATTENTE' ? 'à approuver' : 'refusée'}
                       </span>
