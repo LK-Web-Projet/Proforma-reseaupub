@@ -99,13 +99,48 @@ model EntrepriseConfig {
   updatedAt                 DateTime     @updatedAt
 }
 
+// Fiche client : seul le nom est obligatoire ; tout le reste se complète quand on le connaît
+// (lib/ficheClient.ts). Base du futur suivi commercial (CRM).
 model Client {
-  id        String    @id @default(uuid())
-  nom       String    @unique
-  email     String?
+  id                 String          @id @default(uuid())
+  nom                String          @unique
+  email              String?
+  telephone          String?
+  adresse            String?
+  type               TypeClient?
+  // Identifiant fiscal unique : un même IFU ne peut appartenir qu'à un seul client.
+  ifu                String?         @unique
+  rccm               String?
+  secteur            String?
+  ville              String?
+  remarques          String?
+  // Délai de paiement habituel (tranches au format de l'échéancier, sans date fixe) : repris par
+  // défaut dans l'échéancier d'une nouvelle proforma de ce client.
+  echeancierHabituel Json?
+  createdAt          DateTime        @default(now())
+  factures           Invoice[]
+  contacts           ContactClient[]
+}
+
+// Personnes à contacter chez un client ; au plus une est le contact principal.
+model ContactClient {
+  id        String   @id @default(uuid())
+  clientId  String
+  ordre     Int      @default(0)
+  nom       String
+  fonction  String?
   telephone String?
-  adresse   String?
-  factures  Invoice[]
+  email     String?
+  principal Boolean  @default(false)
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId, ordre])
+}
+
+enum TypeClient {
+  ENTREPRISE
+  INSTITUTION
+  PARTICULIER
 }
 
 model Produit {

@@ -37,6 +37,7 @@ const MODELES: { label: string; tranches: Echeance[] }[] = [
 /**
  * Saisie de l'échéancier de paiement d'une proforma : tranches (nom, pourcentage, échéance), modèles en
  * un clic, montant de chaque tranche d'après le total TTC. Le serveur refait les mêmes contrôles.
+ * Sans total (délai de paiement habituel d'un client) : pas de montants, et pas de date fixe.
  */
 export function EcheancierEditeur({
   value,
@@ -47,12 +48,15 @@ export function EcheancierEditeur({
 }: {
   value: Echeance[];
   onChange: (e: Echeance[]) => void;
-  totalTTC: number;
-  devise: string;
+  /** Absent : délai de paiement habituel d'un client (ni montants, ni date fixe). */
+  totalTTC?: number;
+  devise?: string;
   className?: string;
 }) {
+  const avecMontants = totalTTC !== undefined;
+  const types = avecMontants ? TYPES_ECHEANCE : TYPES_ECHEANCE.filter((o) => o.value !== 'DATE_FIXE');
   const maj = (i: number, champ: Partial<Echeance>) => onChange(value.map((t, j) => (j === i ? { ...t, ...champ } : t)));
-  const montants = calculerEcheancier(value, { totalTTC, resteAPayer: totalTTC, statut: 'Brouillon' });
+  const montants = calculerEcheancier(value, { totalTTC: totalTTC ?? 0, resteAPayer: totalTTC ?? 0, statut: 'Brouillon' });
   const total = value.reduce((s, t) => s + (Number(t.pourcentage) || 0), 0);
   const refus = refusEcheancier(value);
   const ajouter = () => {
@@ -99,7 +103,7 @@ export function EcheancierEditeur({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {TYPES_ECHEANCE.map((o) => (
+                  {types.map((o) => (
                     <SelectItem key={o.value} value={o.value}>
                       {o.label}
                     </SelectItem>
@@ -107,7 +111,7 @@ export function EcheancierEditeur({
                 </SelectContent>
               </Select>
             </div>
-            <div className="col-span-6 sm:col-span-2">
+            <div className={cn('col-span-6', avecMontants ? 'sm:col-span-2' : 'sm:col-span-3')}>
               {t.type === 'DATE_FIXE' ? (
                 <Input aria-label={`Date de la tranche ${i + 1}`} type="date" className="h-8 text-xs" value={t.dateFixe ?? ''} onChange={(e) => maj(i, { dateFixe: e.target.value || null })} />
               ) : t.type === 'COMMANDE' ? (
@@ -127,9 +131,13 @@ export function EcheancierEditeur({
                 </div>
               )}
             </div>
-            <span className="col-span-4 text-right text-xs font-semibold tabular-nums sm:col-span-1">
-              {Number.isFinite(montants[i]?.montant) ? montants[i].montant.toLocaleString('fr-FR') : '—'}
-            </span>
+            {avecMontants ? (
+              <span className="col-span-4 text-right text-xs font-semibold tabular-nums sm:col-span-1">
+                {Number.isFinite(montants[i]?.montant) ? montants[i].montant.toLocaleString('fr-FR') : '—'}
+              </span>
+            ) : (
+              <span className="col-span-4 sm:hidden" />
+            )}
             <Button
               type="button"
               variant="ghost"
@@ -150,7 +158,7 @@ export function EcheancierEditeur({
           <Plus className="mr-1 h-3.5 w-3.5" /> Ajouter une tranche
         </Button>
         <span className={cn('font-semibold', Math.abs(total - 100) > 0.01 ? 'text-red-600' : 'text-green-700')}>
-          Total : {Math.round(total * 100) / 100} % · {devise}
+          Total : {Math.round(total * 100) / 100} %{devise ? ` · ${devise}` : ''}
         </span>
       </div>
       {refus && <p className="text-xs font-medium text-red-600">{refus}</p>}

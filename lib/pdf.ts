@@ -206,12 +206,21 @@ export async function generateInvoicePdf(
   drawText(page, boldFont, `Facturé à : ${facture.client?.nom ?? "Nom Client"}`, pageMargin, y.value);
   y.value -= 15;
 
-  drawText(page, font, `Adresse : ${facture.client?.adresse ?? "Adresse Client"}`, pageMargin, y.value);
-  y.value -= 15;
-  drawText(page, font, `Email : ${facture.client?.email ?? "destinataire@mail.com"}`, pageMargin, y.value);
-  y.value -= 15;
-  drawText(page, font, `Téléphone : ${facture.client?.telephone ?? "+229 01 XX XX XX XX"}`, pageMargin, y.value);
-  y.value -= 25;
+  // Seules les informations connues du client sont imprimées (la fiche client n'exige que le nom).
+  const c = facture.client;
+  const identifiants = [c?.ifu ? `IFU : ${c.ifu}` : null, c?.rccm ? `RCCM : ${c.rccm}` : null].filter(Boolean).join("   ");
+  const adresse = [c?.adresse, c?.ville && !c.adresse?.toLowerCase().includes(c.ville.toLowerCase()) ? c.ville : null].filter(Boolean).join(", ");
+  for (const ligne of [
+    identifiants || null,
+    adresse ? `Adresse : ${adresse}` : null,
+    c?.email ? `Email : ${c.email}` : null,
+    c?.telephone ? `Téléphone : ${c.telephone}` : null,
+  ]) {
+    if (!ligne) continue;
+    drawText(page, font, ligne, pageMargin, y.value);
+    y.value -= 15;
+  }
+  y.value -= 10;
 
   // Tableau des produits
   const headers = ["Désignation", "Qte", "Durée", "Prix unitaire HT", "Montant HT"];

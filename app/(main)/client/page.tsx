@@ -32,6 +32,10 @@ type Client = {
   email: string | null;
   telephone: string | null;
   adresse: string | null;
+  ifu: string | null;
+  ville: string | null;
+  secteur: string | null;
+  contactPrincipal: { nom: string; fonction: string | null; telephone: string | null } | null;
   stats: ClientStats;
 };
 
@@ -68,7 +72,11 @@ export default function ClientsPage() {
       return (
         client.nom.toLowerCase().includes(searchStr) ||
         (client.email && client.email.toLowerCase().includes(searchStr)) ||
-        (client.telephone && client.telephone.includes(searchTerm))
+        (client.telephone && client.telephone.includes(searchTerm)) ||
+        (client.ifu && client.ifu.toLowerCase().includes(searchStr)) ||
+        (client.ville && client.ville.toLowerCase().includes(searchStr)) ||
+        (client.secteur && client.secteur.toLowerCase().includes(searchStr)) ||
+        (client.contactPrincipal && client.contactPrincipal.nom.toLowerCase().includes(searchStr))
       );
     });
   }, [clients, searchTerm]);
@@ -97,7 +105,7 @@ export default function ClientsPage() {
       <div className="flex items-center gap-2 max-w-md bg-white rounded-lg border shadow-sm px-3 py-1">
         <Search className="w-4 h-4 text-muted-foreground" />
         <Input
-          placeholder="Rechercher par nom, email ou téléphone..."
+          placeholder="Rechercher par nom, e-mail, téléphone, IFU, ville, contact..."
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
           className="border-0 shadow-none focus-visible:ring-0 bg-transparent"
@@ -132,12 +140,20 @@ export default function ClientsPage() {
                   <TableCell>
                     <div className="flex flex-col">
                       <span className="font-semibold text-slate-900">{client.nom}</span>
-                      <span className="text-xs text-muted-foreground truncate max-w-[200px]">{client.adresse || "Pas d'adresse"}</span>
+                      <span className="text-xs text-muted-foreground truncate max-w-[220px]">
+                        {[client.ville, client.secteur, client.ifu ? `IFU ${client.ifu}` : null].filter(Boolean).join(" · ") || client.adresse || "Fiche à compléter"}
+                      </span>
                     </div>
                   </TableCell>
                   <TableCell>
                     <div className="flex flex-col text-sm">
-                      <span>{client.telephone || "-"}</span>
+                      {client.contactPrincipal && (
+                        <span className="font-medium">
+                          {client.contactPrincipal.nom}
+                          {client.contactPrincipal.fonction && <span className="font-normal text-muted-foreground"> — {client.contactPrincipal.fonction}</span>}
+                        </span>
+                      )}
+                      <span>{client.contactPrincipal?.telephone || client.telephone || "-"}</span>
                       <span className="text-xs text-muted-foreground">{client.email || "-"}</span>
                     </div>
                   </TableCell>

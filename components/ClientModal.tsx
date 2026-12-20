@@ -2,15 +2,18 @@
 
 import { useEffect, useState, FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
 import { toast } from 'sonner';
+import { FicheClientFormulaire } from '@/components/client/FicheClientFormulaire';
+import { ficheClientVide, type FicheClient } from '@/lib/ficheClient';
+import type { Echeance } from '@/lib/echeancier';
 
 export type Client = {
   id: string;
@@ -18,13 +21,7 @@ export type Client = {
   email: string | null;
   telephone: string | null;
   adresse: string | null;
-};
-
-const emptyForm = {
-  nom: '',
-  email: '',
-  telephone: '',
-  adresse: '',
+  echeancierHabituel?: Echeance[] | null;
 };
 
 interface ClientModalProps {
@@ -33,13 +30,16 @@ interface ClientModalProps {
   onSuccess: (client: Client) => void;
 }
 
+/** Création d'un client (page Clients et formulaire de proforma) : fiche complète, seul le nom est obligatoire. */
 export function ClientModal({ isOpen, onClose, onSuccess }: ClientModalProps) {
-  const [form, setForm] = useState(emptyForm);
+  const [fiche, setFiche] = useState<FicheClient>(ficheClientVide());
+  const [erreur, setErreur] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
-      setForm(emptyForm);
+      setFiche(ficheClientVide());
+      setErreur(null);
     }
   }, [isOpen]);
 
@@ -50,25 +50,25 @@ export function ClientModal({ isOpen, onClose, onSuccess }: ClientModalProps) {
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setIsSubmitting(true);
+    setErreur(null);
 
     try {
       const res = await fetch('/api/clients', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
+        body: JSON.stringify(fiche),
       });
-
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error('La création du client a échoué');
+        setErreur(data.error ?? 'La création du client a échoué.');
+        return;
       }
-
-      const client: Client = await res.json();
       toast.success('Client créé avec succès !');
-      onSuccess(client);
+      onSuccess(data as Client);
       onClose();
     } catch (error) {
       console.error(error);
-      toast.error('Impossible de créer le client.');
+      setErreur('Impossible de créer le client.');
     } finally {
       setIsSubmitting(false);
     }
@@ -76,45 +76,14 @@ export function ClientModal({ isOpen, onClose, onSuccess }: ClientModalProps) {
 
   return (
     <Dialog open={isOpen} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>Créer un nouveau client</DialogTitle>
+          <DialogDescription>La fiche pourra être complétée plus tard, depuis la page du client.</DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="space-y-2">
-            <label htmlFor="nom" className="text-sm font-medium">Nom de l&apos;entreprise</label>
-            <Input
-              id="nom"
-              value={form.nom}
-              onChange={(e) => setForm((prev) => ({ ...prev, nom: e.target.value }))}
-              required
-            />
-          </div>
-          <div className="space-y-2">
-            <label htmlFor="email" className="text-sm font-medium">Email</label>
-            <Input
-              id="email"
-              type="email"
-              value={form.email}
-              onChange={(e) => setForm((prev) => ({ ...prev, email: e.target.value }))}
-            />
-          </div>
-          <div className="space-y-2">
-            <label htmlFor="telephone" className="text-sm font-medium">Téléphone</label>
-            <Input
-              id="telephone"
-              value={form.telephone}
-              onChange={(e) => setForm((prev) => ({ ...prev, telephone: e.target.value }))}
-            />
-          </div>
-          <div className="space-y-2">
-            <label htmlFor="adresse" className="text-sm font-medium">Adresse</label>
-            <Input
-              id="adresse"
-              value={form.adresse}
-              onChange={(e) => setForm((prev) => ({ ...prev, adresse: e.target.value }))}
-            />
-          </div>
+          <FicheClientFormulaire value={fiche} onChange={setFiche} />
+          {erreur && <p className="rounded-md bg-red-50 p-2 text-sm font-medium text-red-700">{erreur}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => handleOpenChange(false)}>
               Annuler

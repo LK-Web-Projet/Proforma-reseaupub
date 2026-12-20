@@ -1,4 +1,5 @@
 import { acompteDe, echeancierParDefaut, lireEcheancier, refusEcheancier } from "@/lib/echeancier";
+import { lireEcheancierHabituel } from "@/lib/ficheClient";
 import { enregistrerEcheancier } from "@/lib/echeancierServeur";
 import { dateValiditeParDefaut, lireJour, refusDateValidite } from "@/lib/validiteProforma";
 import { NextResponse } from "next/server";
@@ -119,8 +120,15 @@ export async function POST(request: Request) {
     const dateValidite = jourValiditeSaisi ? lireJour(String(jourValiditeSaisi)) : dateValiditeParDefaut();
     const refusValidite = refusDateValidite(dateValidite);
     if (refusValidite) return NextResponse.json({ error: refusValidite }, { status: 400 });
-    // Échéancier de paiement : celui saisi, sinon celui qui découle de l'acompte.
-    const echeancier = Array.isArray(echeancierSaisi) ? lireEcheancier(echeancierSaisi) : echeancierParDefaut(paymentConditionPercentage);
+    // Échéancier de paiement : celui saisi, sinon celui qui découle de l'acompte indiqué, sinon le délai
+    // de paiement habituel du client, sinon le modèle standard.
+    const habituel =
+      Array.isArray(echeancierSaisi) || paymentConditionPercentage != null
+        ? null
+        : lireEcheancierHabituel((await prisma.client.findFirst({ where: { nom: clientNom }, select: { echeancierHabituel: true } }))?.echeancierHabituel);
+    const echeancier = Array.isArray(echeancierSaisi)
+      ? lireEcheancier(echeancierSaisi)
+      : habituel ?? echeancierParDefaut(paymentConditionPercentage);
     const refusEch = refusEcheancier(echeancier);
     if (refusEch) return NextResponse.json({ error: refusEch }, { status: 400 });
 

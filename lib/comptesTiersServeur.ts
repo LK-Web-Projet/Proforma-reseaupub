@@ -173,7 +173,7 @@ export async function releveClient(
     })),
   ]);
   return etablirReleve(
-    { nom: client.nom, coordonnees: [["Adresse", client.adresse], ["Téléphone", client.telephone], ["E-mail", client.email]] },
+    { nom: client.nom, coordonnees: [["IFU", client.ifu], ["RCCM", client.rccm], ["Adresse", client.adresse], ["Téléphone", client.telephone], ["E-mail", client.email]] },
     mouvements,
     periode,
     1

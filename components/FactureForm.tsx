@@ -42,7 +42,8 @@ import {
     Coins, Tag, ShieldCheck, CalendarClock
 } from "lucide-react";
 import { EcheancierEditeur } from "./proforma/EcheancierEditeur";
-import { echeancierParDefaut, refusEcheancier } from "@/lib/echeancier";
+import { echeancierParDefaut, refusEcheancier, type Echeance } from "@/lib/echeancier";
+import { resumeEcheancier } from "@/lib/ficheClient";
 import { DUREE_VALIDITE_JOURS, dateValiditeParDefaut, estExpiree, jourValidite, lireJour } from "@/lib/validiteProforma";
 import { Badge } from "./ui/badge";
 
@@ -50,6 +51,8 @@ import { Badge } from "./ui/badge";
 interface Client {
   id: string;
   nom: string;
+  /** Délai de paiement habituel du client : repris dans l'échéancier quand on le choisit. */
+  echeancierHabituel?: Echeance[] | null;
 }
 
 interface Produit {
@@ -119,6 +122,8 @@ export default function FactureForm() {
   const [loading, setLoading] = useState(false);
   const [isProduitModalOpen, setIsProduitModalOpen] = useState(false);
   const [activeProductRowIndex, setActiveProductRowIndex] = useState<number | null>(null);
+  // Client dont le délai de paiement habituel a été repris dans l'échéancier (message sous l'échéancier).
+  const [habituelDe, setHabituelDe] = useState<string | null>(null);
   const router = useRouter();
 
   // --- Chargement des données initiales ---
@@ -195,10 +200,34 @@ export default function FactureForm() {
   const watchedDiscountType = watch("discountType");
   const watchedDiscountValue = watch("discountValue");
 
-  const handleClientCreated = (newClient: Client) => {
-    setClients((prevClients) => [...prevClients, newClient]);
-    setValue("clientNom", newClient.nom, { shouldValidate: true });
+  // Choix du client : son délai de paiement habituel, s'il en a un, remplit l'échéancier (modifiable).
+  const choisirClient = (nom: string, liste: Client[] = clients) => {
+    setValue("clientNom", nom, { shouldValidate: isSubmitted });
+    const habituel = liste.find((c) => c.nom === nom)?.echeancierHabituel;
+    if (habituel && habituel.length > 0) {
+      setValue("echeancier", habituel.map((t) => ({ ...t })), { shouldValidate: isSubmitted });
+      setHabituelDe(nom);
+    } else {
+      // L'échéancier venait du client précédent : on revient au modèle standard.
+      if (habituelDe) setValue("echeancier", echeancierParDefaut(50), { shouldValidate: isSubmitted });
+      setHabituelDe(null);
+    }
   };
+
+  const handleClientCreated = (newClient: Client) => {
+    const liste = [...clients, newClient];
+    setClients(liste);
+    choisirClient(newClient.nom, liste);
+  };
+
+  // Lien « Créer une facture » depuis une fiche client (?clientId=…) : le client est déjà choisi.
+  useEffect(() => {
+    const clientId = new URLSearchParams(window.location.search).get("clientId");
+    if (!clientId || clients.length === 0 || watch("clientNom")) return;
+    const c = clients.find((x) => x.id === clientId);
+    if (c) choisirClient(c.nom);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- une seule fois, quand la liste des clients arrive
+  }, [clients]);
 
   // --- Calculs des totaux ---
   const totalHT = watchedProduits.reduce((acc, p) => acc + montantLigneProduit(p), 0);
@@ -324,7 +353,7 @@ export default function FactureForm() {
                       <ClientCombobox
                         clients={clients}
                         value={field.value}
-                        onChange={field.onChange}
+                        onChange={(nom) => choisirClient(nom)}
                         onClientCreated={handleClientCreated}
                       />
                     )}
@@ -522,6 +551,14 @@ export default function FactureForm() {
                   <EcheancierEditeur value={field.value ?? []} onChange={field.onChange} totalTTC={totalTTC} devise={watchedDevise ?? "XOF"} />
                 )}
               />
+              {habituelDe && (() => {
+                const h = clients.find((c) => c.nom === habituelDe)?.echeancierHabituel;
+                return h ? (
+                  <p className="mt-2 text-xs text-blue-700">
+                    Délai de paiement habituel de {habituelDe} repris : {resumeEcheancier(h)}.
+                  </p>
+                ) : null;
+              })()}
             </CardContent>
           </Card>
 

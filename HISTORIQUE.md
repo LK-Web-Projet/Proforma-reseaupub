@@ -25,6 +25,68 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-20 (suite 4) — Fiche client complète (audit 4.1, ligne 4)
+
+**Demande / Contexte**
+Compléter la fiche client, sans rien rendre obligatoire, et préparer le futur suivi commercial (CRM). Le CRM sera construit sur ce même client plutôt que dans un module à part, pour ne pas avoir deux listes de clients à garder en accord. Choix de l'utilisateur :
+- plusieurs contacts par client, dont un principal ;
+- le délai de paiement habituel remplit l'échéancier d'une nouvelle proforma ;
+- IFU et RCCM imprimés sous le nom du client sur le PDF ;
+- un IFU déjà pris par un autre client est refusé.
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20261220130000_fiche_client` :
+  - client : type (entreprise, institution / ONG, particulier), IFU (unique), RCCM, secteur, ville, remarques, délai de paiement habituel, date d'entrée ;
+  - table `ContactClient` (nom, fonction, téléphone, e-mail, principal, ordre) ;
+  - reprise : date d'entrée = date de la première proforma ; e-mail, téléphone ou adresse vides remis à « non renseigné ».
+  - Appliquée sur la base de test seulement.
+- `lib/ficheClient.ts` (nouveau, écran et serveur) : règles de la fiche (seul le nom est obligatoire ; e-mails vérifiés ; IFU sans espaces ni tirets ; un seul contact principal ; lignes de contact vides ignorées ; délai habituel = échéancier à 100 % sans date fixe), résumé lisible du délai habituel.
+- `lib/ficheClientServeur.ts` (nouveau) : enregistrement d'une fiche (création ou modification partielle, contacts remplacés) ; refus d'un nom déjà pris (sans tenir compte des majuscules) ou d'un IFU déjà pris, avec le nom de l'autre client.
+- `app/api/clients/route.ts` et `app/api/clients/[id]/route.ts` :
+  - la création et la modification n'acceptaient pas seulement les champs de la fiche, mais n'importe quel contenu, sans contrôle. Elles passent maintenant par les règles ci-dessus ; erreurs claires (400 / 409) au lieu d'une erreur interne ;
+  - la fiche renvoie ses contacts ;
+  - la liste renvoie IFU, ville, secteur, contact principal et délai habituel.
+- `app/api/factures/route.ts` : une proforma créée sans échéancier ni acompte (par exemple depuis une autre application) prend le délai habituel du client.
+- `lib/pdf.ts` : IFU et RCCM sous « Facturé à » ; la ville complète l'adresse. Une information absente n'est plus imprimée : avant, le PDF affichait de fausses valeurs (« destinataire@mail.com », « +229 01 XX XX XX XX ») quand le client n'avait pas d'e-mail ou de téléphone.
+- `lib/comptesTiersServeur.ts` : IFU et RCCM sur le relevé de compte client.
+- `components/client/FicheClientFormulaire.tsx` (nouveau) : formulaire commun (identité, coordonnées, contacts avec étoile du contact principal, délai habituel, remarques).
+- `components/ClientModal.tsx` : création d'un client avec la fiche complète ; messages d'erreur du serveur affichés.
+- `components/ClientCombobox.tsx` : le « Nouveau client » du formulaire de proforma ouvre la même fenêtre. `components/NewClientDialog.tsx` supprimé : il exigeait l'e-mail.
+- `components/proforma/EcheancierEditeur.tsx` : utilisable sans montant et sans date fixe (délai habituel).
+- `components/FactureForm.tsx` :
+  - choisir un client remplit l'échéancier avec son délai habituel, avec un message sous l'échéancier ;
+  - le lien « Créer une facture » d'une fiche client choisit déjà ce client. Avant, ce lien ne le faisait pas.
+- `app/(main)/client/[id]/page.tsx` : cartes « Informations » (IFU, RCCM, ville, type, secteur, client depuis, délai habituel, remarques) et « Personnes à contacter » ; modification avec le formulaire complet.
+- `app/(main)/client/page.tsx` : ville, secteur, IFU et contact principal dans la liste ; recherche sur ces informations.
+
+**Erreurs rencontrées & solutions**
+- Première mise à jour de la base de test : serveur injoignable, et ma boucle de reprise s'arrêtait au premier essai (le résultat de `tail` masquait l'échec) → relancée avec `pipefail` ; appliquée au 2e passage.
+- Message « type inconnu » en anglais, et ancienne écriture du message « nom requis » refusée par la vérification du code (version 4 de la bibliothèque de contrôle) → messages en français avec la nouvelle écriture.
+- Fichier de la fiche client en fins de ligne Windows : script de modification adapté.
+
+**Vérifications**
+- 27 essais réels sur la base de test, tous bons :
+  - reprise : 119 clients ; aucun champ vide laissé ; date d'entrée = première proforma ;
+  - création : nom seul, homonyme en minuscules refusé, champs étrangers ignorés, IFU normalisé, contacts dans l'ordre avec un seul principal ;
+  - refus : IFU en double, e-mail invalide, contact sans nom, délai habituel avec date fixe ou à 90 %, type inconnu ;
+  - modification partielle, renommage ou IFU d'un autre client refusés ;
+  - liste ;
+  - proforma créée avec le délai habituel 30 % / 70 % à 30 jours ;
+  - relevé de compte avec IFU ;
+  - données d'essai supprimées.
+- PDF regardé : IFU et RCCM sous le client, téléphone absent non imprimé, conditions de paiement d'après le délai habituel.
+- Essais d'écran dans un navigateur :
+  - fiche client : affichage, changement du contact principal, ajout d'un contact, enregistrement ;
+  - fenêtre « Nouveau client » : nom seul, message d'IFU en double, délai habituel sans date fixe ;
+  - formulaire de proforma : choisir un client avec délai habituel remplit l'échéancier, avec le message ; passer ensuite à un client sans délai habituel ramène au modèle standard (ce dernier point a été corrigé pendant l'essai, l'échéancier du client précédent restait).
+- Vérification du code : 0 erreur. Contrôle de style : propre.
+
+**À tester / points d'attention**
+- Mettre à jour la base de production (`migrate deploy`) au prochain déploiement.
+- Les 119 clients existants n'ont ni IFU, ni contact, ni délai habituel : à compléter au fil de l'eau.
+- L'application des campagnes crée encore ses clients avec nom, e-mail, téléphone et adresse seulement. Le domaine d'activité, le contact et la fonction qu'elle connaît pourront être envoyés plus tard.
+- Le futur CRM s'appuiera sur cette fiche : prospects, journal des échanges, relances à faire.
+
 ## 2026-12-20 (suite 3) — Échéancier de paiement des proformas (audit 4.1, ligne 3)
 
 **Demande / Contexte**

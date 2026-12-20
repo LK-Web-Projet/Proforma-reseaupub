@@ -2,6 +2,8 @@ import { getDroits, peut, refusDroit, requireAnyPage } from "@/lib/authz";
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { StatusFacture } from '@prisma/client';
+import { lireEcheancierHabituel, messageErreurFiche, schemaFicheClient } from '@/lib/ficheClient';
+import { enregistrerFicheClient, messageRefusFiche } from '@/lib/ficheClientServeur';
 
 // GET /api/clients
 export async function GET() {
@@ -19,7 +21,8 @@ export async function GET() {
           select: {
             statut: true,
           }
-        }
+        },
+        contacts: { where: { principal: true }, select: { nom: true, fonction: true, telephone: true } },
       },
       orderBy: {
         nom: 'asc'
@@ -41,6 +44,13 @@ export async function GET() {
         email: client.email,
         telephone: client.telephone,
         adresse: client.adresse,
+        type: client.type,
+        ifu: client.ifu,
+        ville: client.ville,
+        secteur: client.secteur,
+        contactPrincipal: client.contacts[0] ?? null,
+        // Délai de paiement habituel : repris dans l'échéancier d'une nouvelle proforma de ce client.
+        echeancierHabituel: lireEcheancierHabituel(client.echeancierHabituel),
         stats
       };
     });
@@ -61,10 +71,14 @@ export async function POST(request: Request) {
     return refusDroit("client.creer");
   }
   try {
-    const data = await request.json();
-    const nouveauClient = await prisma.client.create({ data });
+    // Seuls les champs de la fiche sont acceptés, contrôlés (nom obligatoire, le reste facultatif).
+    const lu = schemaFicheClient.safeParse(await request.json().catch(() => null));
+    if (!lu.success) return NextResponse.json({ error: messageErreurFiche(lu.error) }, { status: 400 });
+    const nouveauClient = await prisma.$transaction((tx) => enregistrerFicheClient(tx, null, lu.data));
     return NextResponse.json(nouveauClient, { status: 201 });
   } catch (error) {
+    const refus = messageRefusFiche(error);
+    if (refus) return NextResponse.json({ error: refus }, { status: 409 });
     console.error("Erreur lors de la création du client :", error);
     return NextResponse.json({ error: 'Erreur Interne du Serveur' }, { status: 500 });
   }

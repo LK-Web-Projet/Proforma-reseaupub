@@ -23,8 +23,10 @@ import {
     Search, FileText, CheckCircle2, Wallet, 
     CheckSquare, AlertCircle, Archive, 
     Mail, Phone, MapPin, Edit3, X, Save,
-    TrendingUp, Clock, Ban, LucideIcon
+    TrendingUp, Clock, Ban, LucideIcon, Star, CalendarClock, Building2, StickyNote
 } from "lucide-react";
+import { FicheClientFormulaire, ficheDepuisClient } from "@/components/client/FicheClientFormulaire";
+import { libelleTypeClient, lireEcheancierHabituel, resumeEcheancier, type ContactClient, type FicheClient } from "@/lib/ficheClient";
 
 type Client = {
   id: string;
@@ -32,7 +34,25 @@ type Client = {
   email: string | null;
   telephone: string | null;
   adresse: string | null;
+  type: string | null;
+  ifu: string | null;
+  rccm: string | null;
+  secteur: string | null;
+  ville: string | null;
+  remarques: string | null;
+  echeancierHabituel: unknown;
+  createdAt: string;
+  contacts: (ContactClient & { id: string })[];
 };
+
+function Info({ label, valeur }: { label: string; valeur: string | null | undefined }) {
+  return (
+    <div>
+      <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+      <p className={cn("text-sm", valeur ? "text-slate-800" : "italic text-muted-foreground")}>{valeur || "Non renseigné"}</p>
+    </div>
+  );
+}
 
 type InvoiceProduct = {
     designation: string;
@@ -120,6 +140,8 @@ export default function ClientDetailPage() {
   const [loadingClient, setLoadingClient] = useState(true);
   const [loadingFactures, setLoadingFactures] = useState(true);
   const [isEditing, setIsEditing] = useState(false);
+  const [fiche, setFiche] = useState<FicheClient | null>(null);
+  const [erreurFiche, setErreurFiche] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [activeStatusFilter, setActiveStatusFilter] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
@@ -156,16 +178,22 @@ export default function ClientDetailPage() {
 
   const handleUpdate = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!client) return;
+    if (!client || !fiche) return;
 
     setIsSaving(true);
+    setErreurFiche(null);
     try {
       const res = await fetch(`/api/clients/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(client),
+        body: JSON.stringify(fiche),
       });
-      if (!res.ok) throw new Error("La mise à jour a échoué");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErreurFiche(data.error ?? "La mise à jour a échoué.");
+        return;
+      }
+      setClient(data);
       toast.success("Client mis à jour avec succès!");
       setIsEditing(false);
     } catch (error) {
@@ -232,13 +260,19 @@ export default function ClientDetailPage() {
     );
   }
 
+  const delaiHabituel = lireEcheancierHabituel(client.echeancierHabituel);
+
   return (
     <div className="container mx-auto py-8 space-y-10">
       {/* Header Section */}
       <div className="bg-white rounded-2xl border shadow-sm p-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 relative overflow-hidden">
         <div className="absolute top-0 right-0 w-32 h-32 bg-primary/5 rounded-full -mr-16 -mt-16" />
         <div className="flex flex-col space-y-2 relative">
-            <Badge variant="outline" className="w-fit mb-2 uppercase tracking-widest text-[10px] font-bold">Fiche Client</Badge>
+            <div className="flex flex-wrap items-center gap-2 mb-2">
+              <Badge variant="outline" className="w-fit uppercase tracking-widest text-[10px] font-bold">Fiche Client</Badge>
+              {libelleTypeClient(client.type) && <Badge variant="secondary" className="text-[10px]">{libelleTypeClient(client.type)}</Badge>}
+              {client.secteur && <Badge variant="secondary" className="text-[10px]">{client.secteur}</Badge>}
+            </div>
             <h1 className="text-4xl font-extrabold tracking-tight text-slate-900">{client.nom}</h1>
             <div className="flex flex-wrap gap-4 pt-2">
                 <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
@@ -248,14 +282,22 @@ export default function ClientDetailPage() {
                     <Phone className="w-4 h-4 text-primary" /> {client.telephone || "Non renseigné"}
                 </div>
                 <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                    <MapPin className="w-4 h-4 text-primary" /> {client.adresse || "Non renseigné"}
+                    <MapPin className="w-4 h-4 text-primary" /> {[client.adresse, client.ville].filter(Boolean).join(", ") || "Non renseigné"}
                 </div>
             </div>
         </div>
         <div className="flex flex-wrap gap-2 relative">
             <ReleveCompteButton url={`/api/clients/${client.id}/releve`} />
             {peut("client.modifier") && (
-            <Button onClick={() => setIsEditing(!isEditing)} variant={isEditing ? "destructive" : "outline"} size="sm">
+            <Button
+              onClick={() => {
+                if (!isEditing) setFiche(ficheDepuisClient({ ...client, echeancierHabituel: delaiHabituel }));
+                setErreurFiche(null);
+                setIsEditing(!isEditing);
+              }}
+              variant={isEditing ? "destructive" : "outline"}
+              size="sm"
+            >
                 {isEditing ? <><X className="w-4 h-4 mr-2" /> Annuler</> : <><Edit3 className="w-4 h-4 mr-2" /> Modifier</>}
             </Button>
             )}
@@ -267,38 +309,76 @@ export default function ClientDetailPage() {
         </div>
       </div>
 
-      {isEditing && (
+      {isEditing && fiche ? (
         <Card className="border-2 border-primary/20 animate-in slide-in-from-top-4 duration-300">
             <CardHeader>
-                <CardTitle className="text-lg">Édition des informations</CardTitle>
-                <CardDescription>Mettez à jour les coordonnées du client.</CardDescription>
+                <CardTitle className="text-lg">Édition de la fiche client</CardTitle>
+                <CardDescription>Les changements s&apos;appliquent aux prochaines proformas de ce client.</CardDescription>
             </CardHeader>
             <CardContent>
                 <form onSubmit={handleUpdate} className="space-y-6">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        <div className="space-y-2">
-                            <label className="text-xs font-bold uppercase text-muted-foreground">Nom / Raison Sociale</label>
-                            <Input value={client.nom} onChange={(e) => setClient({ ...client, nom: e.target.value })} />
-                        </div>
-                        <div className="space-y-2">
-                            <label className="text-xs font-bold uppercase text-muted-foreground">Email Professionnel</label>
-                            <Input type="email" value={client.email ?? ""} onChange={(e) => setClient({ ...client, email: e.target.value })} />
-                        </div>
-                        <div className="space-y-2">
-                            <label className="text-xs font-bold uppercase text-muted-foreground">Téléphone</label>
-                            <Input value={client.telephone ?? ""} onChange={(e) => setClient({ ...client, telephone: e.target.value })} />
-                        </div>
-                        <div className="space-y-2">
-                            <label className="text-xs font-bold uppercase text-muted-foreground">Adresse complète</label>
-                            <Input value={client.adresse ?? ""} onChange={(e) => setClient({ ...client, adresse: e.target.value })} />
-                        </div>
-                    </div>
+                    <FicheClientFormulaire value={fiche} onChange={setFiche} />
+                    {erreurFiche && <p className="rounded-md bg-red-50 p-2 text-sm font-medium text-red-700">{erreurFiche}</p>}
                     <div className="flex justify-end pt-4">
                         <Button type="submit" loading={isSaving}><Save className="w-4 h-4 mr-2" /> {isSaving ? "Enregistrement..." : "Enregistrer les modifications"}</Button>
                     </div>
                 </form>
             </CardContent>
         </Card>
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-3">
+          <Card className="shadow-sm lg:col-span-2">
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base"><Building2 className="h-4 w-4 text-primary" /> Informations</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
+                <Info label="IFU" valeur={client.ifu} />
+                <Info label="RCCM" valeur={client.rccm} />
+                <Info label="Ville" valeur={client.ville} />
+                <Info label="Type" valeur={libelleTypeClient(client.type)} />
+                <Info label="Secteur" valeur={client.secteur} />
+                <Info label="Client depuis" valeur={client.createdAt ? new Date(client.createdAt).toLocaleDateString("fr-FR", { month: "long", year: "numeric" }) : null} />
+              </div>
+              <div className="rounded-lg border bg-slate-50/60 p-3">
+                <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground"><CalendarClock className="h-3.5 w-3.5" /> Délai de paiement habituel</p>
+                <p className={cn("text-sm", delaiHabituel ? "text-slate-800" : "italic text-muted-foreground")}>
+                  {delaiHabituel ? resumeEcheancier(delaiHabituel) : "Aucun : les proformas partent du modèle standard."}
+                </p>
+              </div>
+              {client.remarques && (
+                <div>
+                  <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground"><StickyNote className="h-3.5 w-3.5" /> Remarques</p>
+                  <p className="whitespace-pre-line text-sm text-slate-800">{client.remarques}</p>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+          <Card className="shadow-sm">
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base"><Phone className="h-4 w-4 text-primary" /> Personnes à contacter</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {client.contacts.length === 0 ? (
+                <p className="text-sm italic text-muted-foreground">Aucun contact enregistré.</p>
+              ) : (
+                client.contacts.map((c) => (
+                  <div key={c.id} className="rounded-lg border p-2.5">
+                    <p className="flex items-center gap-1.5 text-sm font-semibold text-slate-800">
+                      {c.principal && <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" aria-label="Contact principal" />}
+                      {c.nom}
+                      {c.fonction && <span className="font-normal text-muted-foreground">— {c.fonction}</span>}
+                    </p>
+                    <div className="mt-1 flex flex-col gap-0.5 text-xs text-muted-foreground">
+                      {c.telephone && <a href={`tel:${c.telephone}`} className="flex items-center gap-1 hover:text-primary"><Phone className="h-3 w-3" /> {c.telephone}</a>}
+                      {c.email && <a href={`mailto:${c.email}`} className="flex items-center gap-1 hover:text-primary"><Mail className="h-3 w-3" /> {c.email}</a>}
+                    </div>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+        </div>
       )}
 
       {/* Stats Dashboard */}

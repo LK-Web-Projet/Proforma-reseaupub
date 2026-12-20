@@ -1,6 +1,8 @@
 import { requireAnyPage, requirePermission } from "@/lib/authz";
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { messageErreurFiche, schemaModifFicheClient } from '@/lib/ficheClient';
+import { enregistrerFicheClient, INCLURE_CONTACTS, messageRefusFiche } from '@/lib/ficheClientServeur';
 
 // GET /api/clients/[id]
 export async function GET(
@@ -13,6 +15,7 @@ export async function GET(
     const { id } = await params;
     const client = await prisma.client.findUnique({
       where: { id },
+      include: INCLURE_CONTACTS,
     });
     if (!client) {
       return NextResponse.json({ error: "Client non trouvé" }, { status: 404 });
@@ -35,14 +38,17 @@ export async function PUT(
   const droitsAcces = await requirePermission("client.modifier");
   if (droitsAcces instanceof NextResponse) return droitsAcces;
   try {
-    const data = await request.json();
     const { id } = await params;
-    const clientMisAJour = await prisma.client.update({
-      where: { id: id },
-      data,
-    });
+    // Seuls les champs de la fiche sont acceptés, contrôlés ; ceux qui ne sont pas envoyés ne changent pas.
+    const lu = schemaModifFicheClient.safeParse(await request.json().catch(() => null));
+    if (!lu.success) return NextResponse.json({ error: messageErreurFiche(lu.error) }, { status: 400 });
+    const existe = await prisma.client.findUnique({ where: { id }, select: { id: true } });
+    if (!existe) return NextResponse.json({ error: "Client non trouvé" }, { status: 404 });
+    const clientMisAJour = await prisma.$transaction((tx) => enregistrerFicheClient(tx, id, lu.data));
     return NextResponse.json(clientMisAJour);
   } catch (error) {
+    const refus = messageRefusFiche(error);
+    if (refus) return NextResponse.json({ error: refus }, { status: 409 });
     console.error("Erreur lors de la mise à jour du client :", error);
     return NextResponse.json({ error: 'Erreur Interne du Serveur' }, { status: 500 });
   }
