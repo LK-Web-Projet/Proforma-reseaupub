@@ -25,6 +25,79 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-20 (suite 5) — Remise encadrée des proformas (audit 4.1, ligne 5)
+
+**Demande / Contexte**
+Encadrer les remises, avec tous les réglages dans les paramètres, et pouvoir donner à certains comptes (comme l'administrateur) le droit de faire des remises hors limite. Choix de l'utilisateur :
+- seuil d'accord 10 %, plafond 30 % (modifiables) ;
+- les prix unitaires baissés sous le prix du catalogue comptent comme une remise ;
+- droit « hors limite » : ni seuil ni plafond, motif quand même demandé ;
+- en attente d'accord : la proforma s'enregistre, mais ne peut être ni envoyée ni validée ; PDF marqué « projet » ;
+- au départ, les deux droits vont à l'administrateur et à la direction ;
+- on peut approuver sa propre demande.
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20261220140000_remise_encadree` :
+  - réglages : seuil d'accord, plafond (vide = aucun), prix baissés comptés ;
+  - proforma : taux effectif, motif, état de l'accord (en attente, accordée, refusée), taux accordé, demandé par, décidé par / le, commentaire ;
+  - droits `proforma.remiseHorsLimite` et `proforma.approuverRemise` donnés aux rôles qui ont la page Proforma et sont administrateurs ou direction (sur la base de test : « Admin » et « informatique »).
+  - Les proformas existantes ne changent pas : la règle s'applique à leur prochaine modification de prix ou de remise.
+  - Appliquée sur la base de test seulement.
+- `lib/remiseProforma.ts` (nouveau, écran et serveur) : calcul du taux effectif (remise + baisses sous le catalogue, rapportées au total au prix du catalogue ; proformas en FCFA seulement pour le catalogue) et décision (libre, accord, hors limite, au-dessus du plafond).
+- `lib/remiseProformaServeur.ts` (nouveau) :
+  - lecture des réglages, prix du catalogue ;
+  - application de la règle :
+    - motif obligatoire au-dessus du seuil ;
+    - une remise déjà accordée n'est pas redemandée tant qu'elle ne monte pas ;
+    - le même taux déjà en attente ne relance pas la demande ;
+    - retour sous le seuil : plus d'accord ;
+  - notifications « remise à approuver » (aux personnes qui ont le droit, sauf l'auteur) et « remise accordée / refusée » (à l'auteur).
+- `app/api/factures/route.ts` (création) et `app/api/factures/[id]/route.ts` (modification) :
+  - règle appliquée quand les prix, la remise ou la devise changent ;
+  - passage à Envoyée ou Validée refusé tant que la remise attend un accord ou a été refusée ;
+  - historique « Remise ».
+- `app/api/factures/[id]/remise/route.ts` (nouveau) : accorder ou refuser (commentaire obligatoire pour un refus), droit « Approuver les remises ».
+- `app/api/factures/[id]/send-email/route.ts` : envoi par e-mail refusé tant que la remise n'est pas accordée.
+- `app/api/factures/[id]/pdf/route.ts` : mention « PROJET — remise en attente d'accord » sur le PDF.
+- `app/api/budget-config/route.ts` et `app/(main)/parametres/roles/page.tsx` : carte « Remises sur les proformas » (seuil, plafond, prix baissés comptés), plafond au moins égal au seuil.
+- `app/api/remises/regles/route.ts` (nouveau) : règles lues par les écrans de proforma.
+- `lib/permissions.ts` : deux nouveaux droits dans la grille des rôles (module Proforma).
+- `lib/notifications/evenements.ts` : deux nouveaux événements (canal réglable dans Paramètres → Notifications).
+- `lib/proformaHistorique.ts` : action « Remise ».
+- `lib/entreprise.ts` : valeurs par défaut des trois réglages.
+- `components/proforma/RemiseControle.tsx` (nouveau) : pendant la saisie, taux total de la remise (avec la part des prix baissés), avertissement (accord à venir, plafond dépassé, droit hors limite) et motif.
+- `components/proforma/RemiseAccordBanniere.tsx` (nouveau) : sur la fiche, remise en attente (boutons Accorder / Refuser pour qui a le droit), accordée ou refusée, avec le motif.
+- `components/FactureForm.tsx` et `app/(main)/facture/[id]/page.tsx` : contrôle de la remise et motif envoyé ; bannière d'accord sur la fiche ; message clair si l'envoi par e-mail est refusé.
+- `app/(main)/facture/page.tsx` : filtre « Remise à approuver (n) » (lien `?alerte=remise`) et mention sur la ligne.
+
+**Erreurs rencontrées & solutions**
+- Première mise à jour de la base de test : serveur injoignable → appliquée au 2e essai.
+- Vérification du code : champs de la remise typés trop largement à la création, ligne sans prix pas acceptée par le contrôle, valeurs par défaut des réglages manquantes → corrigé.
+- 2 essais de calcul faux à cause de mes propres résultats attendus (base sans catalogue = prix saisis) → refaits avec les bons chiffres : bons.
+
+**Vérifications**
+- 32 essais réels sur la base de test, notifications et e-mails neutralisés (rien n'est parti) :
+  - réglages et droits de départ ;
+  - calcul ;
+  - remise libre ; motif demandé ; en attente avec approbateurs prévenus ; plafond refusé ; hors limite accordée d'office ;
+  - envoi et e-mail bloqués, PDF « projet » ;
+  - décision : sans droit refusée, refus sans commentaire refusé, accord, auteur prévenu, double décision refusée ;
+  - envoi possible après accord ;
+  - remise plus forte → nouvelle version et nouvel accord ; retour à 8 % → plus d'accord ;
+  - prix à 85 % du catalogue → motif demandé ;
+  - réglages (plafond sous le seuil refusé, seuil sans plafond appliqué) ;
+  - réglages remis à 10 % / 30 % et données d'essai supprimées.
+- 3 essais de calcul refaits à part (sans catalogue, remise en montant bornée, proforma à 0) : bons.
+- PDF regardé : mention « PROJET — remise en attente d'accord ».
+- Essai d'écran dans un navigateur : les trois cas de la boîte de contrôle (sous le seuil, accord, plafond), le cas « hors limite », et le refus depuis la bannière (commentaire exigé, envoi correct).
+- Vérification du code : 0 erreur. Contrôle de style : propre.
+
+**À tester / points d'attention**
+- Mettre à jour la base de production (`migrate deploy`) au prochain déploiement.
+- Sur la base de test, 4 comptes peuvent approuver (rôles « Admin » et « informatique »), dont « agent-ia@reseaupub.com » : à vérifier dans Paramètres → Rôles.
+- 61 lignes de proformas sur 966 sont sous le prix du catalogue : avec ces règles, une baisse de plus de 10 % sur une nouvelle proforma demandera un accord.
+- Un produit dont le prix du catalogue est 0 n'a pas de référence : son prix saisi ne compte jamais comme une baisse.
+
 ## 2026-12-20 (suite 4) — Fiche client complète (audit 4.1, ligne 4)
 
 **Demande / Contexte**

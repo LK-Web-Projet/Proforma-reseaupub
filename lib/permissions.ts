@@ -178,6 +178,16 @@ export const MODULES_DROITS: ModuleDroits[] = [
       },
       { key: "proforma.creer", label: "Créer une proforma" },
       { key: "proforma.modifier", label: "Modifier le contenu", description: "Client, objet, lignes, remise, commerciaux…" },
+      {
+        key: "proforma.remiseHorsLimite",
+        label: "Accorder une remise hors limite",
+        description: "Remise au-dessus du seuil et du plafond (Paramètres → Rôles → Remises) sans attendre d'accord ; le motif reste demandé.",
+      },
+      {
+        key: "proforma.approuverRemise",
+        label: "Approuver les remises",
+        description: "Accepter ou refuser une remise au-dessus du seuil ; reçoit les demandes.",
+      },
       { key: "proforma.changerStatut", label: "Changer le statut", description: "Brouillon, Envoyée, Archivée." },
       { key: "proforma.valider", label: "Valider une proforma", description: "Passage au statut « Validée »." },
       { key: "proforma.annuler", label: "Annuler une proforma", description: "Passage au statut « Annulée » (garde l'historique)." },
@@ -462,6 +472,11 @@ export function permissionsAvantGrille(pages: string[], flags: Record<RoleFlag, 
           if (flags.canPayBudget) cles.push(a.key);
           break;
         // Avant la grille : « payée » à la main = case direction ; statut libre = administrateur.
+        // Miroir de la reprise de la migration 20261220140000_remise_encadree.
+        case "proforma.remiseHorsLimite":
+        case "proforma.approuverRemise":
+          if (set.has("proforma") && (flags.canManageUsers || flags.canValidateBudgetMensuel)) cles.push(a.key);
+          break;
         case "fournisseurs.facturePayeeHorsPlateforme":
           if (set.has("fournisseurs") && flags.canValidateBudgetMensuel) cles.push(a.key);
           break;

@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import nodemailer from "nodemailer";
 import { generateInvoicePdf } from "@/lib/pdf";
+import { refusParRemise } from "@/lib/remiseProformaServeur";
 
     function getSalutation() {
   const currentHour = new Date().getHours();
@@ -51,6 +52,10 @@ export async function POST(
     if (!facture) {
       return new NextResponse("Facture non trouvée", { status: 404 });
     }
+
+    // Remise au-dessus du seuil pas encore accordée (ou refusée) : rien ne part chez le client.
+    const refusRemise = refusParRemise(facture.remiseAccord, facture.remiseTaux);
+    if (refusRemise) return NextResponse.json({ error: refusRemise }, { status: 409 });
 
     if (!facture.client?.email?.trim()) {
       return new NextResponse("L'e-mail du client n'est pas renseigné", {

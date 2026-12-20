@@ -29,7 +29,8 @@ import { NomCampagne } from '@/components/proforma/NomCampagne';
 import { libelleCampagneProforma, texteRechercheCampagne } from '@/lib/campagneProforma';
 import { versFcfa } from '@/lib/devises';
 import { useRouter } from 'next-nprogress-bar';
-import { AlertTriangle, BellRing, CalendarClock } from 'lucide-react';
+import { AlertTriangle, BadgePercent, BellRing, CalendarClock } from 'lucide-react';
+import { pourcent } from '@/lib/remiseProforma';
 
 function formatDateFR(dateStr: string) {
   return new Date(dateStr).toLocaleDateString('fr-FR', {
@@ -63,10 +64,10 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [filtersVisible, setFiltersVisible] = useState(false);
   // Alertes des pièces : facture normalisée manquante, paiement à réclamer (lien des notifications : ?alerte=reclamer).
-  const [alerte, setAlerte] = useState<'' | 'manquante' | 'reclamer' | 'echeance'>('');
+  const [alerte, setAlerte] = useState<'' | 'manquante' | 'reclamer' | 'echeance' | 'remise'>('');
   useEffect(() => {
     const a = new URLSearchParams(window.location.search).get('alerte');
-    if (a === 'manquante' || a === 'reclamer' || a === 'echeance') setAlerte(a);
+    if (a === 'manquante' || a === 'reclamer' || a === 'echeance' || a === 'remise') setAlerte(a);
   }, []);
   const [visibleCardLabels, setVisibleCardLabels] = useState<string[]>([
     "Valider & payer", "Brouillon", "Envoyée", "Validée", "Paiement en cours", "Soldée"
@@ -157,6 +158,8 @@ export default function Home() {
     return m;
   }, [allFactures]);
   const nbEcheancesRetard = retardsEcheance.size;
+  // Remises au-dessus du seuil qui attendent un accord (lien des notifications : ?alerte=remise).
+  const nbRemisesAApprouver = allFactures.filter((f) => f.remiseAccord === 'EN_ATTENTE').length;
 
   // Filtrage final pour le tableau (Objet + Statut sélectionné via les cartes)
   const filteredFactures = useMemo(() => {
@@ -167,6 +170,7 @@ export default function Home() {
       if (alerte === 'manquante' && !alertes.get(f.id)?.factureManquante) return false;
       if (alerte === 'reclamer' && !alertes.get(f.id)?.aReclamer) return false;
       if (alerte === 'echeance' && !retardsEcheance.has(f.id)) return false;
+      if (alerte === 'remise' && f.remiseAccord !== 'EN_ATTENTE') return false;
       const matchStatut = alerte !== '' || statut === '' 
         ? (f.statut !== 'Brouillon' && f.statut !== 'Annuler' && f.statut !== 'Archiver') 
         : f.statut === statut;
@@ -347,7 +351,7 @@ export default function Home() {
       </div>
 
       {/* Alertes : facture normalisée manquante, paiement à réclamer */}
-      {(nbManquantes > 0 || nbAReclamer > 0 || nbEcheancesRetard > 0 || alerte !== '') && (
+      {(nbManquantes > 0 || nbAReclamer > 0 || nbEcheancesRetard > 0 || nbRemisesAApprouver > 0 || alerte !== '') && (
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <Button
             size="sm"
@@ -372,6 +376,14 @@ export default function Home() {
             onClick={() => setAlerte(alerte === 'echeance' ? '' : 'echeance')}
           >
             <CalendarClock className="h-3.5 w-3.5" /> Échéance en retard ({nbEcheancesRetard})
+          </Button>
+          <Button
+            size="sm"
+            variant={alerte === 'remise' ? 'default' : 'outline'}
+            className={cn('h-8 gap-1.5', alerte !== 'remise' && nbRemisesAApprouver > 0 && 'border-amber-300 text-amber-800')}
+            onClick={() => setAlerte(alerte === 'remise' ? '' : 'remise')}
+          >
+            <BadgePercent className="h-3.5 w-3.5" /> Remise à approuver ({nbRemisesAApprouver})
           </Button>
           {alerte !== '' && (
             <Button size="sm" variant="ghost" className="h-8" onClick={() => setAlerte('')}>Retirer le filtre</Button>
@@ -615,7 +627,11 @@ export default function Home() {
                           : undefined
                       }
                     />
-                    {etat?.aReclamer ? (
+                    {facture.remiseAccord === 'EN_ATTENTE' || facture.remiseAccord === 'REFUSEE' ? (
+                      <span className="mt-1 flex items-center justify-center gap-1 text-[10px] font-semibold leading-tight text-amber-700" title={facture.remiseMotif ? `Motif : ${facture.remiseMotif}` : undefined}>
+                        <BadgePercent className="h-3 w-3 shrink-0" /> Remise {pourcent(Number(facture.remiseTaux) || 0)} {facture.remiseAccord === 'EN_ATTENTE' ? 'à approuver' : 'refusée'}
+                      </span>
+                    ) : etat?.aReclamer ? (
                       <span className="mt-1 flex items-center justify-center gap-1 text-[10px] font-semibold leading-tight text-red-700">
                         <BellRing className="h-3 w-3 shrink-0 animate-pulse" /> À réclamer
                       </span>

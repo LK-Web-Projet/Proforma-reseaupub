@@ -44,6 +44,8 @@ import {
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { LignesProduitsEditeur, type ChampLigneProduit } from "@/components/proforma/LignesProduitsEditeur";
+import { RemiseControle } from "@/components/proforma/RemiseControle";
+import { RemiseAccordBanniere, type EtatRemiseProforma } from "@/components/proforma/RemiseAccordBanniere";
 import { cn } from "@/lib/utils";
 import { ProduitModal } from "@/components/ProduitModal";
 import { useDroits } from "@/components/DroitsProvider";
@@ -162,6 +164,7 @@ type Facture = CampagneDeProforma & {
   version?: number;
   versionPartagee?: boolean;
   dateFinPrestation?: string | null;
+  remiseAccordTaux?: number | string | null;
   echeances?: { libelle: string; pourcentage: number | string; type: string; jours: number; dateFixe: string | null; ordre: number }[];
   objet: string;
   statut: StatutFacture;
@@ -180,6 +183,13 @@ type Facture = CampagneDeProforma & {
   discountType?: "POURCENTAGE" | "MONTANT" | null;
   discountValue?: number | null;
   discountAmount?: number | null;
+  remiseTaux?: EtatRemiseProforma["remiseTaux"];
+  remiseMotif?: EtatRemiseProforma["remiseMotif"];
+  remiseAccord?: EtatRemiseProforma["remiseAccord"];
+  remiseDemandeePar?: EtatRemiseProforma["remiseDemandeePar"];
+  remiseDecidePar?: EtatRemiseProforma["remiseDecidePar"];
+  remiseDecideLe?: EtatRemiseProforma["remiseDecideLe"];
+  remiseDecisionCommentaire?: EtatRemiseProforma["remiseDecisionCommentaire"];
   client: {
     id: string;
     nom: string;
@@ -247,6 +257,8 @@ export default function FactureDetailPage() {
   const [jourValiditeSaisi, setJourValiditeSaisi] = useState("");
   // Modification d'une proforma déjà vue par le client : le serveur demande le motif de la nouvelle version.
   const [revision, setRevision] = useState<RevisionDemandee | null>(null);
+  // Motif d'une remise au-dessus du seuil (remise encadrée), envoyé avec la modification.
+  const [motifRemise, setMotifRemise] = useState("");
   // Échéancier en vigueur (celui qui découle de l'acompte pour une proforma sans tranches) et sa saisie.
   const echeancier: Echeance[] = facture
     ? facture.echeances?.length
@@ -433,7 +445,10 @@ export default function FactureDetailPage() {
     try {
       const response = await fetch(`/api/factures/${id}/send-email`, { method: "POST" });
       if (response.ok) { toast.success("E-mail envoyé avec succès !"); await fetchFacture(); }
-      else toast.error("Erreur lors de l'envoi de l'e-mail.");
+      else {
+        const data = await response.clone().json().catch(() => null);
+        toast.error(data?.error ?? ((await response.text().catch(() => "")) || "Erreur lors de l'envoi de l'e-mail."));
+      }
     } catch (error) {
       toast.error("Erreur réseau lors de l'envoi.");
     } finally {
@@ -458,7 +473,12 @@ export default function FactureDetailPage() {
     const res = await fetch(`/api/factures/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...updatedData, ...(campagne ?? {}), ...(motifRevision ? { motifRevision } : {}) }),
+      body: JSON.stringify({
+        ...updatedData,
+        ...(campagne ?? {}),
+        ...(motifRevision ? { motifRevision } : {}),
+        ...(editionContenu && motifRemise.trim() ? { motifRemise: motifRemise.trim() } : {}),
+      }),
     });
     if (!res.ok) {
       const data = await res.json().catch(() => null);
@@ -471,6 +491,7 @@ export default function FactureDetailPage() {
     await fetchFacture();
     setIsEditing(false);
     setRevision(null);
+    setMotifRemise("");
     toast.success(campagne ? "Proforma validée." : motifRevision ? "Nouvelle version enregistrée." : "Facture mise à jour avec succès !");
   };
 
@@ -752,6 +773,19 @@ export default function FactureDetailPage() {
             )}
         </div>
       </div>
+
+      {/* Remise encadrée : accord en cours ou donné (lecture), contrôle du seuil (modification). */}
+      {!editionContenu && <RemiseAccordBanniere proformaId={facture.id} etat={facture} onDecision={fetchFacture} />}
+      {editionContenu && (
+        <RemiseControle
+          lignes={(formData.produits ?? []).map((p) => ({ ...p, prixCatalogue: allProduits.find((x) => x.id === p.produitId)?.prixUnitaire }))}
+          remise={{ active: formData.isDiscountEnabled, type: formData.discountType, valeur: formData.discountValue }}
+          devise={displayDevise || "XOF"}
+          motif={motifRemise || (facture.remiseMotif ?? "")}
+          onMotif={setMotifRemise}
+          accordActuel={{ accord: facture.remiseAccord, tauxAccorde: facture.remiseAccordTaux === null || facture.remiseAccordTaux === undefined ? null : Number(facture.remiseAccordTaux) }}
+        />
+      )}
 
       {/* En modification, tout sur la largeur de l'écran : les lignes de produits s'affichent en entier. */}
       <div className={cn("grid grid-cols-1 gap-8", !editionContenu && "lg:grid-cols-3")}>

@@ -42,6 +42,7 @@ import {
     Coins, Tag, ShieldCheck, CalendarClock
 } from "lucide-react";
 import { EcheancierEditeur } from "./proforma/EcheancierEditeur";
+import { RemiseControle } from "./proforma/RemiseControle";
 import { echeancierParDefaut, refusEcheancier, type Echeance } from "@/lib/echeancier";
 import { resumeEcheancier } from "@/lib/ficheClient";
 import { DUREE_VALIDITE_JOURS, dateValiditeParDefaut, estExpiree, jourValidite, lireJour } from "@/lib/validiteProforma";
@@ -124,6 +125,8 @@ export default function FactureForm() {
   const [activeProductRowIndex, setActiveProductRowIndex] = useState<number | null>(null);
   // Client dont le délai de paiement habituel a été repris dans l'échéancier (message sous l'échéancier).
   const [habituelDe, setHabituelDe] = useState<string | null>(null);
+  // Motif d'une remise au-dessus du seuil des réglages (remise encadrée).
+  const [motifRemise, setMotifRemise] = useState("");
   const router = useRouter();
 
   // --- Chargement des données initiales ---
@@ -253,7 +256,7 @@ export default function FactureForm() {
       const res = await fetch("/api/factures", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(validatedData),
+        body: JSON.stringify({ ...validatedData, ...(motifRemise.trim() ? { motifRemise: motifRemise.trim() } : {}) }),
       });
 
       if (!res.ok) {
@@ -561,6 +564,14 @@ export default function FactureForm() {
               })()}
             </CardContent>
           </Card>
+
+      <RemiseControle
+        lignes={watchedProduits.map((p) => ({ ...p, prixCatalogue: produits.find((x) => x.id === p.produitId)?.prixUnitaire }))}
+        remise={{ active: watchedIsDiscountEnabled, type: watchedDiscountType, valeur: watchedDiscountValue }}
+        devise={watchedDevise ?? "XOF"}
+        motif={motifRemise}
+        onMotif={setMotifRemise}
+      />
 
       <div className="flex justify-end">
         <div className="w-full max-w-md">

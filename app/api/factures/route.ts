@@ -1,5 +1,6 @@
 import { acompteDe, echeancierParDefaut, lireEcheancier, refusEcheancier } from "@/lib/echeancier";
 import { lireEcheancierHabituel } from "@/lib/ficheClient";
+import { appliquerRegleRemise, calculerRemiseServeur, lireReglesRemise, MotifRemiseRequis, notifierRemiseAApprouver, RefusRemise } from "@/lib/remiseProformaServeur";
 import { enregistrerEcheancier } from "@/lib/echeancierServeur";
 import { dateValiditeParDefaut, lireJour, refusDateValidite } from "@/lib/validiteProforma";
 import { NextResponse } from "next/server";
@@ -9,7 +10,7 @@ import { ENCAISSEMENT_ACTIF } from "@/lib/annulationEcriture";
 import { Prisma } from "@prisma/client";
 import { auth } from "@clerk/nextjs/server";
 import { getEntrepriseConfig } from "@/lib/entreprise";
-import { safeCreatedById, getDroits, requirePermission } from "@/lib/authz";
+import { safeCreatedById, getDroits, peut, requirePermission } from "@/lib/authz";
 import { filtrePorteeProformas } from "@/lib/proformaPortee";
 import { auteurDepuisUtilisateur, journaliserProforma } from "@/lib/proformaHistoriqueServeur";
 import { fcfa } from "@/lib/proformaHistorique";
@@ -106,7 +107,7 @@ export async function POST(request: Request) {
     const { userId } = await auth();
     const {
       clientNom, objet, produits, gestionnaireId, devise, paymentConditionPercentage, info, isTaxExempt,
-      isDiscountEnabled, discountType, discountValue, dateValidite: jourValiditeSaisi, echeancier: echeancierSaisi,
+      isDiscountEnabled, discountType, discountValue, dateValidite: jourValiditeSaisi, echeancier: echeancierSaisi, motifRemise,
     } = await request.json();
 
     if (!clientNom || !objet || !produits || !produits.length) {
@@ -140,6 +141,12 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
+
+    // Remise encadrée : seuil, plafond et droit « hors limite » (lib/remiseProforma.ts).
+    const reglesRemise = await lireReglesRemise();
+    const horsLimite = peut(droitsAcces, "proforma.remiseHorsLimite");
+    let remiseANotifier = false;
+    let demandeurRemise: string | null = null;
 
     // Utilisation d'une transaction pour garantir l'intégrité des données
     const newInvoice = await prisma.$transaction(async (tx) => {
@@ -207,6 +214,18 @@ export async function POST(request: Request) {
       const formattedSequence = nextSequence.toString().padStart(4, '0');
       const newNumero = `RP-PRO-${shortYear}/${formattedMonth}-${formattedSequence}`;
 
+      const auteurRemise = await auteurDepuisUtilisateur(tx, createdById);
+      const regleRemise = appliquerRegleRemise({
+        calcul: await calculerRemiseServeur(tx, produits, { active: isDiscountEnabled, type: discountType, valeur: discountValue }, devise || "XOF", reglesRemise),
+        regles: reglesRemise,
+        horsLimite,
+        motif: typeof motifRemise === "string" ? motifRemise : null,
+        actuel: null,
+        auteur: { email: auteurRemise?.email ?? droitsAcces.email, nom: auteurRemise?.nom ?? null },
+      });
+      remiseANotifier = regleRemise.aNotifier;
+      demandeurRemise = auteurRemise?.nom ?? droitsAcces.email;
+
       // 4. Création de la facture
       const facture = await tx.invoice.create({
         data: {
@@ -230,6 +249,7 @@ export async function POST(request: Request) {
           discountType: discountType || "POURCENTAGE",
           discountValue: isDiscountEnabled ? (Number(discountValue) || 0) : 0,
           discountAmount,
+          ...regleRemise.data,
           createdById,
         },
       });
@@ -290,14 +310,25 @@ export async function POST(request: Request) {
         await auteurDepuisUtilisateur(tx, createdById),
         { totalTTC: Number(facture.totalTTC) }
       );
+      if (regleRemise.historique) {
+        await journaliserProforma(tx, facture.id, "REMISE", regleRemise.historique, auteurRemise, { taux: Number(facture.remiseTaux), accord: facture.remiseAccord });
+      }
 
       return facture;
     }, {
       timeout: 15000, // 15 secondes — même valeur que la transaction d'édition (app/api/factures/[id]/route.ts)
     });
 
+    if (remiseANotifier) {
+      const p = await prisma.invoice.findUnique({ where: { id: newInvoice.id }, include: { client: { select: { nom: true } } } });
+      if (p) await notifierRemiseAApprouver(p, demandeurRemise).catch((e) => console.error("[remise] notification :", e));
+    }
     return NextResponse.json(newInvoice, { status: 201 });
   } catch (error) {
+    if (error instanceof RefusRemise) return NextResponse.json({ error: error.message }, { status: 400 });
+    if (error instanceof MotifRemiseRequis) {
+      return NextResponse.json({ error: error.message, motifRemiseRequis: true, taux: error.taux, seuil: error.seuil }, { status: 409 });
+    }
     console.error("Erreur lors de la création de la facture :", error);
     if (error instanceof Prisma.PrismaClientKnownRequestError) {
       if (error.code === 'P2002') {

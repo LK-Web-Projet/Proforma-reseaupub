@@ -94,6 +94,9 @@ export default function RolesPage() {
   // Délai de relance proposé pour une facture normalisée envoyée au client.
   const [delaiRelance, setDelaiRelance] = useState("");
   const [isSavingRelance, setIsSavingRelance] = useState(false);
+  // Remise encadrée des proformas (seuil d'accord, plafond, prix baissés comptés).
+  const [remise, setRemise] = useState({ seuil: "", plafond: "", compterBaissePrix: true });
+  const [isSavingRemise, setIsSavingRemise] = useState(false);
 
   useEffect(() => {
     fetch("/api/budget-config")
@@ -105,6 +108,9 @@ export default function RolesPage() {
         setPlafondPetite(String(data.plafondPetiteDepense ?? ""));
         setLiasseExigee(data.liasseExigeePourSolde ?? true);
         if (data.delaiRelanceFactureClient) setDelaiRelance(String(data.delaiRelanceFactureClient));
+        if (data.remise) {
+          setRemise({ seuil: String(data.remise.seuil), plafond: data.remise.plafond === null ? "" : String(data.remise.plafond), compterBaissePrix: !!data.remise.compterBaissePrix });
+        }
         if (data.delaisPaiement) {
           setDelais({
             fournisseur: String(data.delaisPaiement.fournisseur),
@@ -143,6 +149,31 @@ export default function RolesPage() {
       toast.error(error instanceof Error ? error.message : "Erreur.");
     } finally {
       setIsSavingDelais(false);
+    }
+  };
+
+  const enregistrerRemise = async () => {
+    const seuil = Number(remise.seuil);
+    const plafond = remise.plafond.trim() === "" ? null : Number(remise.plafond);
+    if (remise.seuil.trim() === "" || !Number.isFinite(seuil) || seuil < 0 || seuil > 100) return void toast.error("Le seuil est un pourcentage entre 0 et 100.");
+    if (plafond !== null && (!Number.isFinite(plafond) || plafond < seuil || plafond > 100)) {
+      return void toast.error("Le plafond est un pourcentage entre le seuil et 100 (ou vide pour aucun plafond).");
+    }
+    setIsSavingRemise(true);
+    try {
+      const res = await fetch("/api/budget-config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ remise: { seuil, plafond, compterBaissePrix: remise.compterBaissePrix } }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : "Erreur lors de l'enregistrement.");
+      setRemise({ seuil: String(data.remise.seuil), plafond: data.remise.plafond === null ? "" : String(data.remise.plafond), compterBaissePrix: !!data.remise.compterBaissePrix });
+      toast.success("Règles de remise enregistrées !");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Erreur.");
+    } finally {
+      setIsSavingRemise(false);
     }
   };
 
@@ -502,6 +533,47 @@ export default function RolesPage() {
               </Button>
             </div>
           </div>
+        </CardContent>
+      </Card>
+
+      <Card className="mt-6">
+        <CardContent className="pt-6 space-y-4">
+          <div>
+            <p className="text-sm font-medium">Remises sur les proformas</p>
+            <p className="text-xs text-muted-foreground">
+              Au-dessus du seuil, le commercial indique un motif et la remise attend l&apos;accord d&apos;une personne qui a le droit
+              « Approuver les remises » : la proforma ne peut être ni envoyée ni validée avant. Au-dessus du plafond, la remise est refusée.
+              Le droit « Accorder une remise hors limite » dispense du seuil et du plafond (le motif reste demandé). Ces deux droits se
+              cochent par rôle, dans la grille ci-dessus (module Proforma).
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-xl">
+            <div className="space-y-1">
+              <Label htmlFor="remise-seuil" className="text-xs">Seuil d&apos;accord (%)</Label>
+              <Input id="remise-seuil" type="number" min={0} max={100} step="0.5" value={remise.seuil} onChange={(e) => setRemise((p) => ({ ...p, seuil: e.target.value }))} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="remise-plafond" className="text-xs">Plafond (%) — vide : aucun plafond</Label>
+              <Input id="remise-plafond" type="number" min={0} max={100} step="0.5" value={remise.plafond} onChange={(e) => setRemise((p) => ({ ...p, plafond: e.target.value }))} />
+            </div>
+          </div>
+          <label className="flex items-start justify-between gap-4 max-w-xl">
+            <span>
+              <span className="block text-sm font-medium">Compter les prix baissés sous le catalogue</span>
+              <span className="block text-xs text-muted-foreground">
+                Activé : un prix unitaire saisi en dessous du prix du catalogue compte comme une remise (il s&apos;ajoute à la remise pour
+                le contrôle du seuil). Proformas en FCFA seulement, le catalogue étant en FCFA.
+              </span>
+            </span>
+            <Switch
+              aria-label="Compter les prix baissés sous le catalogue"
+              checked={remise.compterBaissePrix}
+              onCheckedChange={(v) => setRemise((p) => ({ ...p, compterBaissePrix: v }))}
+            />
+          </label>
+          <Button onClick={enregistrerRemise} loading={isSavingRemise} disabled={isSavingRemise}>
+            {isSavingRemise ? "..." : "Enregistrer les règles de remise"}
+          </Button>
         </CardContent>
       </Card>
 

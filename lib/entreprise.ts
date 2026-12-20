@@ -22,6 +22,9 @@ export const DEFAULT_ENTREPRISE: Omit<EntrepriseConfig, "updatedAt"> = {
     delaiPaiementInterne: 7,
     delaiPaiementExterne: 3,
     delaiRelanceFactureClient: 30,
+    remiseSeuilAccord: new Prisma.Decimal(10),
+    remisePlafond: new Prisma.Decimal(30),
+    remiseCompterBaissePrix: true,
 };
 
 /**

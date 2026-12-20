@@ -16,6 +16,7 @@ import { TAUX_TVA } from "@/lib/taxes";
 import { MOTIF_REVISION_MIN, versionVueParLeClient } from "@/lib/proformaVersion";
 import { acompteDe, cleEcheancier, echeancierParDefaut, lireEcheancier, refusEcheancier } from "@/lib/echeancier";
 import { enregistrerEcheancier } from "@/lib/echeancierServeur";
+import { appliquerRegleRemise, calculerRemiseServeur, lireReglesRemise, MotifRemiseRequis, notifierRemiseAApprouver, RefusRemise, refusParRemise, type ResultatRemise } from "@/lib/remiseProformaServeur";
 import { dateValiditeParDefaut, enAttenteClient, estExpiree, jourValidite, libelleJour, lireJour, refusDateValidite, validiteEffective } from "@/lib/validiteProforma";
 
 /** Modification refusée (proforma verrouillée, statut impossible) → 400, message tel quel. */
@@ -65,6 +66,8 @@ const updateInvoiceSchema = z.object({
     .optional(),
   // Fin de la prestation (« AAAA-MM-JJ », vide pour l'effacer) : modifiable à tout moment, sans nouvelle version.
   dateFinPrestation: z.string().nullable().optional(),
+  // Motif d'une remise au-dessus du seuil des réglages (remise encadrée).
+  motifRemise: z.string().trim().max(500).optional(),
 });
 
 // ---------- Helpers ----------
@@ -163,7 +166,7 @@ export async function GET(
 }
 
 // ---------- Fonction commune mise à jour ----------
-async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique | null) {
+async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique | null, options: { horsLimite?: boolean } = {}) {
   console.log(`Début de la mise à jour pour la facture ID: ${id}`);
   console.log("Données reçues:", body);
 
@@ -180,7 +183,11 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
   const {
     statut, produits, devise, paymentConditionPercentage, objet, gestionnaireId, info, isTaxExempt,
     isDiscountEnabled, discountType, discountValue, nomCampagne, servicesCampagneIds, dateValidite, motifRevision, echeancier, dateFinPrestation,
+    motifRemise,
   } = validation.data;
+  // Remise encadrée : réglages lus avant la transaction.
+  const reglesRemise = await lireReglesRemise();
+  let remiseANotifier = false;
 
   let previousStatut: StatusFacture | undefined;
 
@@ -485,6 +492,52 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
         }
       }
 
+      // Remise encadrée : recalculée quand les prix, la remise ou la devise changent ; au-dessus du seuil,
+      // motif et accord d'un responsable avant tout envoi ou validation.
+      const remiseChange =
+        (isDiscountEnabled !== undefined && isDiscountEnabled !== currentInvoice.isDiscountEnabled) ||
+        (discountType !== undefined && discountType !== currentInvoice.discountType) ||
+        (discountValue !== undefined && discountValue !== Number(currentInvoice.discountValue));
+      let regleRemise: ResultatRemise | null = null;
+      if (contenuChange && (lignesChangent || remiseChange || (!!devise && devise !== currentInvoice.devise))) {
+        const lignesFinales = produits
+          ? produits.map((p) => ({ produitId: p.produitId, quantite: p.quantite, prixUnitaire: p.prixUnitaire, duree: p.duree, includeduree: p.includeduree }))
+          : currentInvoice.produits.map((p) => ({ produitId: p.productId, quantite: p.quantite, prixUnitaire: p.prixUnitaire, duree: p.duree, includeduree: p.includeduree }));
+        regleRemise = appliquerRegleRemise({
+          calcul: await calculerRemiseServeur(
+            tx,
+            lignesFinales,
+            {
+              active: isDiscountEnabled ?? currentInvoice.isDiscountEnabled,
+              type: discountType ?? currentInvoice.discountType,
+              valeur: discountValue ?? Number(currentInvoice.discountValue),
+            },
+            devise ?? currentInvoice.devise,
+            reglesRemise
+          ),
+          regles: reglesRemise,
+          horsLimite: !!options.horsLimite,
+          motif: motifRemise,
+          actuel: {
+            remiseTaux: currentInvoice.remiseTaux === null ? null : Number(currentInvoice.remiseTaux),
+            remiseMotif: currentInvoice.remiseMotif,
+            remiseAccord: currentInvoice.remiseAccord,
+            remiseAccordTaux: currentInvoice.remiseAccordTaux === null ? null : Number(currentInvoice.remiseAccordTaux),
+          },
+          auteur,
+        });
+        Object.assign(updatedFactureData, regleRemise.data);
+        remiseANotifier = regleRemise.aNotifier;
+      }
+      // Envoyée ou Validée : impossible tant que la remise attend un accord ou a été refusée.
+      if (statut && statut !== currentInvoice.statut && (statut === "Envoyer" || statut === "Valider") && !repasseEnBrouillon) {
+        const refus = refusParRemise(
+          regleRemise ? regleRemise.accord : currentInvoice.remiseAccord,
+          regleRemise ? updatedFactureData.remiseTaux : currentInvoice.remiseTaux
+        );
+        if (refus) throw new ModificationRefusee(refus);
+      }
+
       // Final invoice update
       const finalUpdate = await tx.invoice.update({
         where: { id },
@@ -565,6 +618,9 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
           { champs: champsModifies, totalAvant, totalApres, ...(nouvelleVersion ? { nouvelleVersion: currentInvoice.version + 1, motif: motifRevision } : {}), ...(contenuChange ? { versionAvant: { ...versionAvant, lignes: versionAvant.lignes.map((l) => ({ ...l })) } } : {}) }
         );
       }
+      if (regleRemise?.historique) {
+        await journaliserProforma(tx, id, "REMISE", regleRemise.historique, auteur, { taux: Number(finalUpdate.remiseTaux), accord: finalUpdate.remiseAccord });
+      }
       if (finalUpdate.statut !== currentInvoice.statut) {
         await journaliserProforma(
           tx,
@@ -603,10 +659,18 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
       });
     }
 
+    if (remiseANotifier) {
+      await notifierRemiseAApprouver(updatedFacture, auteur?.nom ?? auteur?.email ?? null).catch((e) => console.error("[remise] notification :", e));
+    }
+
     return NextResponse.json(updatedFacture);
 
   } catch (error: Error | unknown) {
     if (error instanceof ModificationRefusee) return NextResponse.json({ error: error.message }, { status: 400 });
+    if (error instanceof RefusRemise) return NextResponse.json({ error: error.message }, { status: 400 });
+    if (error instanceof MotifRemiseRequis) {
+      return NextResponse.json({ error: error.message, motifRemiseRequis: true, taux: error.taux, seuil: error.seuil }, { status: 409 });
+    }
     if (error instanceof MotifRevisionRequis) {
       return NextResponse.json(
         { error: error.message, motifRequis: true, revalidation: error.revalidation, budgetLie: error.budgetLie, versionSuivante: error.versionSuivante },
@@ -628,7 +692,7 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
 // demandent aucun droit : ils découlent de l'enregistrement.
 const CHAMPS_CONTENU = [
   "produits", "tva", "devise", "paymentConditionPercentage", "objet", "gestionnaireId", "info",
-  "isTaxExempt", "isDiscountEnabled", "discountType", "discountValue", "echeancier",
+  "isTaxExempt", "isDiscountEnabled", "discountType", "discountValue", "echeancier", "motifRemise",
 ] as const;
 // Nom de campagne : donné à la validation, corrigé ensuite par qui peut valider ou modifier.
 const CHAMPS_CAMPAGNE = ["nomCampagne", "servicesCampagneIds"] as const;
@@ -674,7 +738,7 @@ async function modifierAvecDroits(id: string, body: unknown) {
   }
 
   const utilisateur = await prisma.user.findUnique({ where: { id: droits.userId }, select: { nom: true } });
-  return updateFacture(id, body, { email: droits.email, nom: utilisateur?.nom ?? null });
+  return updateFacture(id, body, { email: droits.email, nom: utilisateur?.nom ?? null }, { horsLimite: peut(droits, "proforma.remiseHorsLimite") });
 }
 
 // ---------- PATCH / PUT ----------

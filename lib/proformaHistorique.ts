@@ -21,6 +21,7 @@ export const ACTIONS_PROFORMA = {
   CAMPAGNE: { libelle: "Nom de campagne", couleur: "bg-fuchsia-50 text-fuchsia-700" },
   VALIDITE: { libelle: "Date de validité", couleur: "bg-amber-50 text-amber-700" },
   FIN_PRESTATION: { libelle: "Fin de prestation", couleur: "bg-teal-50 text-teal-700" },
+  REMISE: { libelle: "Remise", couleur: "bg-amber-50 text-amber-700" },
   RELANCE_NOTIFIEE: { libelle: "Relance de paiement", couleur: "bg-red-50 text-red-700" },
 } as const;
 
