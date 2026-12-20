@@ -121,6 +121,14 @@ model Invoice {
   numero                     String                        @unique
   dateCreation               DateTime                      @default(now())
   dateValidation             DateTime?
+  // Offre valable jusqu'à ce jour inclus (minuit UTC du jour). Le lendemain, une proforma Brouillon ou
+  // Envoyée est archivée automatiquement (lib/validiteProforma.ts, lib/archive-service.ts).
+  dateValidite               DateTime?
+  // Version de la proforma (v1, v2…) : une modification du contenu après envoi ou validation crée
+  // une nouvelle version, avec motif ; l'ancienne est copiée dans l'historique (lib/proformaVersion.ts).
+  version                    Int                           @default(1)
+  // Vrai quand le client a pu voir la version en cours (envoyée par e-mail, Envoyée ou Validée).
+  versionPartagee            Boolean                       @default(false)
   objet                      String
   clientId                   String
   totalHT                    Decimal

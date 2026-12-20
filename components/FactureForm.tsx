@@ -39,8 +39,9 @@ import { Textarea } from "./ui/textarea";
 import { 
     User, Info, Settings, Package, 
     Plus, Calculator, Receipt, 
-    Coins, Percent, Tag, ShieldCheck
+    Coins, Percent, Tag, ShieldCheck, CalendarClock
 } from "lucide-react";
+import { DUREE_VALIDITE_JOURS, dateValiditeParDefaut, estExpiree, jourValidite, lireJour } from "@/lib/validiteProforma";
 import { Badge } from "./ui/badge";
 
 // --- Définition des types pour les données ---
@@ -85,6 +86,10 @@ const schema = z.object({
   gestionnaireId: z.string().optional(),
   devise: z.enum(deviseKeys).default("XOF"),
   paymentConditionPercentage: z.number().optional(),
+  dateValidite: z
+    .string()
+    .refine((j) => lireJour(j) !== null, "Indiquez la date de validité de l'offre.")
+    .refine((j) => { const d = lireJour(j); return !d || !estExpiree(d); }, "La date de validité ne peut pas être déjà passée."),
 });
 
 type FactureFormInput = z.input<typeof schema>;
@@ -165,6 +170,7 @@ export default function FactureForm() {
       gestionnaireId: "",
       devise: "XOF",
       paymentConditionPercentage: 50,
+      dateValidite: jourValidite(dateValiditeParDefaut()),
       isTaxExempt: false,
       isDiscountEnabled: false,
       discountType: "POURCENTAGE",
@@ -401,6 +407,20 @@ export default function FactureForm() {
                     )}
                     />
                 </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-sm font-bold uppercase text-muted-foreground flex items-center gap-2">
+                  <CalendarClock className="w-3 h-3" /> Offre valable jusqu&apos;au
+                </label>
+                <Input type="date" {...register("dateValidite")} />
+                {errors.dateValidite ? (
+                  <p className="text-xs text-destructive">{errors.dateValidite.message}</p>
+                ) : (
+                  <p className="text-[10px] text-muted-foreground">
+                    {DUREE_VALIDITE_JOURS} jours par défaut. Sans validation à cette date, la proforma est archivée automatiquement.
+                  </p>
+                )}
               </div>
 
               <div className="p-3 bg-slate-50 rounded-xl flex items-center justify-between border">

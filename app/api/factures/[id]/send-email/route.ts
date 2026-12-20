@@ -1,3 +1,4 @@
+import { numeroAvecVersion } from "@/lib/proformaVersion";
 import { refusHorsPortee } from "@/lib/proformaPortee";
 import { requirePermission } from "@/lib/authz";
 import { auteurDepuisUtilisateur, journaliserProforma } from "@/lib/proformaHistoriqueServeur";
@@ -97,19 +98,19 @@ export async function POST(
     const mailOptions = {
       from: process.env.EMAIL_FROM,
       to: facture.client.email,
-      subject: `Facture Proforma N°${facture.numero} - ${facture.objet}`,
+      subject: `Facture Proforma N°${numeroAvecVersion(facture.numero, facture.version)} - ${facture.objet}`,
       cc: "karamatouagbetou@reseaupub.com",
       bcc: bccList.join(", "),
       html: `
         <p>${salutation} ${facture.client.nom},</p>
-        <p>Nous vous prions de recevoir ci-joint la proforma n°<strong>${facture.numero}</strong>  liée à votre demande <strong>${facture.objet}</strong>.</p>
+        <p>Nous vous prions de recevoir ci-joint la proforma n°<strong>${numeroAvecVersion(facture.numero, facture.version)}</strong>  liée à votre demande <strong>${facture.objet}</strong>.</p>
         <p>N'hésitez pas à nous contacter pour toute question.</p>
         <p>Cordialement,</p>
         <p>L'équipe de ${facture.societeNom}</p>
       `,
       attachments: [
         {
-          filename: `facture-${facture.numero}-${facture.objet}-${facture.client.nom}.pdf`,
+          filename: `facture-${numeroAvecVersion(facture.numero, facture.version)}-${facture.objet}-${facture.client.nom}.pdf`,
           content: Buffer.from(pdfBytes),
           contentType: "application/pdf",
         },
@@ -124,14 +125,13 @@ export async function POST(
     // pas la faire reculer (elle sortirait des ventes et des encaissements).
     const statutAvant = facture.statut;
     const passeEnEnvoyee = statutAvant === "Brouillon";
-    if (passeEnEnvoyee) {
-      await prisma.invoice.update({
-        where: { id },
-        data: { statut: "Envoyer" },
-      });
-    }
+    // Le client a maintenant vu cette version : la modifier ensuite créera une nouvelle version.
+    await prisma.invoice.update({
+      where: { id },
+      data: { versionPartagee: true, ...(passeEnEnvoyee ? { statut: "Envoyer" as const } : {}) },
+    });
     const auteurHisto = (await auteurDepuisUtilisateur(prisma, droitsAcces.userId)) ?? { email: droitsAcces.email };
-    await journaliserProforma(prisma, id, "EMAIL_ENVOYE", `Proforma envoyée par e-mail à ${facture.client.email}`, auteurHisto, { destinataire: facture.client.email });
+    await journaliserProforma(prisma, id, "EMAIL_ENVOYE", `Proforma ${numeroAvecVersion(facture.numero, facture.version)} envoyée par e-mail à ${facture.client.email}`, auteurHisto, { destinataire: facture.client.email });
     if (passeEnEnvoyee) {
       await journaliserProforma(prisma, id, "STATUT", `Statut : ${libelleStatutProforma(statutAvant)} → Envoyée (envoi par e-mail)`, auteurHisto, { ancien: statutAvant, nouveau: "Envoyer" });
     }

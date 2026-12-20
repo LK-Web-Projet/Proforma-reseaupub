@@ -3,6 +3,8 @@ import { Invoice, InvoiceProduit, Client, Devise } from "@prisma/client";
 import * as fs from "fs";
 import * as path from "path";
 import writtenNumber from "written-number";
+import { libelleJour, validiteEffective } from "@/lib/validiteProforma";
+import { numeroAvecVersion } from "@/lib/proformaVersion";
 
 // Type local pour éviter les dépendances de cache du client Prisma généré
 type EntrepriseConfig = {
@@ -130,7 +132,9 @@ function drawLabeledParagraph(
 
 export async function generateInvoicePdf(
   facture: InvoiceWithDetails,
-  entreprise: EntrepriseConfig
+  entreprise: EntrepriseConfig,
+  // Mention en rouge sous les dates (ex. « Ancienne version, remplacée le … » pour un PDF d'archive).
+  options: { mention?: string } = {}
 ): Promise<Uint8Array> {
   const pdfDoc = await PDFDocument.create();
   let page = pdfDoc.addPage([600, 800]);
@@ -157,7 +161,7 @@ export async function generateInvoicePdf(
   y.value -= 40;
 
   // Infos facture
-  drawText(page, font, `Facture n° ${facture.numero ?? "001"}`, 300, y.value);
+  drawText(page, font, `Facture n° ${numeroAvecVersion(facture.numero ?? "001", facture.version)}`, 300, y.value);
   y.value -= 15;
   const objetText = `Objet : ${facture.objet ?? "Objet"}`;
   const objetFontSize = 10; // Smaller font size
@@ -178,7 +182,13 @@ export async function generateInvoicePdf(
     300,
     y.value
   );
-  y.value -= 50;
+  y.value -= 14;
+  drawText(page, font, `Valable jusqu'au : ${libelleJour(validiteEffective(facture))}`, 300, y.value);
+  if (options.mention) {
+    y.value -= 14;
+    drawText(page, boldFont, options.mention, 300, y.value, 10, 'left', colorPrimary);
+  }
+  y.value -= 36;
 
   // Ligne de séparation
   page.drawLine({

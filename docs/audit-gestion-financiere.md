@@ -99,14 +99,16 @@ Le contrôle « ne pas dépasser le reste » se fait juste avant l'enregistremen
 
 ### 4.1 Proforma et vente
 
+*Colonne « Aujourd'hui » revue le 20/12/2026 (code actuel et base de test).*
+
 | Pratique courante | Aujourd'hui | À faire |
 |---|---|---|
-| Le devis a une date de validité | Non | Date de validité, état « expirée » |
-| Un devis accepté ne change plus, on fait une nouvelle version | Modifiable ; l'historique garde les totaux, pas les anciennes lignes | Versions (PF-120 v2) avec copie complète de l'ancienne |
-| Conditions de paiement avec échéances | Un seul pourcentage | Échéancier (ex. 50 % à la commande, 50 % à 30 jours) |
-| Fiche client complète | Nom, adresse, téléphone, e-mail | IFU, RCCM, contact, délai de paiement habituel |
-| Remise encadrée | Libre | Accord demandé au-delà d'un seuil |
-| Motif de perte | Non : 246 proformas sur 366 sont archivées sans raison connue (test) | Motif à l'archivage et à l'annulation (prix, délai, concurrent) |
+| Le devis a une date de validité | Non. À la place, un brouillon de plus de 30 jours est archivé automatiquement, sans trace dans l'historique ; une proforma « Envoyée » n'expire jamais ; le PDF n'indique aucune validité | **Fait (20/12/2026)** : date « valable jusqu'au » (30 jours par défaut) imprimée, prolongation tracée, archivage à l'expiration avec motif dans l'historique |
+| Un devis accepté ne change plus, on fait une nouvelle version | En partie : bloquée dès un encaissement, une facture normalisée ou un bon de commande ; l'historique garde désormais l'ancienne version complète (lignes comprises). Mais une proforma validée sans pièce reste modifiable, sans numéro de version | Numéro de version (PF-120 v2) et modification d'une proforma validée = nouvelle version |
+| Conditions de paiement avec échéances | Un seul pourcentage d'acompte (0, 50, 60, 70, 80 ou 100 % sur la base de test) ; le PDF écrit « acompte à la commande, solde sur rapport d'exécution », sans date | Échéancier (ex. 50 % à la commande, 50 % à 30 jours) avec dates, suivi des retards |
+| Fiche client complète | Nom, adresse, téléphone, e-mail (19 clients sur 119 sans e-mail) | IFU, RCCM, contact, délai de paiement habituel |
+| Remise encadrée | Libre et sans plafond (un pourcentage peut dépasser 100 %) ; peu utilisée (5 proformas, de 5 à 20 %) | Plafond, et accord demandé au-delà d'un seuil |
+| Motif de perte | Non. Les 246 proformas archivées (sur 366) n'ont jamais été validées : ce sont des brouillons archivés automatiquement après 30 jours, sans motif ni trace. L'annulation (19) se fait aussi sans motif | Motif obligatoire à l'archivage et à l'annulation (prix, délai, concurrent, sans réponse) |
 
 ### 4.2 Facture normalisée
 

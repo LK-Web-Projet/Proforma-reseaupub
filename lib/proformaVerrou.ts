@@ -29,4 +29,12 @@ export interface VersionProforma {
   tva: number;
   totalTTC: number;
   lignes: { designation: string; quantite: number; prixUnitaire: number; duree: number; uniteDuree: string; includeduree: boolean; montantTotal: number }[];
+  // Depuis le 20/12/2026 (absents des copies plus anciennes) : de quoi refaire le PDF de cette version.
+  version?: number;
+  paymentConditionPercentage?: number | null;
+  isTaxExempt?: boolean;
+  discountType?: string;
+  discountValue?: number;
+  info?: string | null;
+  dateValidite?: string | null;
 }

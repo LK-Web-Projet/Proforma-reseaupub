@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { format } from 'date-fns';
-import { History } from 'lucide-react';
+import { FileDown, History } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { couleurActionProforma, libelleActionProforma } from '@/lib/proformaHistorique';
@@ -21,12 +21,17 @@ interface EntreeHistorique {
 
 const NB_VISIBLES = 8;
 
-/** Contenu de la proforma juste avant une modification. */
-function AncienneVersion({ v }: { v: VersionProforma }) {
+/** Contenu de la proforma juste avant une modification, avec le PDF de cette version. */
+function AncienneVersion({ v, lienPdf }: { v: VersionProforma; lienPdf: string }) {
   const n = (x: number) => x.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
   return (
     <details className="mt-1 rounded border bg-slate-50 px-2 py-1.5 text-xs">
-      <summary className="cursor-pointer text-indigo-600">Voir la version d&apos;avant ({n(v.totalTTC)} {v.devise} TTC)</summary>
+      <summary className="cursor-pointer text-indigo-600">
+        Voir la version d&apos;avant{v.version ? ` (v${v.version})` : ''} — {n(v.totalTTC)} {v.devise} TTC
+      </summary>
+      <a href={lienPdf} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 font-medium text-indigo-700 hover:underline">
+        <FileDown className="h-3.5 w-3.5" /> PDF de cette version
+      </a>
       <p className="mt-2 font-medium">{v.objet}</p>
       <ul className="mt-1 space-y-1">
         {v.lignes.map((l, i) => (
@@ -97,7 +102,7 @@ export function HistoriqueProformaCard({ invoiceId, version }: { invoiceId: stri
                     </span>
                   </div>
                   {h.details && <p className="mt-0.5 text-xs text-slate-700 break-words">{h.details}</p>}
-                  {h.donnees?.versionAvant && <AncienneVersion v={h.donnees.versionAvant} />}
+                  {h.donnees?.versionAvant && <AncienneVersion v={h.donnees.versionAvant} lienPdf={`/api/factures/${invoiceId}/historique/${h.id}/pdf`} />}
                 </li>
               ))}
             </ol>

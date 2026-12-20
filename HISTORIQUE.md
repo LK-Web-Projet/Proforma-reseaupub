@@ -25,6 +25,52 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-20 (suite) — Date de validité des proformas (audit 4.1, ligne 1)
+
+**Demande / Contexte**
+Première ligne du tableau 4.1 : le devis doit avoir une date de validité. Choix de l'utilisateur : 30 jours par défaut, modifiable ; à l'expiration, la proforma est archivée avec le motif « expirée sans réponse », tracé dans l'historique.
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20261220100000_validite_proforma` : champ `dateValidite` sur la proforma. Reprise : 30 jours après la création pour toutes ; les proformas « Envoyées » reçoivent au moins 15 jours après la mise en ligne (avant, elles n'expiraient jamais : aucune n'est archivée par surprise). Appliquée sur la base de test seulement.
+- `lib/validiteProforma.ts` (nouveau) : règles communes (30 jours, jour du Bénin, expirée le lendemain de la date, date jamais déjà passée).
+- `app/api/factures/route.ts` : la création enregistre la date saisie, sinon 30 jours.
+- `app/api/factures/[id]/route.ts` :
+  - on peut prolonger la date tant que la proforma n'est pas validée ;
+  - une proforma expirée ne peut être ni modifiée, ni validée, ni reprise sans nouvelle date (message clair) ;
+  - une proforma archivée se reprend en la repassant en brouillon avec une nouvelle date ;
+  - chaque changement de date est noté dans l'historique (« Date de validité ») ;
+  - droit : modifier la proforma, ou changer son statut en donnant la nouvelle date.
+- `lib/archive-service.ts` : l'archivage automatique ne vise plus « brouillon de plus de 30 jours » mais toute proforma Brouillon ou Envoyée dont la date est passée, avec une ligne dans l'historique : « Statut : Envoyée → Archivée (offre expirée le … sans réponse du client) ».
+- `lib/pdf.ts` : « Valable jusqu'au : JJ/MM/AAAA » sous la date du PDF.
+- `components/FactureForm.tsx` : champ « Offre valable jusqu'au » (30 jours proposés).
+- `app/(main)/facture/[id]/page.tsx` : « Valable jusqu'au … » ou « Offre expirée le … » (en rouge) sous la date de création ; champ date en mode modification ; une proforma expirée qu'on reprend reçoit d'office 30 jours de plus (modifiable).
+- `lib/proformaHistorique.ts` : nouvelle action d'historique « Date de validité ».
+- `docs/audit-gestion-financiere.md` : ligne « date de validité » marquée faite.
+
+**Erreurs rencontrées & solutions**
+- La fiche renvoyait toute la proforma, date comprise sous forme complète : elle aurait été refusée comme « date invalide ». → la fiche n'envoie que la nouvelle date si elle a changé, et le serveur ne garde que le jour.
+- Base de test injoignable par moments → essais relancés.
+
+**À tester / points d'attention**
+- Essais réussis sur la base de test : règles de date, toutes les proformas ont une date, une proforma d'essai expirée la veille est archivée avec sa trace, celle valable jusqu'au jour même ne l'est pas (essais supprimés ensuite). PDF vérifié.
+- À la mise en ligne : la migration remplit les dates ; vérifier le lendemain les proformas archivées automatiquement.
+
+## 2026-12-20 — Audit partie 4.1 (proforma et vente) : état des lieux revu
+
+**Demande / Contexte**
+Passer à la partie 4 de l'audit, processus par processus, en commençant par 4.1, et revoir d'abord ce qui existe.
+
+**Modifications apportées**
+- `docs/audit-gestion-financiere.md` : colonne « Aujourd'hui » du tableau 4.1 réécrite d'après le code actuel et la base de test (mesure en lecture seule).
+- Constat principal : les 246 proformas archivées n'ont jamais été validées. Ce sont des brouillons archivés automatiquement après 30 jours (`lib/archive-service.ts`, lancé depuis `app/layout.tsx`), sans trace dans l'historique ni motif.
+- Autres constats : aucune proforma « Envoyée » sur la base de test ; remise sans plafond ; 19 clients sur 119 sans e-mail ; une proforma validée sans pièce reste modifiable.
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Choix à faire avec l'utilisateur avant de coder la date de validité (durée, ce qui se passe à l'expiration, sort de l'archivage automatique).
+
 ## 2026-12-19 — Revérification des corrections de la partie 3 de l'audit
 
 **Demande / Contexte**

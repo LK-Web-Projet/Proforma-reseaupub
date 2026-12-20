@@ -25,8 +25,9 @@ import {
     History, Landmark, CheckCircle2, ChevronLeft,
     AlertCircle, ExternalLink, Calculator,
     Edit3, Save, X, Info, Package, Wallet, CheckSquare, Archive, Percent, LucideIcon,
-    Megaphone, Undo2
+    Megaphone, Undo2, CalendarClock
 } from "lucide-react";
+import { dateValiditeParDefaut, enAttenteClient, estExpiree, jourValidite, libelleJour, validiteEffective } from "@/lib/validiteProforma";
 import {
   Dialog,
   DialogContent,
@@ -152,6 +153,8 @@ type Facture = CampagneDeProforma & {
   id: string;
   numero: string;
   dateCreation: string;
+  dateValidite?: string | null;
+  dateValidation?: string | null;
   objet: string;
   statut: StatutFacture;
   totalHT: number;
@@ -230,6 +233,14 @@ export default function FactureDetailPage() {
   const aRecette = (facture?.paiements ?? []).some((p) => p.type === 'PAIEMENT' && !estAnnule(p));
   const verrou = facture ? verrouProforma({ statut: facture.statut, documents: facture.documents, aRecette }) : null;
   const editionContenu = isEditing && peutModifierContenu && !verrou;
+  // Date de validité de l'offre : affichée tant que la proforma n'a pas été validée.
+  const validite = facture ? validiteEffective(facture) : null;
+  const validiteExpiree = !!validite && estExpiree(validite);
+  const [jourValiditeSaisi, setJourValiditeSaisi] = useState("");
+  // À l'ouverture du mode modification, le champ part de la date en vigueur.
+  useEffect(() => {
+    if (isEditing && facture) setJourValiditeSaisi(jourValidite(validiteEffective(facture)));
+  }, [isEditing, facture]);
   const [aAnnuler, setAAnnuler] = useState<EcritureAAnnuler | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -416,9 +427,13 @@ export default function FactureDetailPage() {
     const totalHT = formData.produits?.reduce((acc, p) => acc + computeLineTotal(p), 0) || 0;
     const tva = formData.isTaxExempt ? 0 : totalHT * TAUX_TVA;
     const totalTTC = totalHT + tva;
-    const updatedData = editionContenu
-      ? { ...formData, totalHT, tva, totalTTC, produits: formData.produits?.map(p => ({...p, montantTotal: computeLineTotal(p)})) }
-      : { statut: formData.statut };
+    const { dateValidite: _dateFiche, ...donneesFiche } = formData;
+    const updatedData = {
+      ...(editionContenu
+        ? { ...donneesFiche, totalHT, tva, totalTTC, produits: formData.produits?.map(p => ({...p, montantTotal: computeLineTotal(p)})) }
+        : { statut: formData.statut }),
+      ...(validite && jourValiditeSaisi && jourValiditeSaisi !== jourValidite(validite) ? { dateValidite: jourValiditeSaisi } : {}),
+    };
 
     const res = await fetch(`/api/factures/${id}`, {
       method: "PATCH",
@@ -612,12 +627,21 @@ export default function FactureDetailPage() {
                     <h1 className="text-2xl font-extrabold tracking-tight">Facture {facture.numero}</h1>
                     {isEditing ? (
                         <div className="flex items-center gap-2">
-                             <Select value={formData.statut} onValueChange={(v: StatutFacture) => setFormData(p => ({...p, statut: v}))}>
+                             <Select value={formData.statut} onValueChange={(v: StatutFacture) => {
+                                setFormData(p => ({...p, statut: v}));
+                                if (validiteExpiree && (enAttenteClient(v) || (v === "Valider" && facture.statut !== "Valider"))) setJourValiditeSaisi(jourValidite(dateValiditeParDefaut()));
+                             }}>
                                 <SelectTrigger className="h-8 w-32 font-bold"><SelectValue /></SelectTrigger>
                                 <SelectContent>
                                     {STATUT_FACTURE_OPTIONS.filter(o => { const d = droitChangementStatutProforma(facture.statut, o.value); return !d || peut(d); }).map(o => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
                                 </SelectContent>
                             </Select>
+                            {formData.statut && (enAttenteClient(formData.statut) || (formData.statut === "Valider" && facture.statut !== "Valider")) && (
+                              <label className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground" title="Offre valable jusqu'au (inclus)">
+                                <CalendarClock className="h-3.5 w-3.5" /> Valable jusqu&apos;au
+                                <Input type="date" className="h-8 w-36" value={jourValiditeSaisi} onChange={(e) => setJourValiditeSaisi(e.target.value)} />
+                              </label>
+                            )}
                             {editionContenu && (
                             <Select value={formData.devise} onValueChange={(v: Devise) => setFormData(p => ({...p, devise: v}))}>
                                 <SelectTrigger className="h-8 w-24"><SelectValue /></SelectTrigger>
@@ -652,6 +676,11 @@ export default function FactureDetailPage() {
                 ) : null}
                 <p className="text-xs text-muted-foreground font-medium flex items-center gap-2">
                     <Calendar className="w-3 h-3" /> Créée le {new Date(facture.dateCreation).toLocaleDateString("fr-FR", { day: 'numeric', month: 'long', year: 'numeric' })}
+                    {validite && !facture.dateValidation && (enAttenteClient(facture.statut) || facture.statut === "Archiver") && (
+                      <span className={cn("flex items-center gap-1", validiteExpiree ? "font-semibold text-red-600" : "")}>
+                        · <CalendarClock className="w-3 h-3" /> {validiteExpiree ? `Offre expirée le ${libelleJour(validite)}` : `Valable jusqu'au ${libelleJour(validite)}`}
+                      </span>
+                    )}
                 </p>
             </div>
         </div>

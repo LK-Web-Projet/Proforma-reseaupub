@@ -1,30 +1,54 @@
 import { prisma } from './prisma';
+import { jourBenin } from './cloturePeriode';
+import { journaliserProforma } from './proformaHistoriqueServeur';
+import { libelleStatutProforma } from './proformaHistorique';
+import { DUREE_VALIDITE_JOURS, libelleJour, lireJour, STATUTS_EN_ATTENTE_CLIENT, validiteEffective } from './validiteProforma';
 
 /**
- * Script d'archivage automatique des factures.
- * À exécuter via cron job ou au démarrage de l'application.
+ * Archivage automatique des proformas expirées : une proforma Brouillon ou Envoyée dont la date de
+ * validité est passée est archivée, avec une ligne dans son historique (motif « expirée sans
+ * réponse »). Lancé au plus une fois par heure depuis app/layout.tsx.
  */
 export async function archiveOldInvoices() {
-  const thirtyDaysAgo = new Date();
-  thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-  
+  const aujourdhui = lireJour(jourBenin(new Date()))!;
+  const creeesAvant = new Date(aujourdhui.getTime() - DUREE_VALIDITE_JOURS * 86_400_000);
+  const statuts = [...STATUTS_EN_ATTENTE_CLIENT];
+
   try {
-    const result = await prisma.invoice.updateMany({
+    const expirees = await prisma.invoice.findMany({
       where: {
-        dateCreation: {
-          lte: thirtyDaysAgo,
-        },
-        statut: 'Brouillon',
+        statut: { in: statuts },
+        OR: [{ dateValidite: { lt: aujourdhui } }, { dateValidite: null, dateCreation: { lt: creeesAvant } }],
       },
-      data: {
-        statut: 'Archiver',
-      },
+      select: { id: true, statut: true, dateValidite: true, dateCreation: true },
     });
 
-    if (result.count > 0) {
-      console.log(`[Archivage Auto] ${result.count} facture(s) de plus de 30 jours ont été archivées.`);
+    let archivees = 0;
+    for (const p of expirees) {
+      const validite = validiteEffective(p);
+      await prisma.$transaction(async (tx) => {
+        // Seulement si personne ne l'a validée ou prolongée entre-temps.
+        const { count } = await tx.invoice.updateMany({
+          where: { id: p.id, statut: { in: statuts }, OR: [{ dateValidite: { lt: aujourdhui } }, { dateValidite: null }] },
+          data: { statut: 'Archiver' },
+        });
+        if (count === 0) return;
+        archivees++;
+        await journaliserProforma(
+          tx,
+          p.id,
+          'STATUT',
+          `Statut : ${libelleStatutProforma(p.statut)} → Archivée (offre expirée le ${libelleJour(validite)} sans réponse du client)`,
+          { email: null, nom: 'Archivage automatique' },
+          { ancien: p.statut, nouveau: 'Archiver', motif: 'EXPIREE', validite: jourBenin(validite) }
+        );
+      });
     }
-    return result.count;
+
+    if (archivees > 0) {
+      console.log(`[Archivage Auto] ${archivees} proforma(s) expirée(s) archivée(s).`);
+    }
+    return archivees;
   } catch (error) {
     console.error('[Archivage Auto] Erreur :', error);
     throw error;

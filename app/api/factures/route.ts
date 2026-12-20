@@ -1,3 +1,4 @@
+import { dateValiditeParDefaut, lireJour, refusDateValidite } from "@/lib/validiteProforma";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { TAUX_TVA } from "@/lib/taxes";
@@ -101,7 +102,7 @@ export async function POST(request: Request) {
     const { userId } = await auth();
     const {
       clientNom, objet, produits, gestionnaireId, devise, paymentConditionPercentage, info, isTaxExempt,
-      isDiscountEnabled, discountType, discountValue,
+      isDiscountEnabled, discountType, discountValue, dateValidite: jourValiditeSaisi,
     } = await request.json();
 
     if (!clientNom || !objet || !produits || !produits.length) {
@@ -111,6 +112,11 @@ export async function POST(request: Request) {
       );
     }
     
+    // Date de validité : celle saisie, sinon 30 jours (jamais déjà passée).
+    const dateValidite = jourValiditeSaisi ? lireJour(String(jourValiditeSaisi)) : dateValiditeParDefaut();
+    const refusValidite = refusDateValidite(dateValidite);
+    if (refusValidite) return NextResponse.json({ error: refusValidite }, { status: 400 });
+
     // Vérification : un produit existant (produitId) est requis pour chaque ligne.
     const produitIds = produits.map((p: { produitId?: string }) => p.produitId);
     if (produitIds.some((id: string | undefined) => !id)) {
@@ -202,6 +208,7 @@ export async function POST(request: Request) {
           societeAdresse: entreprise.adresse,
           devise: devise || "XOF",
           paymentConditionPercentage: paymentConditionPercentage,
+          dateValidite,
           info,
           isTaxExempt: isTaxExempt || false,
           isDiscountEnabled: isDiscountEnabled || false,
