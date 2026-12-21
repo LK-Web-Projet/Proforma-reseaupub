@@ -223,7 +223,7 @@ Cinq cartes de la page Rapports sont affichées mais inactives : ventes à perce
 
 | Étape | Contenu | Taille | État |
 |---|---|---|---|
-| **1. Fiabiliser** | Les défauts de la partie 3, avec des tests automatiques sur ces règles | Petite | Défauts corrigés ; tests automatiques à faire |
+| **1. Fiabiliser** | Les défauts de la partie 3, avec des tests automatiques sur ces règles | Petite | Défauts corrigés ; **tests automatiques faits (21/12/2026)**, lancés en local (`pnpm test`) ; avant chaque déploiement : proposé au DevOps |
 | **2. Documents du quotidien** | Reçu, pièce de caisse, relevés de compte, créances et dettes par ancienneté | Moyenne | **Fait** |
 | **3. Chiffres justes** | Définitions uniques, transferts exclus, catégories obligatoires | Petite | **Fait** ; anciennes dépenses à classer dans « Dépenses par catégorie » |
 | **4. Contrôle et clôture** | Arrêté de caisse, rapprochement, clôture du mois | Grande | Arrêté et clôture faits ; rapprochement bancaire à faire |

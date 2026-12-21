@@ -20,8 +20,9 @@ Toute correction doit respecter ces principes :
 
 ## Priorité haute
 
-### ☐ 1. Aucun test automatisé dans le projet
+### ◐ 1. Aucun test automatisé dans le projet
 
+- **Fait en partie le 2026-12-21** : dossier `tests/` (70 contrôles : caisse, budget, vente, achats, CampTrack, droits des routes), lancé par `pnpm test` ; `pnpm verifier` enchaîne types, contrôle du code et tests. Lancés **à la main, en local** pour l'instant : leur lancement par GitHub avant chaque déploiement est proposé au DevOps (`docs/proposition-devops-verifications.md`), rien n'est changé dans le déploiement sans son accord. Outil : le lanceur de tests intégré à Node.js, via `tsx` (déjà installé) — Vitest a été essayé puis écarté, npm 10 (celui de l'image de production) n'arrivant pas à l'ajouter à `package-lock.json` (voir point 6). Les tests utilisent une fausse base en mémoire (`tests/aides/fausseBase.ts`) : aucun accès à une vraie base. **Reste** : les scénarios en base (transaction annulée) et Playwright, ci-dessous.
 - **Risque** : les scénarios de test écrits pendant le développement (budget, lot A, lot C, chaîne de dépense, factures prestataires, environ 250 vérifications) étaient des scripts temporaires, hors du dépôt. Sans eux, une nouvelle fonctionnalité peut casser une règle (plafond, séparation des tâches, solde de caisse, statut payé) sans que personne ne le voie.
 - **Où** : seuls les tests Playwright existent (`e2e/`, en pause, scénario 4 à corriger).
 - **Correction** :
@@ -77,6 +78,8 @@ Toute correction doit respecter ces principes :
 - **Risque** : on développe avec **pnpm** (`pnpm-lock.yaml`) mais l'image Docker installe avec **npm** (`npm ci` + `package-lock.json`). Un ajout de dépendance fait seulement avec pnpm **casse le build Docker** : c'est arrivé le 16/11 et a été corrigé.
 - **Où** : `infra/Dockerfile`, `package-lock.json`, `pnpm-lock.yaml`.
 - **Correction** : choisir un seul gestionnaire, de préférence pnpm partout, avec `corepack enable` et `pnpm install --frozen-lockfile` dans le Dockerfile, et supprimer l'autre fichier de verrouillage. **D'ici là**, après chaque `pnpm add`, lancer `npm install --package-lock-only`, puis vérifier qu'aucune version existante n'a changé.
+- **Garde-fou proposé au DevOps le 2026-12-21** (`docs/proposition-devops-verifications.md`, non appliqué) : des vérifications GitHub qui installent avec `npm ci`, comme l'image, pour qu'un `package-lock.json` oublié bloque le déploiement avant la construction de l'image.
+- **Piège rencontré le 2026-12-21** : pour certaines dépendances (essai avec Vitest), npm 10 plante (`Cannot read properties of null (reading 'edgesOut')`) et npm 11 produit un `package-lock.json` que `npm ci` de npm 10 refuse (« Missing: esbuild… »). Toujours contrôler un nouveau `package-lock.json` avec `npm ci` de npm 10 (l'image utilise `node:20-alpine`, donc npm 10) dans un dossier à part, avant de l'envoyer. Un passage à pnpm dans l'image supprimerait ce problème, mais doit être essayé avec Docker avant le déploiement.
 
 ### ☐ 7. Écrans trop volumineux
 

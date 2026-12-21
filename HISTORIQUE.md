@@ -25,6 +25,40 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-21 (suite 2) — Tests automatiques en local, lancement avant déploiement proposé au DevOps (audit général G1)
+
+**Demande / Contexte**
+Reprendre l'audit par la priorité n° 1 de l'audit général : des tests automatiques lancés avant chaque déploiement, pour qu'une modification ne casse plus une règle d'argent sans que personne ne le voie.
+Avant cela, revérification (sans modification) de la catégorie des paiements CampTrack : CampTrack envoie le code `PRESTATION`, Proforma l'enregistre sur la sortie de caisse dans les trois cas (caisse seule, proforma, ligne de budget) et l'affiche « Prestations / sous-traitance » ; builds de Proforma et de CampTrack réussis, 315 tests CampTrack réussis.
+
+**Modifications apportées**
+- `tests/` (nouveau) : 70 contrôles, avec le lanceur de tests intégré à Node.js via `tsx` (déjà installé, aucune dépendance ajoutée) :
+  - `caisse.test.ts` : solde jamais négatif, période clôturée (jour à l'heure du Bénin), arrondi au centime, catégorie seulement sur une sortie, apport, transfert ;
+  - `budget.test.ts` : plafond = accordé + dépassements approuvés, dépenses annulées exclues, tolérance d'arrondi, ligne non accordée ou retirée, budget fermé, séparation des tâches, dates, alertes 80 / 100 % ;
+  - `vente.test.ts` : encaissement (reste à payer, solde, paiement total), échéancier, remise encadrée (plafond, prix sous le catalogue), verrou et validité de la proforma, conversion en FCFA ;
+  - `achats.test.ts` : TVA / AIB / m² d'un bon, changement de statut et retard des factures prestataires, double paiement et catégorie des paiements CampTrack ;
+  - `droitsRoutes.test.ts` : chaque route de `app/api` (118) appelle une fonction de contrôle des droits ;
+  - `aides/fausseBase.ts` : fausse base en mémoire (aucun accès à une vraie base) ; `README.md` : lancer et écrire un test.
+- `package.json` : commandes `test` et `verifier` (types + contrôle du code + tests). Seuls les scripts changent : aucun fichier de versions modifié.
+- **Déploiement non modifié** : un lancement des tests par GitHub avant chaque déploiement avait été préparé (`.github/workflows/tests.yml` et un job dans `deploy.yml`), puis retiré à la demande de l'utilisateur — rien ne touche la production ni le déploiement sans l'accord du DevOps. La proposition est rangée dans `docs/proposition-devops-verifications.md` (nouveau), pour le DevOps.
+- `docs/audit-general-2026-12.md` (G1 fait en local, lancement avant déploiement et I2 proposés au DevOps), `docs/dette-technique.md` (points 1 et 6), `docs/audit-gestion-financiere.md` (feuille de route, étape 1).
+
+**Erreurs rencontrées & solutions**
+- Vitest (l'outil de CampTrack) installé d'abord, puis retiré : npm 10, celui de l'image de production, plante en l'ajoutant à `package-lock.json` (« edgesOut ») ; npm 11 y arrive, mais `npm ci` de npm 10 refuse ensuite le fichier (« Missing: esbuild… »). Le déploiement aurait échoué. Remplacé par le lanceur intégré à Node.js, sans nouvelle dépendance. Projet remis exactement à l'état d'avant (`package.json`, `pnpm-lock.yaml`, modules).
+- PowerShell lit `[id]` comme un motif dans les chemins : utiliser `-LiteralPath` pour lire les routes à crochets.
+
+**Vérifications**
+- 70 / 70 avec Node 24 et avec Node 20 (celui de GitHub et de l'image), et dans une copie du projet sans `.env` (comme sur GitHub).
+- Règle du solde et règle du plafond cassées volontairement : exactement les 3 tests concernés échouent ; code remis.
+- `pnpm verifier` : types sans erreur, contrôle du code sans avertissement, 70 tests réussis.
+- Tout a tourné sur la machine de développement uniquement : rien sur GitHub, rien sur le VPS. `.github/` identique à git.
+
+**À tester / points d'attention**
+- Lancer `pnpm test` (ou `pnpm verifier`) avant chaque envoi : pas encore automatique.
+- À soumettre au DevOps : `docs/proposition-devops-verifications.md` (tests avant déploiement) et le passage à un seul outil d'installation (I2), à essayer avec Docker.
+- Les fichiers de tests sont vérifiés (types, contrôle du code) par la construction de l'image comme le reste du projet : ils passent.
+- Toute nouvelle règle d'argent arrive avec son test (voir `tests/README.md`).
+
 ## 2026-12-21 (suite) — Catégorie automatique des paiements CampTrack dans la caisse
 
 **Demande / Contexte**

@@ -60,6 +60,7 @@
 **G1. Aucun test automatique au déploiement.**
 Le déploiement vérifie seulement que l'application se construit. Plus de 300 contrôles ont été écrits pendant les chantiers (budget, caisse, proformas, factures), mais ce sont des essais temporaires, hors du dépôt. Une modification peut donc casser une règle d'argent (plafond, solde, statut payé) sans que personne ne le voie, comme pour la régression 3.1.
 *À faire* : un dossier de tests dans le dépôt avec une commande unique, lancée avec la vérification des types et le contrôle du code avant chaque déploiement.
+*Fait le 21/12/2026* : dossier `tests/`, 70 contrôles des règles d'argent (solde de caisse, période clôturée, plafond et dépassement d'une ligne de budget, séparation des tâches, encaissement, échéancier, remise, verrou de la proforma, taxes d'un bon, statut et retard des factures prestataires, double paiement et catégorie CampTrack) et un garde-fou qui refuse toute route du serveur sans contrôle des droits. Commande unique `pnpm verifier` (types, contrôle du code, tests), **lancée à la main en local pour l'instant**. Le lancement automatique par GitHub avant chaque déploiement est **proposé au DevOps** (`docs/proposition-devops-verifications.md`) : le déploiement n'a pas été modifié. Vérifié : en cassant volontairement la règle du solde et celle du plafond, les tests concernés échouent. *Reste* : des scénarios sur une vraie base de test (enchaînements complets), à ajouter au fil des chantiers.
 
 **G2. Les fichiers joints ne sont pas protégés comme des archives comptables.**
 Factures, justificatifs, preuves de paiement et RIB sont sur le disque du serveur : pas de sauvegarde automatique vérifiée, perte possible à un redéploiement sans volume, et tout utilisateur connecté peut ouvrir un fichier s'il connaît son adresse. Les factures se conservent 10 ans (point 4 de la partie 7 de l'audit financier).
@@ -79,6 +80,7 @@ Un script de sauvegarde existe, mais il ne fait pas partie des tâches automatiq
 **I1. Comptes de connexion communs au test et à la production.** La base de test est séparée, mais le service de connexion est le même : un essai qui crée ou modifie des comptes touche les vrais comptes. De plus, deux documents disent encore que la base locale est celle de la production (consignes des tests de bout en bout, commentaire du planificateur), alors que c'est la base de test : à corriger pour éviter une erreur de manipulation.
 
 **I2. Deux outils d'installation différents** (un pour le développement, un autre pour la production). C'est la cause de la régression 3.1 ; elle se reproduira à chaque ajout d'outil. *À faire* : un seul outil partout.
+*Garde-fou proposé au DevOps (21/12/2026, non appliqué)* : des vérifications GitHub qui installent comme la production, pour qu'un fichier de versions oublié bloque le déploiement **avant** la construction au lieu de la faire échouer. Le passage à un seul outil reste à faire : il change la construction de l'image et doit être essayé avec Docker avant (absent de la machine de développement).
 
 **I3. L'envoi de la proforma au client par e-mail passe à côté du système d'envoi central.** Il ignore l'interrupteur qui coupe les e-mails pendant les essais : un essai peut envoyer un vrai e-mail à un vrai client.
 
@@ -171,7 +173,7 @@ Les données personnelles (contacts, téléphones, e-mails) relèvent de la loi 
 
 | Ordre | Quoi | Pourquoi | Taille |
 |---|---|---|---|
-| 1 | Tests automatiques au déploiement (G1) et un seul outil d'installation (I2) | Empêcher les régressions silencieuses comme celle de 3.1 | Moyenne |
+| 1 | Tests automatiques au déploiement (G1) et un seul outil d'installation (I2) | Empêcher les régressions silencieuses comme celle de 3.1 | Moyenne — **tests faits le 21/12/2026** (en local) ; lancement avant déploiement et un seul outil : à décider par le DevOps |
 | 2 | Sauvegardes de la base et des fichiers, vérifiées par une restauration (G2, G3) | Une perte de données est le seul risque irréparable | Petite |
 | 3 | Mise à jour des bibliothèques, remplacement de l'outil Excel (G4) | Failles connues | Petite à moyenne |
 | 4 | E-mail de proforma par le système central (I3) ; corriger les documents qui parlent de base de production (I1) | Éviter un envoi réel pendant un essai | Petite |
@@ -200,7 +202,7 @@ La toute dernière étape (préparation du paquet autonome de production) a ét�
 | Point | Emplacement |
 |---|---|
 | 3.1 régression | `package-lock.json` (ajout de `unpdf`), `infra/Dockerfile` (`npm ci`) ; `components/FactureFournisseurModal.tsx` (date `PPP` sans `locale: fr`) |
-| G1 | `.github/workflows/deploy.yml` (aucune étape tsc / lint / tests) ; `e2e/` (Playwright, manuel) |
+| G1 | Fait en local : `tests/*.test.ts` (`pnpm test`, `pnpm verifier`) ; lancement dans `.github/workflows/deploy.yml` proposé au DevOps (`docs/proposition-devops-verifications.md`), non appliqué ; `e2e/` (Playwright, manuel) inchangé |
 | G2 | `public/Upload/**`, `middleware.ts` (connexion seule), `lib/upload*.ts` |
 | G3 | `scripts/backup.ts` (non planifié) ; `lib/taches/planificateur.ts` |
 | G4 | `pnpm audit --prod` : `xlsx@0.18.5`, `nodemailer@7`, `next` (sharp, postcss) |

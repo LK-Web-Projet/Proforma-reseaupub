@@ -6,8 +6,10 @@
     "dev": "next dev --turbopack",
     "build": "prisma generate && next build",
     "start": "next start",
+    "test": "tsx --test tests/*.test.ts",
     "test:e2e": "playwright test",
     "lint": "next lint",
+    "verifier": "tsc --noEmit && next lint && tsx --test tests/*.test.ts",
     "db:seed": "tsx prisma/seed.ts",
     "db:backup": "tsx scripts/backup.ts",
     "bootstrap:admin-users": "tsx scripts/seed-admin-users.ts"
