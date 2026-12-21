@@ -6,6 +6,7 @@ import { notifierRetardsPaiement } from "@/lib/retardPaiementServeur";
 import { notifierRelancesProforma } from "@/lib/relanceProformaServeur";
 import { notifierEcheancesEnRetard } from "@/lib/echeancierServeur";
 import { notifierRappelsSaisie } from "@/lib/budgetCollectifServeur";
+import { creerRelancesDevis, envoyerRappelsActivites, envoyerResumesMatin } from "@/lib/crmTachesServeur";
 
 /**
  * Minuterie interne : l'application déclenche elle-même ses tâches à heure fixe, sans crontab.
@@ -38,6 +39,21 @@ const TACHES: Tache[] = [
       const clotures = await cloturerBudgetsMensuelsEchus(prisma);
       return `${clotures.length} budget(s) mensuel(s) clôturé(s)`;
     },
+  },
+  {
+    // Suivi commercial : une activité « Relancer » pour chaque devis envoyé resté sans réponse
+    // (délai des réglages), avant le résumé du matin pour qu'elle y figure.
+    nom: "relances-devis",
+    heure: 7,
+    joursOuvresSeulement: true,
+    executer: () => creerRelancesDevis(),
+  },
+  {
+    // Suivi commercial : à chacun, ses activités du jour et en retard.
+    nom: "resume-matin-crm",
+    heure: 7,
+    joursOuvresSeulement: true,
+    executer: () => envoyerResumesMatin(),
   },
   {
     // Factures prestataires passées en retard de paiement (délai selon le type, Paramètres > Rôles) :
@@ -118,6 +134,14 @@ export async function prendreVerrou(cle: string): Promise<boolean> {
 }
 
 async function tick() {
+  // Rappels des activités commerciales (15 min avant) : à chaque passage, sans verrou du jour
+  // (chaque rappel est « pris » une seule fois en base).
+  try {
+    const n = await envoyerRappelsActivites();
+    if (n > 0) console.log(`[planificateur] ${n} rappel(s) d'activité envoyé(s)`);
+  } catch (error) {
+    console.error("[planificateur] rappels d'activité :", error);
+  }
   for (const tache of TACHES) {
     const cle = cleSiDue(tache);
     if (!cle) continue;

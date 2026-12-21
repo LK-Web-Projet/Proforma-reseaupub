@@ -23,12 +23,15 @@ import {
     Search, FileText, CheckCircle2, Wallet, 
     CheckSquare, AlertCircle, Archive, 
     Mail, Phone, MapPin, Edit3, X, Save,
-    TrendingUp, Clock, Ban, LucideIcon, Star, CalendarClock, Building2, StickyNote
+    TrendingUp, Clock, Ban, LucideIcon, CalendarClock, Building2, StickyNote
 } from "lucide-react";
 import { FicheClientFormulaire, ficheDepuisClient } from "@/components/client/FicheClientFormulaire";
-import { libelleTypeClient, lireEcheancierHabituel, resumeEcheancier, type ContactClient, type FicheClient } from "@/lib/ficheClient";
+import { libelleTypeClient, lireEcheancierHabituel, resumeEcheancier, type FicheClient } from "@/lib/ficheClient";
 import { libelleOrigine, type EtapeClient } from "@/lib/crmEtapes";
 import { ActionsEtape, FilAriane, HistoriqueClient, type EtapeHistorique, type FicheHistorique } from "@/components/client/SuiviCommercial";
+import { ProchainesActions, useActivitesClient } from "@/components/crm/FicheActivites";
+import { ContactsClient, type ContactFiche } from "@/components/crm/ContactsClient";
+import { EtiquettesClient, IndicateursClient, SupprimerClient, TypeAPreciser, type Etiquette } from "@/components/crm/FicheExtras";
 
 type Client = {
   id: string;
@@ -44,7 +47,9 @@ type Client = {
   remarques: string | null;
   echeancierHabituel: unknown;
   createdAt: string;
-  contacts: (ContactClient & { id: string })[];
+  contacts: ContactFiche[];
+  anciensContacts: ContactFiche[];
+  etiquettes: Etiquette[];
   // Suivi commercial (GET /api/clients/[id]).
   statut: EtapeClient;
   statutDepuis: string;
@@ -63,6 +68,11 @@ type Client = {
     seuilFidelisation: number;
     etapesPermises: EtapeClient[];
     peutReattribuer: boolean;
+    nbProformas: number;
+    nbActivites: number;
+    peutSupprimer: boolean;
+    peutSupprimerContact: boolean;
+    peutGererEtiquettes: boolean;
   };
 };
 
@@ -88,6 +98,7 @@ type Facture = {
   resteAPayer: number;
   devise: string;
   objet: string;
+  dateValidation?: string | null;
   produits: InvoiceProduct[];
 };
 
@@ -167,6 +178,7 @@ export default function ClientDetailPage() {
   const [activeStatusFilter, setActiveStatusFilter] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [interdit, setInterdit] = useState<string | null>(null);
+  const { activites, recharger: rechargerActivites } = useActivitesClient(typeof id === "string" ? id : null);
 
   // `silencieux` : relecture après un changement (pas d'écran de chargement).
   const fetchData = useCallback(async (silencieux = false) => {
@@ -309,6 +321,13 @@ export default function ClientDetailPage() {
               {client.secteur && <Badge variant="secondary" className="text-[10px]">{client.secteur}</Badge>}
             </div>
             <h1 className="text-4xl font-extrabold tracking-tight text-slate-900">{client.nom}</h1>
+            <EtiquettesClient
+              clientId={client.id}
+              etiquettes={client.etiquettes}
+              peutModifier={peut("client.modifier")}
+              peutCreer={client.crm.peutGererEtiquettes}
+              onChange={(etiquettes) => setClient((c) => (c ? { ...c, etiquettes } : c))}
+            />
             <div className="flex flex-wrap gap-4 pt-2">
                 <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
                     <Mail className="w-4 h-4 text-primary" /> {client.email || "Non renseigné"}
@@ -341,8 +360,11 @@ export default function ClientDetailPage() {
                 <Link href={`/facture/new?clientId=${client.id}`}><FileText className="w-4 h-4 mr-2" /> Créer une facture</Link>
             </Button>
             )}
+            {client.crm.peutSupprimer && <SupprimerClient clientId={client.id} nom={client.nom} nbActivites={client.crm.nbActivites} />}
         </div>
       </div>
+
+      {!client.type && peut("client.modifier") && <TypeAPreciser clientId={client.id} onFait={() => fetchData(true)} />}
 
       {/* Suivi commercial : fil d'Ariane, actions d'étape, commercial attitré */}
       <Card className="shadow-sm">
@@ -394,8 +416,9 @@ export default function ClientDetailPage() {
             </CardContent>
         </Card>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-3">
-          <Card className="shadow-sm lg:col-span-2">
+        <div className="grid items-start gap-4 lg:grid-cols-3">
+          <div className="space-y-4 lg:col-span-2">
+          <Card className="shadow-sm">
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base"><Building2 className="h-4 w-4 text-primary" /> Informations</CardTitle>
             </CardHeader>
@@ -429,32 +452,33 @@ export default function ClientDetailPage() {
               )}
             </CardContent>
           </Card>
-          <div className="space-y-4">
-          <Card className="shadow-sm">
-            <CardHeader className="pb-3">
-              <CardTitle className="flex items-center gap-2 text-base"><Phone className="h-4 w-4 text-primary" /> Personnes à contacter</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              {client.contacts.length === 0 ? (
-                <p className="text-sm italic text-muted-foreground">Aucun contact enregistré.</p>
-              ) : (
-                client.contacts.map((c) => (
-                  <div key={c.id} className="rounded-lg border p-2.5">
-                    <p className="flex items-center gap-1.5 text-sm font-semibold text-slate-800">
-                      {c.principal && <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" aria-label="Contact principal" />}
-                      {c.nom}
-                      {c.fonction && <span className="font-normal text-muted-foreground">— {c.fonction}</span>}
-                    </p>
-                    <div className="mt-1 flex flex-col gap-0.5 text-xs text-muted-foreground">
-                      {c.telephone && <a href={`tel:${c.telephone}`} className="flex items-center gap-1 hover:text-primary"><Phone className="h-3 w-3" /> {c.telephone}</a>}
-                      {c.email && <a href={`mailto:${c.email}`} className="flex items-center gap-1 hover:text-primary"><Mail className="h-3 w-3" /> {c.email}</a>}
-                    </div>
-                  </div>
-                ))
-              )}
-            </CardContent>
-          </Card>
-          <HistoriqueClient etapes={client.etapesHistorique} fiche={client.ficheHistorique} />
+          <IndicateursClient factures={factures} activites={activites} />
+          <HistoriqueClient etapes={client.etapesHistorique} fiche={client.ficheHistorique} activites={activites} proformas={factures} />
+          </div>
+          <div className="space-y-4 lg:order-none order-first">
+          <ProchainesActions
+            clientId={client.id}
+            clientNom={client.nom}
+            etape={client.statut}
+            activites={activites}
+            contacts={client.contacts}
+            proformas={factures.filter((f) => f.statut === "Brouillon" || f.statut === "Envoyer" || f.statut === "Valider")}
+            peutAgir={peut("client.activites")}
+            peutChangerEtape={client.crm.etapesPermises.includes("DISCUSSION")}
+            onChange={(etapeChangee) => {
+              void rechargerActivites();
+              if (etapeChangee) void fetchData(true);
+            }}
+          />
+          <ContactsClient
+            clientId={client.id}
+            clientNom={client.nom}
+            contacts={client.contacts}
+            anciens={client.anciensContacts}
+            peutModifier={peut("client.modifier")}
+            peutSupprimer={client.crm.peutSupprimerContact}
+            onChange={() => fetchData(true)}
+          />
           </div>
         </div>
       )}

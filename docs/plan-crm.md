@@ -100,8 +100,13 @@ utilisable sur téléphone (le commercial note son appel en sortant du rendez-vo
 
 - Droits dans le module « Clients et prospects » des rôles (fait à l'étape 0, plutôt qu'une section à
   part : un prospect est un client) : voir tous les clients et prospects, créer, modifier, changer l'étape
-  à la main, faire reculer l'étape, changer le commercial attitré, supprimer (sans proforma ni activité).
-  Voir les rapports viendra avec l'étape 2.
+  à la main, faire reculer l'étape, changer le commercial attitré, supprimer (sans proforma ; ses
+  activités et contacts partent avec la fiche). Étape 2 : voir les rapports de toute l'équipe, fixer les
+  objectifs, importer, gérer les étiquettes, supprimer un contact.
+- **Rôles commerciaux** (étape 2) : « DR Commercial » (direction commerciale : toute l'équipe, rapports,
+  objectifs, import, réattribution, suppression, validation des proformas, gestion des commerciaux) et
+  « Equipe Commercial » (un commercial : ses clients, ses proformas, ses activités ; ni suppression, ni
+  rapports d'équipe). Leurs cases restent réglables dans Paramètres → Rôles.
 - **Portée** comme pour les proformas : un commercial voit ses prospects et clients (dont il est
   responsable, ou qu'il a créés), sauf droit « tout voir ».
 - Données personnelles (contacts, téléphones) : loi béninoise (Code du numérique, APDP) — accès limité par
@@ -122,8 +127,7 @@ Retenues le 21/12/2026 (propositions ci-dessous, modifiables dans Paramètres �
 
 **Étape 0 — Préparer le terrain** (fondations, aucun nouvel écran sauf la fiche client) — **faite le
 21/12/2026** sur la branche `feature/crm` (détail dans `HISTORIQUE.md`). Migration à appliquer sur la base
-de test. Reste pour l'étape 1 : les contacts sont remplacés en bloc à chaque enregistrement de la fiche (à
-revoir pour qu'une activité garde son contact).
+de test. (Les personnes à contacter, d'abord remplacées en bloc, sont gardées une par une depuis l'étape 1.)
 1. Données : statut, commercial responsable, origine, potentiel, besoin ; tables activités, historique des
    étapes, historique de la fiche ; réglages.
 2. Règle de passage d'étape (une seule fonction, testée) branchée sur les événements de la proforma.
@@ -133,16 +137,32 @@ revoir pour qu'une activité garde son contact).
 6. Fiche client : fil d'Ariane, commercial, origine ; historique de la fiche.
 7. Tests (dossier `tests/`) : passages d'étape, portée, reprise.
 
-**Étape 1 — Fonctions indispensables** (enchaînée dès la fin de l'étape 0)
+**Étape 1 — Fonctions indispensables** — **faite le 21/12/2026** sur `feature/crm` (détail dans
+`HISTORIQUE.md`), migration `20261221150000_crm_activites` à appliquer sur la base de test.
 1. Activités : noter un appel, planifier un rendez-vous, cocher « fait », fil chronologique de la fiche.
 2. Ma journée et rappels (cloche, e-mail, résumé du matin).
 3. Pipeline en colonnes et liste filtrable.
 4. Création rapide d'un prospect ; relance automatique des devis.
 
-**Étape 2 — Pilotage**
+Choix faits en route : une activité « faite » peut proposer tout de suite la prochaine action ; un vrai
+échange noté avec un prospect propose « En discussion » (jamais automatique) ; la relance automatique d'un
+devis est créée une seule fois par proforma (à 7 h, jours ouvrés), pour le commercial de la proforma, sinon
+celui du client, sinon son auteur ; rappels 15 min avant une activité prévue ; résumé du matin à 7 h ; les
+rappels et le résumé ne partent qu'avec la minuterie, donc en production seulement.
+
+**Étape 2 — Pilotage** — **faite le 21/12/2026** sur `feature/crm` (détail dans `HISTORIQUE.md`), migration
+`20261222100000_crm_pilotage` à appliquer sur la base de test.
 Rapports (entonnoir de conversion par étape, taux de transformation et durée du cycle par commercial,
 motifs de perte, origines qui rapportent, activité par commercial), prévision pondérée, agenda, étiquettes,
 import Excel de prospects, objectifs par commercial.
+Ajouts demandés en route : type de client (entreprise, institution / ONG, particulier) obligatoire à la
+création ; parcours d'un contact (il quitte le client, devient « ancien contact » avec ses échanges, et peut
+être recréé chez un autre client avec le lien « avant chez … ») ; suppression d'un contact réservée à un
+droit ; rôles « DR Commercial » et « Equipe Commercial » ; indicateurs sur chaque fiche client.
+
+**Étape 3 — Pistes** (à décider) : e-mails reçus et envoyés rattachés à la fiche, envoi groupé, fusion de
+doublons, rappels sur WhatsApp, synchronisation avec l'agenda du téléphone, tableau de bord commercial sur
+l'accueil, modèles de devis par type de client, relances en plusieurs temps.
 
 Chaque étape : base de test d'abord, tests, entrée dans `HISTORIQUE.md`. **Rien n'est mis en
 production sans l'accord du DevOps** (les migrations de base partent avec le déploiement).

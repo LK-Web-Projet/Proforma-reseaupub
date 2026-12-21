@@ -5,6 +5,7 @@ import prisma from "@/lib/prisma";
 import { requirePermission } from "@/lib/authz";
 import { getEntrepriseConfig } from "@/lib/entreprise";
 import { appliquerSeuilFidelisation } from "@/lib/crmEtapesServeur";
+import { lireProbabilites } from "@/lib/crmRapports";
 import { auteurDepuisUtilisateur } from "@/lib/proformaHistoriqueServeur";
 
 // Paramètres du circuit budget, réservés aux administrateurs (même garde que la page Rôles, où
@@ -32,6 +33,7 @@ const reponse = (config: {
   remiseCompterBaissePrix: boolean;
   seuilFidelisation: number;
   delaiRelanceDevis: number;
+  probabilitesEtapes?: unknown;
 }) => ({
   plafondValidationDeleguee: Number(config.plafondValidationDeleguee),
   typesBudgetSigneRequis: config.typesBudgetSigneRequis,
@@ -44,7 +46,7 @@ const reponse = (config: {
     plafond: config.remisePlafond === null || config.remisePlafond === undefined ? null : Number(config.remisePlafond),
     compterBaissePrix: config.remiseCompterBaissePrix,
   },
-  crm: { seuilFidelisation: config.seuilFidelisation, delaiRelanceDevis: config.delaiRelanceDevis },
+  crm: { seuilFidelisation: config.seuilFidelisation, delaiRelanceDevis: config.delaiRelanceDevis, probabilites: lireProbabilites(config.probabilitesEtapes) },
 });
 
 export async function GET() {
@@ -80,6 +82,15 @@ const schema = z
       .object({
         seuilFidelisation: z.number().int("Nombre entier.").min(2, "Au moins 2 proformas validées.").max(100, "Au plus 100."),
         delaiRelanceDevis: z.number().int("Nombre de jours entier.").min(1, "Au moins 1 jour.").max(90, "Au plus 90 jours."),
+        // Prévision pondérée : chance de signer selon l'étape (%).
+        probabilites: z
+          .object({
+            PROSPECT: z.number().int().min(0).max(100),
+            DISCUSSION: z.number().int().min(0).max(100),
+            DEVIS: z.number().int().min(0).max(100),
+          })
+          .refine((p) => p.PROSPECT <= p.DISCUSSION && p.DISCUSSION <= p.DEVIS, { message: "Les chances doivent augmenter d'une étape à l'autre." })
+          .optional(),
       })
       .optional(),
   })
@@ -107,6 +118,7 @@ export async function PUT(request: NextRequest) {
       ...(liasseExigeePourSolde !== undefined ? { liasseExigeePourSolde } : {}),
       ...(delaiRelanceFactureClient !== undefined ? { delaiRelanceFactureClient } : {}),
       ...(crm ? { seuilFidelisation: crm.seuilFidelisation, delaiRelanceDevis: crm.delaiRelanceDevis } : {}),
+      ...(crm?.probabilites ? { probabilitesEtapes: crm.probabilites } : {}),
       ...(remise
         ? { remiseSeuilAccord: remise.seuil, remisePlafond: remise.plafond, remiseCompterBaissePrix: remise.compterBaissePrix }
         : {}),

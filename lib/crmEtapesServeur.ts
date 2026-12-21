@@ -8,6 +8,7 @@ import {
   type FaitsClient,
 } from "@/lib/crmEtapes";
 import { journaliserFicheClient } from "@/lib/ficheClientHistorique";
+import { lireProbabilites, type Probabilites } from "@/lib/crmRapports";
 import { filtreCommercialDuCompte } from "@/lib/commercialDuCompte";
 
 /**
@@ -23,7 +24,7 @@ export interface AuteurEtape {
 }
 
 /** Ventes : mêmes critères que les chiffres (lib/comptesTiersServeur.ts, EST_VENTE). */
-const VENTE: Prisma.InvoiceWhereInput = {
+export const VENTE: Prisma.InvoiceWhereInput = {
   OR: [
     { statut: { in: [StatusFacture.Valider, StatusFacture.Payer, StatusFacture.Solde] } },
     { statut: StatusFacture.Archiver, resteAPayer: { lte: 0 }, totalTTC: { gt: 0 } },
@@ -40,12 +41,16 @@ export async function faitsClient(db: Db, clientId: string): Promise<FaitsClient
 }
 
 /** Réglages du suivi commercial (Paramètres), avec leurs valeurs par défaut. */
-export async function reglagesCrm(db: Db): Promise<{ seuilFidelisation: number; delaiRelanceDevis: number }> {
+export async function reglagesCrm(db: Db): Promise<{ seuilFidelisation: number; delaiRelanceDevis: number; probabilites: Probabilites }> {
   const c = await db.entrepriseConfig.findUnique({
     where: { id: "singleton" },
-    select: { seuilFidelisation: true, delaiRelanceDevis: true },
+    select: { seuilFidelisation: true, delaiRelanceDevis: true, probabilitesEtapes: true },
   });
-  return { seuilFidelisation: c?.seuilFidelisation ?? SEUIL_FIDELISATION_DEFAUT, delaiRelanceDevis: c?.delaiRelanceDevis ?? 7 };
+  return {
+    seuilFidelisation: c?.seuilFidelisation ?? SEUIL_FIDELISATION_DEFAUT,
+    delaiRelanceDevis: c?.delaiRelanceDevis ?? 7,
+    probabilites: lireProbabilites(c?.probabilitesEtapes),
+  };
 }
 
 /**

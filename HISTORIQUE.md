@@ -25,6 +25,77 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-21 (suite 6) — CRM, étape 2 : pilotage, type de client, parcours des contacts, rôles commerciaux (branche `feature/crm`)
+
+**Demande / Contexte**
+Étape 2 du plan (`docs/plan-crm.md`, § 8) : rapports, prévision pondérée, agenda, étiquettes, import Excel, objectifs. En plus, demandé : distinguer entreprise et particulier ; un contact peut quitter un client et passer chez un autre ; suppression seulement avec le droit ; deux rôles « DR Commercial » et « Equipe Commercial » ; rapports par commercial et sur chaque client ; tester tout le parcours à la fin.
+
+**Modifications apportées**
+- **Base** (migration `20261222100000_crm_pilotage`, écrite à la main) : contacts « actif », date et motif de départ, lien vers la fiche suivante chez un autre client ; tables des étiquettes et des objectifs mensuels ; probabilités par étape dans les réglages ; nouveaux droits donnés aux rôles existants (rien n'est retiré) ; rôles « DR Commercial » et « Equipe Commercial » créés avec leurs pages et droits. Le rôle « Commercial » actuel n'est pas touché.
+- **Droits** (`lib/permissions.ts`) : `client.rapportsEquipe`, `client.objectifs`, `client.importer`, `client.etiquettes`, `client.supprimerContact` ; libellé de `client.supprimer` précisé.
+- **Type de client** : choix obligatoire Entreprise / Institution-ONG / Particulier en tête du formulaire (`components/client/FicheClientFormulaire.tsx`, `components/ClientModal.tsx`, `app/api/clients/route.ts`) ; pour un particulier : « Profession », IFU facultatif, pas de RCCM. Bandeau « Type à préciser » en un clic sur les anciennes fiches. Icône du type dans la liste et le pipeline, filtre par type.
+- **Parcours des contacts** (`lib/crmContactsServeur.ts`, routes `/api/contacts/[id]`, `/depart`, `/reactiver`, `/api/clients/recherche`, `components/crm/ContactsClient.tsx`, `components/crm/ChoixClient.tsx`) : « A quitté ce client » (date, motif, et s'il travaille désormais chez un autre client : nouvelle fiche là-bas, garde ou non téléphone et e-mail) ; anciens contacts listés à part avec « désormais chez … » ; « de nouveau chez … » ; suppression définitive avec le droit. Un contact retiré en modifiant la fiche est archivé (effacé seulement avec le droit, et s'il n'a aucun échange). Ses échanges passés restent sur le premier client.
+- **Fiche client** (`app/(main)/client/[id]/page.tsx`, `components/crm/FicheExtras.tsx`) : étiquettes (ajout, création avec le droit), indicateurs du client (chiffre d'affaires, reste à encaisser, devis transformés, délai de signature, échanges des 90 jours, dernier échange), bouton Supprimer (sans proforma ; il faut retaper le nom), nouvelle carte des contacts.
+- **Étiquettes** (`lib/crmEtiquettes.ts`, routes `/api/crm/etiquettes`, `/api/clients/[id]/etiquettes`, `components/crm/GererEtiquettes.tsx`) : 10 au plus par client, filtre dans la liste et le pipeline, gestion depuis le filtre de la liste.
+- **Rapports** (`lib/crmRapports.ts`, `lib/crmRapportsServeur.ts`, `/api/crm/rapports`, page `/client/rapports`) : période (mois, mois dernier, trimestre, année, 12 mois, dates au choix, au Bénin), toute l'équipe ou un commercial (droit), sinon ses propres chiffres ; ventes, proformas émises, transformation, délai de signature, durée prospect → client, prévision pondérée, nouveaux contacts, activités, devis en attente, pertes, retards ; entonnoir ; ventes des 12 mois (graphique ou tableau) ; tableau par commercial avec barres d'objectif ; activités par type ; raisons de perte ; origines ; export Excel.
+- **Objectifs** (`/api/crm/objectifs`, fenêtre dans la page Rapports) : par commercial et par mois (ventes en FCFA, nombre de ventes, nouveaux contacts, activités), plusieurs mois d'un coup.
+- **Prévision pondérée** : probabilités Prospect 10 %, En discussion 25 %, Devis 50 % (Paramètres → Rôles → Suivi commercial) ; affichée dans les rapports et en tête des colonnes du pipeline.
+- **Agenda** (`/api/crm/agenda`, page `/client/agenda`) : semaine (grille horaire, ligne de l'heure) ou mois ; glisser une activité prévue la décale ; clic sur un créneau libre → choix du client puis activité prévue à cette heure ; clic sur une activité → détail, Fait, Décaler / confier ; filtre par type ; agenda d'un collègue ou de l'équipe avec « Voir tous les clients ».
+- **Import Excel** (`lib/crmImport.ts`, `lib/crmImportServeur.ts`, `/api/crm/import`, page `/client/import`) : modèle à télécharger ; titres reconnus même approchants ; aperçu (prêt, doublon probable avec la base ou dans le fichier, erreur) ; on coche les lignes ; commercial par e-mail ou nom, sinon un commercial par défaut ; étiquettes créées au besoin ; 1 000 lignes, 5 Mo au plus.
+- **Menu** : Agenda, Rapports commerciaux, Importer des prospects (avec le droit).
+- `lib/entreprise.ts` : les réglages par défaut ne fixent pas les probabilités (valeurs du code).
+- Tests : `tests/crmPilotage.test.ts` (nouveau : périodes, entonnoir, prévision, objectifs, import, droits avant la grille) ; test des contacts mis à jour (archivage). **122 tests, tous passent.**
+
+**Erreurs rencontrées & solutions**
+- Le calcul de différence de schéma proposait aussi de supprimer les tables des scans de dépenses (migration d'une autre branche présente en base) → migration écrite à la main, sans ces suppressions.
+- Renommer une étiquette remettait sa couleur à « gris » (valeur par défaut) → contrôle de saisie sans valeur par défaut pour la modification.
+- Les réglages par défaut de l'entreprise ne compilaient plus avec le nouveau champ → champ exclu des valeurs par défaut.
+
+**Essai complet sur la base de test (transaction annulée à la fin)**
+La migration a été appliquée **dans** une transaction, tout le parcours joué, puis tout annulé (contrôle après coup : 0 client d'essai, 0 rôle créé en base). 51 vérifications sur 51 : rôles et droits ; création d'une entreprise (2 contacts) et d'un particulier ; doublon refusé ; rendez-vous prévu, visible dans l'agenda, décalé, fait avec appel de suite ; « En discussion » proposé ; Prospect → Discussion → Devis (proforma envoyée) → Client (proforma validée) ; recul impossible ; départ d'un contact vers l'autre client (lien, téléphone gardé, échanges restés) ; départ sans destination puis réactivation ; suppression d'un contact ; archivage sans le droit ; étiquette ; import (1 prête, 1 doublon, 1 erreur → 1 créée) ; rapport du commercial (3 nouveaux, 1 vente, objectif à 50 %, entonnoir, prévision) ; suppression d'un prospect sans proforma avec ses contacts et activités ; client avec proforma protégé.
+
+**À tester / points d'attention**
+- Appliquer la migration sur la base de test : `pnpm prisma migrate deploy`.
+- Mettre l'utilisateur du rôle « Commercial » actuel dans « Equipe Commercial » (ou « DR Commercial »), puis vérifier les cases dans Paramètres → Rôles.
+- 119 fiches sans type : à préciser (bandeau en un clic sur chaque fiche, filtre « Type à préciser » dans la liste).
+- Rien n'est en production ni enregistré dans git : tout reste local sur `feature/crm`.
+
+## 2026-12-21 (suite 5) — CRM, étape 1 : activités, Ma journée, pipeline, prospect rapide, relance des devis (branche `feature/crm`)
+
+**Demande / Contexte**
+« Étape suivante » du plan (`docs/plan-crm.md`, § 8) : noter et prévoir les échanges avec les clients, voir chaque matin ce qu'il y a à faire, suivre les prospects en colonnes, créer un prospect vite, ne plus oublier de relancer un devis.
+
+**Modifications apportées**
+- **Personnes à contacter gardées une par une** (`lib/ficheClientServeur.ts`, `lib/ficheClient.ts`, formulaire) : avant, elles étaient effacées et recréées à chaque enregistrement de la fiche ; maintenant un contact existant est modifié (il garde ses appels et rendez-vous), un nouveau est ajouté, un retiré est supprimé.
+- **Base** (migration `20261221150000_crm_activites`) : droit « Noter et prévoir des activités » (`client.activites`) donné aux rôles qui ont la page Clients ; un index pour retrouver vite les activités prévues par date. La table des activités existait déjà (étape 0).
+- **Règles des activités** (`lib/crmActivites.ts`, nouveau, testé) : appel, rendez-vous, e-mail, WhatsApp, visite, note, relance ; prévue ou faite ; une note est toujours « faite » ; une activité prévue demande une date ; jour au Bénin (UTC+1) ; « en retard » = jour passé, ou heure passée depuis plus d'une heure ; numéro béninois → lien WhatsApp.
+- **Côté serveur** (`lib/crmActivitesServeur.ts`, nouveau, testé) : créer (pour soi par défaut, ou pour un collègue actif), marquer faite (résultat, compte rendu, prochaine action dans la foulée), décaler, confier à quelqu'un d'autre, annuler ; contact et proforma doivent être ceux du client ; une activité faite ne se décale plus ; un vrai échange avec un prospect propose « En discussion ».
+- **Suivi** (`lib/crmSuiviServeur.ts`, nouveau, testé) : « mes » proformas, « mes » clients, devis envoyés sans réponse (date d'envoi prise dans l'historique de la proforma : passage à « Envoyée » ou envoi par e-mail).
+- **Routes** (nouvelles) : `GET/POST /api/clients/[id]/activites`, `PATCH /api/activites/[id]` (seuls la personne assignée, celle qui a prévu, ou qui voit tous les clients), `GET /api/crm/equipe`, `GET /api/crm/journee` (soi ; un collègue ou toute l'équipe avec « Voir tous les clients »), `GET /api/crm/pipeline`. Toutes respectent la portée des clients.
+- **Notifications** (`lib/notifications/evenements.ts`, groupe « Suivi commercial », canal réglable comme les autres) : activité confiée par un collègue ; rappel 15 min avant ; résumé du matin.
+- **Tâches automatiques** (`lib/crmTachesServeur.ts`, nouveau ; `lib/taches/planificateur.ts`) :
+  - 7 h, jours ouvrés : une activité « Relancer le devis » pour chaque proforma envoyée sans réponse depuis le délai des réglages (7 jours), une seule fois par proforma, pour son commercial (sinon celui du client, sinon son auteur) ; elle n'est pas créée si une action est déjà prévue sur la proforma ;
+  - 7 h, jours ouvrés : résumé du matin à chacun (activités du jour et en retard) ;
+  - toutes les 5 min : rappels des activités qui commencent dans les 15 min, une seule fois chacune.
+  - Comme le reste de la minuterie, ne tourne qu'en production (`SCHEDULER_ENABLED`).
+- **Écrans** :
+  - fiche client : bloc « Prochaines actions » (boutons Noter un appel, Prévoir, Note ; activités prévues avec « Fait », décaler / confier, annuler ; liens Appeler et WhatsApp ; alerte si un prospect en cours n'a rien de prévu) ; « Fil d'activité » qui réunit échanges, étapes, proformas créées et modifications de la fiche, avec un filtre ; proposition « Passer en discussion » après un premier échange (`components/crm/Activites.tsx`, `components/crm/FicheActivites.tsx`, nouveaux ; `components/client/SuiviCommercial.tsx`) ;
+  - **Ma journée** (`/client/journee`, nouveau) : chiffres du jour, en retard, aujourd'hui, 7 prochains jours, devis à relancer, prospects sans prochaine action ; choix d'un collègue ou de toute l'équipe pour qui voit tous les clients ;
+  - **Pipeline** (`/client/pipeline`, nouveau) : une colonne par étape (nombre, montants), cartes avec commercial, ancienneté dans l'étape, devis en cours, prochaine action (rouge si en retard, orange si rien de prévu) ; glisser une carte change l'étape (seulement vers les étapes permises ; perdre, reprendre ou reculer ouvrent la fenêtre du motif) ; menu de secours sur chaque carte ; filtres commercial, origine, secteur, ville, recherche ;
+  - **Prospect rapide** (`components/crm/ProspectRapide.tsx`, nouveau) : nom, téléphone, e-mail, personne à contacter, origine, besoin, et première action (cochée par défaut), avec l'alerte de doublon (extraite dans `components/client/useDoublonsClient.ts` et `AlerteDoublons.tsx`, reprises par la création de fiche complète) ;
+  - liste des clients : boutons Pipeline, Prospect rapide, Fiche complète ; menu : « Ma journée » et « Pipeline » sous Clients.
+- `tests/crmActivites.test.ts` (nouveau) : 15 contrôles (dates au Bénin, WhatsApp, saisie, enregistrement avec une fausse base, devis sans réponse, contacts gardés). 108 tests au total, tous passent.
+
+**Erreurs rencontrées & solutions**
+- La « prochaine action » créée en marquant une activité faite perdait le contact et la proforma (lus sur un objet qui ne les contenait pas) → passés explicitement.
+
+**À tester / points d'attention**
+- Appliquer les **deux** migrations sur la base de test : `pnpm prisma migrate deploy` (celle de l'étape 0 et celle-ci).
+- Relier chaque commercial à son compte (écran Commerciaux) : sans ce lien, « Ma journée » et la portée se rabattent sur l'e-mail, qui ne correspond pour aucun des 4 commerciaux actuels.
+- Les rappels, le résumé du matin et la relance automatique des devis ne partent pas en local (minuterie coupée) : à vérifier sur la production, avec l'accord du DevOps. « Ma journée » montre déjà les devis à relancer sans la minuterie.
+- Glisser-déposer du pipeline : souris (ordinateur) ; sur téléphone, passer par le menu « … » de la carte.
+- Rien n'est en production ni enregistré dans git.
+
 ## 2026-12-21 (suite 4) — CRM, étape 0 : étapes du client, commercial attitré, historiques, doublons (branche `feature/crm`)
 
 **Demande / Contexte**

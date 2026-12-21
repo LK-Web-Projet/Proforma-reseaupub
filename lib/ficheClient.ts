@@ -21,6 +21,8 @@ export const libelleTypeClient = (t: string | null | undefined) => TYPES_CLIENT.
 export const MAX_CONTACTS = 10;
 
 export type ContactClient = {
+  /** Contact déjà enregistré : gardé (et modifié) à l'enregistrement de la fiche, pas recréé. */
+  id?: string | null;
   nom: string;
   fonction: string | null;
   telephone: string | null;
@@ -83,6 +85,10 @@ const emailOptionnel = (nom: string) =>
 export const normaliserIfu = (v: string | null | undefined) => (v ?? "").replace(/[\s.\-/]/g, "").toUpperCase() || null;
 
 const contactSchema = z.object({
+  id: z
+    .string()
+    .nullish()
+    .transform((v) => (v ?? "").trim() || null),
   nom: z.string().nullish().transform((v) => (v ?? "").trim()),
   fonction: optionnel(80, "Fonction du contact"),
   telephone: optionnel(40, "Téléphone du contact"),

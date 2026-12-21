@@ -110,6 +110,9 @@ model EntrepriseConfig {
   // proformas validées ; une proforma envoyée sans réponse depuis ce nombre de jours est à relancer.
   seuilFidelisation         Int          @default(3)
   delaiRelanceDevis         Int          @default(7)
+  // Prévision pondérée : chance de signer selon l'étape, en % ({"PROSPECT":10,"DISCUSSION":25,"DEVIS":50}).
+  // Vide = valeurs par défaut (lib/crmRapports.ts).
+  probabilitesEtapes        Json?
   updatedAt                 DateTime     @updatedAt
 }
 
@@ -154,6 +157,7 @@ model Client {
   etapesHistorique   ClientEtapeHistorique[]
   ficheHistorique    ClientFicheHistorique[]
   activites          ActiviteCommerciale[]
+  etiquettes         EtiquetteClient[]
 
   @@index([statut])
   @@index([responsableId])
@@ -274,23 +278,61 @@ model ActiviteCommerciale {
 
   @@index([clientId, dateDebut])
   @@index([assigneId, statut, dateDebut])
+  @@index([statut, dateDebut])
   @@index([invoiceId])
 }
 
-// Personnes à contacter chez un client ; au plus une est le contact principal.
+// Personnes à contacter chez un client ; au plus une est le contact principal (parmi les actifs).
+// Parcours (lib/crmContactsServeur.ts) : une personne qui quitte le client n'est pas effacée — elle passe
+// « ancien contact » (actif = false) avec ses échanges ; si elle part chez un autre client, une nouvelle
+// fiche contact y est créée, reliée à l'ancienne (precedentId). Supprimer vraiment demande un droit.
 model ContactClient {
-  id        String                @id @default(uuid())
-  clientId  String
-  ordre     Int                   @default(0)
-  nom       String
-  fonction  String?
-  telephone String?
-  email     String?
-  principal Boolean               @default(false)
-  client    Client                @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  activites ActiviteCommerciale[]
+  id          String                @id @default(uuid())
+  clientId    String
+  ordre       Int                   @default(0)
+  nom         String
+  fonction    String?
+  telephone   String?
+  email       String?
+  principal   Boolean               @default(false)
+  actif       Boolean               @default(true)
+  quitteLe    DateTime?
+  motifDepart String?
+  precedentId String?               @unique
+  createdAt   DateTime              @default(now())
+  client      Client                @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  precedent   ContactClient?        @relation("ContactParcours", fields: [precedentId], references: [id], onDelete: SetNull)
+  suivant     ContactClient?        @relation("ContactParcours")
+  activites   ActiviteCommerciale[]
 
   @@index([clientId, ordre])
+}
+
+// Étiquettes libres des clients et prospects (« Grand compte », « Salon 2026 », « Relancer en janvier »…),
+// pour filtrer la liste et le pipeline. Créées par qui a le droit « client.etiquettes ».
+model EtiquetteClient {
+  id        String   @id @default(uuid())
+  nom       String   @unique
+  couleur   String   @default("slate")
+  createdAt DateTime @default(now())
+  clients   Client[]
+}
+
+// Objectifs mensuels d'un commercial (fixés par la direction commerciale) : montant et nombre de
+// ventes, nouveaux clients, activités faites. Vide = pas d'objectif sur ce critère.
+model ObjectifCommercial {
+  id                String       @id @default(uuid())
+  gestionnaireId    String
+  annee             Int
+  mois              Int
+  montantVentes     Decimal?     @db.Decimal(14, 2)
+  nbVentes          Int?
+  nbNouveauxClients Int?
+  nbActivites       Int?
+  updatedAt         DateTime     @updatedAt
+  gestionnaire      Gestionnaire @relation(fields: [gestionnaireId], references: [id], onDelete: Cascade)
+
+  @@unique([gestionnaireId, annee, mois])
 }
 
 enum AccordRemise {
@@ -563,6 +605,7 @@ model Gestionnaire {
   // utilisateur « est » ce commercial (portée des proformas et des clients). Repris par l'e-mail.
   userId        String?               @unique
   user          User?                 @relation("CommercialDuCompte", fields: [userId], references: [id], onDelete: SetNull)
+  objectifs     ObjectifCommercial[]
 }
 
 model InvoiceGestionnaire {

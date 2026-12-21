@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Building2, CalendarClock, Contact, Plus, Star, StickyNote, Target, Trash2 } from 'lucide-react';
+import { Building2, CalendarClock, Contact, Landmark, Plus, Star, StickyNote, Target, Trash2, UserRound } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -90,35 +90,53 @@ export function FicheClientFormulaire({
 
   return (
     <div className="space-y-6">
-      <Section icone={Building2} titre="Identité" aide="Seul le nom est obligatoire : le reste se complète quand on le connaît.">
+      <Section icone={Building2} titre="Identité" aide="Le type et le nom sont obligatoires : le reste se complète quand on le connaît.">
+        <div className="mb-3 space-y-1.5">
+          <p className="text-xs font-medium text-slate-700">C&apos;est {creation ? '*' : ''}</p>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Type de client">
+            {TYPES_CLIENT.map((t) => {
+              const Icone = t.value === 'PARTICULIER' ? UserRound : t.value === 'INSTITUTION' ? Landmark : Building2;
+              const choisi = value.type === t.value;
+              return (
+                <button
+                  key={t.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={choisi}
+                  onClick={() => maj({ type: t.value as TypeClient })}
+                  className={cn(
+                    'flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm transition-colors',
+                    choisi ? 'border-primary bg-primary/5 font-semibold text-primary ring-1 ring-primary/30' : 'hover:bg-muted'
+                  )}
+                >
+                  <Icone className="h-4 w-4 shrink-0" />
+                  <span>
+                    {t.value === 'ENTREPRISE' ? 'une entreprise' : t.value === 'INSTITUTION' ? 'une institution / ONG' : 'un particulier'}
+                    <span className="block text-[11px] font-normal text-muted-foreground">
+                      {t.value === 'ENTREPRISE' ? 'Société, commerce, PME' : t.value === 'INSTITUTION' ? 'Ministère, mairie, projet, association' : 'Une personne, en son nom'}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          {!value.type && !creation && <p className="text-[11px] text-amber-700">Type non précisé : choisissez-le pour que la fiche et les rapports soient justes.</p>}
+        </div>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <Champ label={particulier ? 'Nom et prénom *' : "Nom de l'entreprise / raison sociale *"} className="md:col-span-2">
+          <Champ label={particulier ? 'Nom et prénom *' : value.type === 'INSTITUTION' ? "Nom de l'institution *" : "Nom de l'entreprise / raison sociale *"} className="md:col-span-2">
             <Input {...texte('nom')} required maxLength={150} />
           </Champ>
-          <Champ label="Type de client">
-            <Select value={value.type ?? AUCUN} onValueChange={(v) => maj({ type: v === AUCUN ? null : (v as TypeClient) })}>
-              <SelectTrigger aria-label="Type de client">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={AUCUN}>Non précisé</SelectItem>
-                {TYPES_CLIENT.map((t) => (
-                  <SelectItem key={t.value} value={t.value}>
-                    {t.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+          <Champ label={particulier ? 'Profession / activité' : "Secteur d'activité"}>
+            <Input {...texte('secteur')} placeholder={particulier ? 'Commerçant, médecin, artiste…' : 'Télécoms, banque, boissons…'} maxLength={80} />
           </Champ>
-          <Champ label="Secteur d'activité">
-            <Input {...texte('secteur')} placeholder="Télécoms, banque, boissons…" maxLength={80} />
-          </Champ>
-          <Champ label="IFU">
+          <Champ label={particulier ? 'IFU (facultatif)' : 'IFU'}>
             <Input {...texte('ifu')} placeholder="13 chiffres au Bénin" maxLength={30} />
           </Champ>
-          <Champ label="RCCM">
-            <Input {...texte('rccm')} placeholder="RB/COT/…" maxLength={60} />
-          </Champ>
+          {!particulier && (
+            <Champ label="RCCM">
+              <Input {...texte('rccm')} placeholder="RB/COT/…" maxLength={60} />
+            </Champ>
+          )}
         </div>
       </Section>
 
@@ -153,13 +171,13 @@ export function FicheClientFormulaire({
         aide={
           particulier
             ? 'Facultatif pour un particulier (ses coordonnées sont au-dessus) : un proche, un assistant… L’étoile désigne le contact principal.'
-            : `Autant de personnes que nécessaire (${MAX_CONTACTS} au plus) : directeur, chargé de communication, comptable… L'étoile désigne le contact principal.`
+            : `Autant de personnes que nécessaire (${MAX_CONTACTS} au plus) : directeur, chargé de communication, comptable… L'étoile désigne le contact principal. Retirer une personne qui a déjà eu des échanges la garde en « ancien contact » ; pour un départ vers une autre entreprise, utilisez le menu du contact sur la fiche.`
         }
       >
         <div className="space-y-2">
           {value.contacts.length === 0 && <p className="text-xs italic text-muted-foreground">Aucun contact enregistré.</p>}
           {value.contacts.map((c, i) => (
-            <div key={i} className="grid grid-cols-12 items-center gap-2 rounded-lg border bg-white p-2">
+            <div key={c.id ?? `nouveau-${i}`} className="grid grid-cols-12 items-center gap-2 rounded-lg border bg-white p-2">
               <Button
                 type="button"
                 variant="ghost"
@@ -288,7 +306,7 @@ export function ficheDepuisClient(c: Partial<Record<keyof FicheClient, unknown>>
     remarques: t(c.remarques),
     echeancierHabituel: Array.isArray(c.echeancierHabituel) && c.echeancierHabituel.length > 0 ? (c.echeancierHabituel as FicheClient['echeancierHabituel']) : null,
     contacts: Array.isArray(c.contacts)
-      ? (c.contacts as ContactClient[]).map((x) => ({ nom: x.nom, fonction: x.fonction ?? null, telephone: x.telephone ?? null, email: x.email ?? null, principal: !!x.principal }))
+      ? (c.contacts as ContactClient[]).map((x) => ({ id: x.id ?? null, nom: x.nom, fonction: x.fonction ?? null, telephone: x.telephone ?? null, email: x.email ?? null, principal: !!x.principal }))
       : [],
     responsableId: t(c.responsableId),
     origine: (t(c.origine) as OrigineClient | null) ?? null,

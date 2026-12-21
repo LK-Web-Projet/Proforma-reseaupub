@@ -2,7 +2,7 @@ import { getDroits, peut, refusDroit, requirePermission } from "@/lib/authz";
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { messageErreurFiche, schemaModifFicheClient } from '@/lib/ficheClient';
-import { enregistrerFicheClient, INCLURE_CONTACTS, messageRefusFiche } from '@/lib/ficheClientServeur';
+import { enregistrerFicheClient, messageRefusFiche } from '@/lib/ficheClientServeur';
 import { refusClientHorsPortee } from '@/lib/clientPortee';
 import { etapesPermises, etapeProuvee } from '@/lib/crmEtapes';
 import { faitsClient, gestionnaireDuCompte, reglagesCrm } from '@/lib/crmEtapesServeur';
@@ -22,12 +22,19 @@ export async function GET(
   }
   try {
     const { id } = await params;
+    // Parcours d'un contact : d'où il vient (ancienne fiche chez un autre client) et où il est parti.
+    const parcours = {
+      precedent: { select: { id: true, client: { select: { id: true, nom: true } } } },
+      suivant: { select: { id: true, client: { select: { id: true, nom: true } } } },
+      _count: { select: { activites: true } },
+    } as const;
     const client = await prisma.client.findUnique({
       where: { id },
       include: {
-        ...INCLURE_CONTACTS,
+        contacts: { where: { actif: true }, orderBy: { ordre: "asc" }, include: parcours },
         responsable: { select: { id: true, nom: true, prenom: true, email: true, actif: true } },
         createdBy: { select: { nom: true } },
+        etiquettes: { select: { id: true, nom: true, couleur: true }, orderBy: { nom: "asc" } },
         etapesHistorique: { orderBy: { createdAt: "desc" }, take: 100 },
         ficheHistorique: { orderBy: { createdAt: "desc" }, take: 200 },
       },
@@ -38,11 +45,23 @@ export async function GET(
     const horsPortee = await refusClientHorsPortee(droits, id);
     if (horsPortee) return horsPortee;
 
-    const [faits, reglages] = await Promise.all([faitsClient(prisma, id), reglagesCrm(prisma)]);
+    const [faits, reglages, anciensContacts, nbProformas, nbActivites] = await Promise.all([
+      faitsClient(prisma, id),
+      reglagesCrm(prisma),
+      prisma.contactClient.findMany({ where: { clientId: id, actif: false }, orderBy: { quitteLe: "desc" }, include: parcours }),
+      prisma.invoice.count({ where: { clientId: id } }),
+      prisma.activiteCommerciale.count({ where: { clientId: id } }),
+    ]);
     const opts = { faits, seuilFidelisation: reglages.seuilFidelisation, peutReculer: peut(droits, "client.reculerEtape") };
     return NextResponse.json({
       ...client,
+      anciensContacts,
       crm: {
+        nbProformas,
+        nbActivites,
+        peutSupprimer: peut(droits, "client.supprimer") && nbProformas === 0,
+        peutSupprimerContact: peut(droits, "client.supprimerContact"),
+        peutGererEtiquettes: peut(droits, "client.etiquettes"),
         faits,
         etapeProuvee: etapeProuvee(faits, reglages.seuilFidelisation),
         seuilFidelisation: reglages.seuilFidelisation,
@@ -88,7 +107,12 @@ export async function PUT(
 
     const auteur = await auteurDepuisUtilisateur(prisma, droitsAcces.userId);
     const clientMisAJour = await prisma.$transaction((tx) =>
-      enregistrerFicheClient(tx, id, lu.data, { userId: droitsAcces.userId, email: auteur?.email ?? droitsAcces.email, nom: auteur?.nom ?? null })
+      enregistrerFicheClient(tx, id, lu.data, {
+        userId: droitsAcces.userId,
+        email: auteur?.email ?? droitsAcces.email,
+        nom: auteur?.nom ?? null,
+        peutSupprimerContact: peut(droitsAcces, "client.supprimerContact"),
+      })
     );
     return NextResponse.json(clientMisAJour);
   } catch (error) {
@@ -118,14 +142,9 @@ export async function DELETE(
         { status: 409 }
       );
     }
-    // Un suivi commercial (appels, rendez-vous…) se garde aussi : marquer le prospect « Perdu » à la place.
-    const nbActivites = await prisma.activiteCommerciale.count({ where: { clientId: id } });
-    if (nbActivites > 0) {
-      return NextResponse.json(
-        { error: `Ce prospect a ${nbActivites} activité(s) commerciale(s) : il ne peut pas être supprimé. Marquez-le « Perdu » à la place.` },
-        { status: 409 }
-      );
-    }
+    // Sans proforma, le droit « Supprimer un client » suffit : ses activités, contacts et historiques
+    // partent avec lui (l'écran le dit et demande de retaper le nom). Pour garder la trace d'un prospect
+    // abandonné, le marquer « Perdu » plutôt.
     await prisma.client.delete({ where: { id: id } });
     return new NextResponse(null, { status: 204 }); // No Content
   } catch (error) {

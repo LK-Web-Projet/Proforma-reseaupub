@@ -33,7 +33,8 @@ export async function GET() {
             statut: true,
           }
         },
-        contacts: { where: { principal: true }, select: { nom: true, fonction: true, telephone: true } },
+        contacts: { where: { principal: true, actif: true }, select: { nom: true, fonction: true, telephone: true } },
+        etiquettes: { select: { id: true, nom: true, couleur: true } },
       },
       orderBy: {
         nom: 'asc'
@@ -67,6 +68,7 @@ export async function GET() {
         statutDepuis: client.statutDepuis,
         responsable: client.responsable,
         origine: client.origine,
+        etiquettes: client.etiquettes,
         dansPortee: visibles ? visibles.has(client.id) : true,
         stats
       };
@@ -91,6 +93,8 @@ export async function POST(request: Request) {
     // Seuls les champs de la fiche sont acceptés, contrôlés (nom obligatoire, le reste facultatif).
     const lu = schemaFicheClient.safeParse(await request.json().catch(() => null));
     if (!lu.success) return NextResponse.json({ error: messageErreurFiche(lu.error) }, { status: 400 });
+    // Entreprise, institution ou particulier : choisi à la création (la fiche et les rapports en dépendent).
+    if (!lu.data.type) return NextResponse.json({ error: "Indiquez s'il s'agit d'une entreprise, d'une institution ou d'un particulier." }, { status: 400 });
     // Commercial attitré : par défaut celui qui crée la fiche ; un autre demande le droit de réattribuer.
     if (lu.data.responsableId && !peut(droits, "client.reattribuer")) {
       const moi = await gestionnaireDuCompte(prisma, droits);

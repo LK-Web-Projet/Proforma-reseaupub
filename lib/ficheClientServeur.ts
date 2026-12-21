@@ -7,13 +7,16 @@ import { gestionnaireDuCompte, journaliserCreationClient, nomGestionnaire } from
 /** Refus métier lors de l'enregistrement d'une fiche client (doublon de nom ou d'IFU) → 409. */
 export class RefusFicheClient extends Error {}
 
-export const INCLURE_CONTACTS = { contacts: { orderBy: { ordre: "asc" } } } satisfies Prisma.ClientInclude;
+/** Personnes à contacter actuelles (les anciens contacts se lisent à part). */
+export const INCLURE_CONTACTS = { contacts: { where: { actif: true }, orderBy: { ordre: "asc" } } } satisfies Prisma.ClientInclude;
 
 /** Qui enregistre la fiche (historique, créateur, commercial attitré par défaut). */
 export interface TraceFicheClient {
   userId?: string | null;
   email?: string | null;
   nom?: string | null;
+  /** Droit « Supprimer un contact » : un contact retiré sans aucun échange est alors effacé. */
+  peutSupprimerContact?: boolean;
 }
 
 const montant = (n: unknown) => (n === null || n === undefined ? null : Number(n).toLocaleString("fr-FR"));
@@ -45,6 +48,42 @@ async function ficheLisible(
     r.responsable = nomGestionnaire(g);
   }
   return r;
+}
+
+/**
+ * Enregistre la liste des personnes à contacter actuelles : un contact déjà enregistré (même identifiant,
+ * même client) est modifié — les appels et rendez-vous qui le citent le gardent ; un nouveau est créé.
+ * Un contact retiré de la liste devient « ancien contact » (il garde ses échanges) ; il n'est effacé que
+ * s'il n'a aucun échange ni suite chez un autre client, et seulement avec le droit de supprimer un contact.
+ * Les anciens contacts ne sont pas touchés.
+ */
+export async function remplacerContacts(
+  db: Prisma.TransactionClient,
+  clientId: string,
+  contacts: FicheClient["contacts"],
+  opts: { peutSupprimer?: boolean } = {}
+) {
+  const actuels = await db.contactClient.findMany({
+    where: { clientId, actif: true },
+    select: { id: true, _count: { select: { activites: true } }, suivant: { select: { id: true } } },
+  });
+  const existants = new Set(actuels.map((c) => c.id));
+  const gardes = new Set(contacts.map((c) => c.id).filter((id): id is string => !!id && existants.has(id)));
+  const retires = actuels.filter((c) => !gardes.has(c.id));
+  const aEffacer = opts.peutSupprimer ? retires.filter((c) => c._count.activites === 0 && !c.suivant).map((c) => c.id) : [];
+  const aArchiver = retires.map((c) => c.id).filter((id) => !aEffacer.includes(id));
+  if (aEffacer.length > 0) await db.contactClient.deleteMany({ where: { id: { in: aEffacer } } });
+  if (aArchiver.length > 0) {
+    await db.contactClient.updateMany({
+      where: { id: { in: aArchiver } },
+      data: { actif: false, principal: false, quitteLe: new Date(), motifDepart: "Retiré de la fiche" },
+    });
+  }
+  for (const [i, { id, ...c }] of contacts.entries()) {
+    const data = { nom: c.nom, fonction: c.fonction, telephone: c.telephone, email: c.email, principal: c.principal, ordre: i + 1 };
+    if (id && gardes.has(id)) await db.contactClient.update({ where: { id }, data });
+    else await db.contactClient.create({ data: { ...data, clientId } });
+  }
 }
 
 /**
@@ -101,12 +140,7 @@ export async function enregistrerFicheClient(
     await journaliserCreationClient(db, client.id, trace);
   }
 
-  if (contacts !== undefined) {
-    await db.contactClient.deleteMany({ where: { clientId: client.id } });
-    if (contacts.length > 0) {
-      await db.contactClient.createMany({ data: contacts.map((c, i) => ({ ...c, clientId: client.id, ordre: i + 1 })) });
-    }
-  }
+  if (contacts !== undefined) await remplacerContacts(db, client.id, contacts, { peutSupprimer: trace.peutSupprimerContact });
 
   if (avant) {
     const changements = differencesFicheClient(await ficheLisible(db, avant), await ficheLisible(db, fiche));

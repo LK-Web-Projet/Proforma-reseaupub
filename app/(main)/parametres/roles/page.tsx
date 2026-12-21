@@ -76,6 +76,15 @@ const BUDGET_FLAGS: { key: BudgetFlag; label: string; short: string; description
   },
 ];
 
+type CrmLu = { seuilFidelisation: number; delaiRelanceDevis: number; probabilites?: { PROSPECT: number; DISCUSSION: number; DEVIS: number } };
+const crmVersSaisie = (c: CrmLu) => ({
+  seuilFidelisation: String(c.seuilFidelisation),
+  delaiRelanceDevis: String(c.delaiRelanceDevis),
+  PROSPECT: String(c.probabilites?.PROSPECT ?? 10),
+  DISCUSSION: String(c.probabilites?.DISCUSSION ?? 25),
+  DEVIS: String(c.probabilites?.DEVIS ?? 50),
+});
+
 export default function RolesPage() {
   const { peut, charge } = useDroits();
   const [roles, setRoles] = useState<Role[]>([]);
@@ -98,7 +107,7 @@ export default function RolesPage() {
   const [remise, setRemise] = useState({ seuil: "", plafond: "", compterBaissePrix: true });
   const [isSavingRemise, setIsSavingRemise] = useState(false);
   // Suivi commercial : seuil « Fidélisé » et délai de relance d'un devis.
-  const [crm, setCrm] = useState({ seuilFidelisation: "", delaiRelanceDevis: "" });
+  const [crm, setCrm] = useState({ seuilFidelisation: "", delaiRelanceDevis: "", PROSPECT: "", DISCUSSION: "", DEVIS: "" });
   const [isSavingCrm, setIsSavingCrm] = useState(false);
 
   useEffect(() => {
@@ -111,7 +120,7 @@ export default function RolesPage() {
         setPlafondPetite(String(data.plafondPetiteDepense ?? ""));
         setLiasseExigee(data.liasseExigeePourSolde ?? true);
         if (data.delaiRelanceFactureClient) setDelaiRelance(String(data.delaiRelanceFactureClient));
-        if (data.crm) setCrm({ seuilFidelisation: String(data.crm.seuilFidelisation), delaiRelanceDevis: String(data.crm.delaiRelanceDevis) });
+        if (data.crm) setCrm(crmVersSaisie(data.crm));
         if (data.remise) {
           setRemise({ seuil: String(data.remise.seuil), plafond: data.remise.plafond === null ? "" : String(data.remise.plafond), compterBaissePrix: !!data.remise.compterBaissePrix });
         }
@@ -184,6 +193,13 @@ export default function RolesPage() {
   const enregistrerCrm = async () => {
     const seuilFidelisation = Number(crm.seuilFidelisation);
     const delaiRelanceDevis = Number(crm.delaiRelanceDevis);
+    const probabilites = { PROSPECT: Number(crm.PROSPECT), DISCUSSION: Number(crm.DISCUSSION), DEVIS: Number(crm.DEVIS) };
+    if (Object.values(probabilites).some((v) => !Number.isInteger(v) || v < 0 || v > 100)) {
+      return void toast.error("Les probabilités sont des pourcentages entiers, de 0 à 100.");
+    }
+    if (!(probabilites.PROSPECT <= probabilites.DISCUSSION && probabilites.DISCUSSION <= probabilites.DEVIS)) {
+      return void toast.error("Les probabilités doivent monter d'une étape à l'autre : prospect ≤ en discussion ≤ devis.");
+    }
     if (!Number.isInteger(seuilFidelisation) || seuilFidelisation < 2 || seuilFidelisation > 100) {
       return void toast.error("Le seuil « Fidélisé » est un nombre entier de proformas validées, entre 2 et 100.");
     }
@@ -195,11 +211,11 @@ export default function RolesPage() {
       const res = await fetch("/api/budget-config", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ crm: { seuilFidelisation, delaiRelanceDevis } }),
+        body: JSON.stringify({ crm: { seuilFidelisation, delaiRelanceDevis, probabilites } }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : "Erreur lors de l'enregistrement.");
-      setCrm({ seuilFidelisation: String(data.crm.seuilFidelisation), delaiRelanceDevis: String(data.crm.delaiRelanceDevis) });
+      setCrm(crmVersSaisie(data.crm));
       toast.success("Réglages du suivi commercial enregistrés !");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Erreur.");
@@ -585,6 +601,24 @@ export default function RolesPage() {
             <div className="space-y-1">
               <Label htmlFor="crm-relance" className="text-xs">Relance d&apos;un devis sans réponse (jours)</Label>
               <Input id="crm-relance" type="number" min={1} max={90} step={1} value={crm.delaiRelanceDevis} onChange={(e) => setCrm((p) => ({ ...p, delaiRelanceDevis: e.target.value }))} />
+            </div>
+          </div>
+          <div className="max-w-xl space-y-2">
+            <p className="text-xs text-muted-foreground">
+              Chances de signer, par étape (prévision pondérée du pipeline et des rapports) : le potentiel d&apos;un prospect ou d&apos;un client en
+              discussion, et le montant des devis en attente, sont multipliés par ce pourcentage.
+            </p>
+            <div className="grid grid-cols-3 gap-4">
+              {([
+                ["PROSPECT", "Prospect (%)"],
+                ["DISCUSSION", "En discussion (%)"],
+                ["DEVIS", "Devis envoyé (%)"],
+              ] as const).map(([cle, libelle]) => (
+                <div key={cle} className="space-y-1">
+                  <Label htmlFor={`crm-proba-${cle}`} className="text-xs">{libelle}</Label>
+                  <Input id={`crm-proba-${cle}`} type="number" min={0} max={100} step={1} value={crm[cle]} onChange={(e) => setCrm((p) => ({ ...p, [cle]: e.target.value }))} />
+                </div>
+              ))}
             </div>
           </div>
           <Button onClick={enregistrerCrm} loading={isSavingCrm} disabled={isSavingCrm}>

@@ -33,6 +33,11 @@ import {
   Eye,
   Search,
   BookOpen,
+  ListTodo,
+  Columns3,
+  CalendarDays,
+  TrendingUp,
+  FileSpreadsheet,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -84,9 +89,35 @@ const facture = [
 // Menu client.
 const client = [
   {
-    title: "Clients",
+    title: "Clients et prospects",
     url: "/client",
     icon: Calendar,
+  },
+  {
+    title: "Ma journée",
+    url: "/client/journee",
+    icon: ListTodo,
+  },
+  {
+    title: "Pipeline",
+    url: "/client/pipeline",
+    icon: Columns3,
+  },
+  {
+    title: "Agenda",
+    url: "/client/agenda",
+    icon: CalendarDays,
+  },
+  {
+    title: "Rapports commerciaux",
+    url: "/client/rapports",
+    icon: TrendingUp,
+  },
+  {
+    title: "Importer des prospects",
+    url: "/client/import",
+    icon: FileSpreadsheet,
+    droit: "client.importer",
   },
 ];
 const Commercial = [

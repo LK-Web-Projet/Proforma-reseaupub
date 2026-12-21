@@ -226,7 +226,29 @@ export const MODULES_DROITS: ModuleDroits[] = [
         description: "Revenir à une étape précédente, quand les proformas ne la prouvent plus.",
       },
       { key: "client.reattribuer", label: "Changer le commercial attitré" },
-      { key: "client.supprimer", label: "Supprimer un client", description: "Seulement s'il n'a aucune proforma." },
+      {
+        key: "client.activites",
+        label: "Noter et planifier les activités",
+        description: "Appels, rendez-vous, relances, notes ; « Ma journée » et le pipeline. Chacun modifie les siennes (créées ou assignées), sauf « Voir tous les clients ».",
+      },
+      {
+        key: "client.rapportsEquipe",
+        label: "Voir les rapports de toute l'équipe",
+        description: "Sinon, la page Rapports ne montre que ses propres chiffres.",
+      },
+      { key: "client.objectifs", label: "Fixer les objectifs des commerciaux" },
+      { key: "client.importer", label: "Importer des prospects (Excel)" },
+      { key: "client.etiquettes", label: "Créer et gérer les étiquettes", description: "Poser une étiquette existante sur un client relève de « Modifier un client »." },
+      {
+        key: "client.supprimer",
+        label: "Supprimer un client ou un prospect",
+        description: "Seulement s'il n'a aucune proforma ; ses activités et contacts sont supprimés avec lui.",
+      },
+      {
+        key: "client.supprimerContact",
+        label: "Supprimer un contact",
+        description: "Effacer pour de bon (erreur de saisie). Sinon, un contact qui part devient « ancien contact » et garde ses échanges.",
+      },
     ],
   },
   {
@@ -502,6 +524,11 @@ export function permissionsAvantGrille(pages: string[], flags: Record<RoleFlag, 
           break;
         // Miroir de la reprise de la migration 20261221100000_crm_etapes_client.
         case "client.reculerEtape":
+        // Miroir de la reprise de la migration 20261222100000_crm_pilotage.
+        case "client.rapportsEquipe":
+        case "client.objectifs":
+        case "client.importer":
+        case "client.etiquettes":
           if (set.has("client") && flags.canManageUsers) cles.push(a.key);
           break;
         default:

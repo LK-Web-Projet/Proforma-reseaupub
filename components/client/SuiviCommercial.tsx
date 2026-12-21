@@ -1,7 +1,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { AlertCircle, ArrowRight, Check, History, RotateCcw, TrendingDown, Undo2, UserRound, Zap } from 'lucide-react';
+import Link from 'next/link';
+import { AlertCircle, ArrowRight, Check, FileText, History, RotateCcw, TrendingDown, Undo2, UserRound, Zap } from 'lucide-react';
+import { IconeActivite, type Activite } from '@/components/crm/Activites';
+import { LIBELLES_RESULTAT } from '@/lib/crmActivites';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -132,7 +135,7 @@ export function FilAriane({
 }
 
 /** Libellé du bouton pour aller vers `cible` depuis `actuelle`. */
-function libelleAction(actuelle: EtapeClient, cible: EtapeClient): string {
+export function libelleAction(actuelle: EtapeClient, cible: EtapeClient): string {
   if (cible === 'PERDU') return 'Marquer perdu';
   if (actuelle === 'PERDU') return cible === 'DISCUSSION' ? 'Reprendre' : `Reprendre en « ${LIBELLES_ETAPE[cible]} »`;
   if (rangEtape(cible) < rangEtape(actuelle)) return `Revenir à « ${LIBELLES_ETAPE[cible]} »`;
@@ -198,7 +201,8 @@ export function ActionsEtape({
   );
 }
 
-function ChangementEtapeDialog({
+/** Fenêtre de changement d'étape (motif de perte, raison d'un recul) ; `cible` null = fermée. */
+export function ChangementEtapeDialog({
   clientId,
   actuelle,
   cible,
@@ -330,16 +334,41 @@ function ChangementEtapeDialog({
   );
 }
 
+/** Proforma telle qu'affichée dans le fil (création). */
+export interface ProformaFil {
+  id: string;
+  numero: string;
+  objet: string;
+  dateCreation: string;
+  statut: string;
+}
+
 type Evenement =
   | { genre: 'etape'; date: string; h: EtapeHistorique }
-  | { genre: 'fiche'; date: string; lignes: FicheHistorique[] };
+  | { genre: 'fiche'; date: string; lignes: FicheHistorique[] }
+  | { genre: 'activite'; date: string; a: Activite }
+  | { genre: 'proforma'; date: string; p: ProformaFil };
+
+type Filtre = 'tout' | 'activites' | 'suivi';
 
 /**
- * Historique du client : changements d'étape et modifications de la fiche, du plus récent au plus ancien.
- * Les champs modifiés en même temps (même auteur, même minute, même source) sont regroupés.
+ * Fil d'activité du client, du plus récent au plus ancien : activités faites ou annulées (appels,
+ * rendez-vous, notes…), changements d'étape, proformas créées, modifications de la fiche. Les champs
+ * modifiés en même temps (même auteur, même minute, même source) sont regroupés.
  */
-export function HistoriqueClient({ etapes, fiche }: { etapes: EtapeHistorique[]; fiche: FicheHistorique[] }) {
+export function HistoriqueClient({
+  etapes,
+  fiche,
+  activites = [],
+  proformas = [],
+}: {
+  etapes: EtapeHistorique[];
+  fiche: FicheHistorique[];
+  activites?: Activite[];
+  proformas?: ProformaFil[];
+}) {
   const [tout, setTout] = useState(false);
+  const [filtre, setFiltre] = useState<Filtre>('tout');
   const groupes: Evenement[] = [];
   for (const l of fiche) {
     const cle = `${l.createdAt.slice(0, 16)}|${l.auteurEmail ?? ''}|${l.source}|${l.reference ?? ''}`;
@@ -353,17 +382,46 @@ export function HistoriqueClient({ etapes, fiche }: { etapes: EtapeHistorique[];
     }
     groupes.push({ genre: 'fiche', date: l.createdAt, lignes: [l] });
   }
-  const evenements: Evenement[] = [...etapes.map((h) => ({ genre: 'etape' as const, date: h.createdAt, h })), ...groupes].sort(
-    (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
-  );
-  const affiches = tout ? evenements : evenements.slice(0, 8);
+  const faites: Evenement[] = activites
+    .filter((a) => a.statut !== 'PLANIFIEE')
+    .map((a) => ({ genre: 'activite' as const, date: a.statut === 'FAITE' ? a.dateDebut : a.faiteLe ?? a.createdAt, a }));
+  const tous: Evenement[] = [
+    ...faites,
+    ...proformas.map((p) => ({ genre: 'proforma' as const, date: p.dateCreation, p })),
+    ...etapes.map((h) => ({ genre: 'etape' as const, date: h.createdAt, h })),
+    ...groupes,
+  ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  const evenements = tous.filter((ev) => filtre === 'tout' || (filtre === 'activites' ? ev.genre === 'activite' : ev.genre !== 'activite'));
+  const affiches = tout ? evenements : evenements.slice(0, 10);
 
   return (
     <Card className="shadow-sm">
       <CardHeader className="pb-3">
-        <CardTitle className="flex items-center gap-2 text-base">
-          <History className="h-4 w-4 text-primary" /> Historique du suivi
-        </CardTitle>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <History className="h-4 w-4 text-primary" /> Fil d&apos;activité
+          </CardTitle>
+          <div className="inline-flex rounded-md border p-0.5 text-[11px]" role="radiogroup" aria-label="Filtrer le fil">
+            {(
+              [
+                ['tout', 'Tout'],
+                ['activites', 'Échanges'],
+                ['suivi', 'Étapes et fiche'],
+              ] as const
+            ).map(([v, l]) => (
+              <button
+                key={v}
+                type="button"
+                role="radio"
+                aria-checked={filtre === v}
+                onClick={() => setFiltre(v)}
+                className={cn('rounded px-2 py-0.5 font-medium', filtre === v ? 'bg-primary text-primary-foreground' : 'text-muted-foreground')}
+              >
+                {l}
+              </button>
+            ))}
+          </div>
+        </div>
       </CardHeader>
       <CardContent>
         {evenements.length === 0 ? (
@@ -371,7 +429,40 @@ export function HistoriqueClient({ etapes, fiche }: { etapes: EtapeHistorique[];
         ) : (
           <ol className="relative space-y-4 border-l pl-5">
             {affiches.map((ev) =>
-              ev.genre === 'etape' ? (
+              ev.genre === 'activite' ? (
+                <li key={`a-${ev.a.id}`} className="relative">
+                  <span className={cn('absolute -left-[31px] top-0 ring-4 ring-white rounded-full', ev.a.statut === 'ANNULEE' && 'opacity-50')}>
+                    <IconeActivite type={ev.a.type} className="h-6 w-6" />
+                  </span>
+                  <p className={cn('text-sm font-medium text-slate-800', ev.a.statut === 'ANNULEE' && 'text-muted-foreground line-through')}>
+                    {ev.a.objet}
+                    {ev.a.resultat && (
+                      <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700">{LIBELLES_RESULTAT[ev.a.resultat]}</span>
+                    )}
+                    {ev.a.statut === 'ANNULEE' && <span className="ml-1.5 text-[10px] font-normal no-underline">(annulée)</span>}
+                  </p>
+                  {ev.a.compteRendu && <p className="mt-0.5 whitespace-pre-line text-xs text-slate-700">{ev.a.compteRendu}</p>}
+                  <p className="text-[11px] text-muted-foreground">
+                    {jourHeure(ev.date)} · {ev.a.assigne?.nom ?? ev.a.createdBy?.nom ?? (ev.a.automatique ? 'automatique' : 'auteur inconnu')}
+                    {ev.a.contact ? ` · avec ${ev.a.contact.nom}` : ''}
+                    {ev.a.invoice ? ` · ${ev.a.invoice.numero}` : ''}
+                  </p>
+                </li>
+              ) : ev.genre === 'proforma' ? (
+                <li key={`p-${ev.p.id}`} className="relative">
+                  <span className="absolute -left-[27px] top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-blue-100 text-blue-700 ring-4 ring-white">
+                    <FileText className="h-2.5 w-2.5" />
+                  </span>
+                  <p className="text-sm">
+                    Proforma{' '}
+                    <Link href={`/facture/${ev.p.id}`} className="font-medium text-primary hover:underline">
+                      {ev.p.numero}
+                    </Link>{' '}
+                    créée — {ev.p.objet}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">{jourHeure(ev.date)}</p>
+                </li>
+              ) : ev.genre === 'etape' ? (
                 <li key={`e-${ev.h.id}`} className="relative">
                   <span className={cn('absolute -left-[27px] top-0.5 flex h-4 w-4 items-center justify-center rounded-full ring-4 ring-white', COULEURS_ETAPE[ev.h.nouvelle].actif)}>
                     {ev.h.automatique ? <Zap className="h-2.5 w-2.5" /> : <UserRound className="h-2.5 w-2.5" />}
@@ -413,7 +504,7 @@ export function HistoriqueClient({ etapes, fiche }: { etapes: EtapeHistorique[];
             )}
           </ol>
         )}
-        {evenements.length > 8 && (
+        {evenements.length > 10 && (
           <Button variant="ghost" size="sm" className="mt-3 h-7 text-xs" onClick={() => setTout(!tout)}>
             {tout ? 'Voir moins' : `Voir tout (${evenements.length})`}
           </Button>

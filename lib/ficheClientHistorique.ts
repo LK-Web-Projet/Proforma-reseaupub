@@ -23,6 +23,8 @@ export const CHAMPS_FICHE_CLIENT = {
   origine: "Origine",
   potentiel: "Potentiel estimé",
   besoin: "Besoin",
+  contact: "Contact",
+  etiquettes: "Étiquettes",
 } as const;
 
 export type ChampFicheClient = keyof typeof CHAMPS_FICHE_CLIENT;
@@ -31,6 +33,7 @@ export const SOURCES_FICHE_CLIENT = {
   SAISIE: "Modification à la main",
   FACTURE: "D'après une facture normalisée",
   PROFORMA: "D'après une proforma",
+  IMPORT: "Import Excel",
 } as const;
 
 export type SourceFicheClient = keyof typeof SOURCES_FICHE_CLIENT;
