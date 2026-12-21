@@ -133,7 +133,8 @@ Aujourd'hui, elle est faite ailleurs, puis jointe en fichier. La date d'émissio
 |---|---|---|
 | Comparer commande, livraison et facture | Très proche : pièces exigées, montant égal au bon | Accepter un écart expliqué, et la livraison partielle |
 | Facture détaillée | Un seul montant | HT, TVA, AIB retenu, net à payer |
-| Fiche prestataire | Pas d'IFU ni de compte bancaire en champ | IFU, RCCM, banque, numéro Mobile Money ; tout changement de compte validé par une 2e personne |
+| Fiche prestataire | Pas d'IFU ni de compte bancaire en champ | IFU, RCCM, banque, numéro Mobile Money ; tout changement de compte validé par une 2e personne. **IFU fait (20/12/2026)** : champ IFU sur la fiche (unique) ; à chaque facture normalisée lue, la fiche client ou prestataire est proposée à la mise à jour (IFU, téléphone, adresse, e-mail ; remplacement d'une valeur réservé au droit de modifier la fiche) ; reste RCCM, banque, Mobile Money et double validation |
+| Saisie de la facture prestataire | À la main | **Fait (20/12/2026)** : la facture normalisée déposée est lue (référence, date, total, AIB déjà payé, prestataire et IFU) ; refus si elle n'est pas au nom de l'entreprise, si elle est déjà enregistrée ou si le montant ne correspond pas au bon ; prestataire reconnu par son IFU, sinon noms ressemblants proposés ou fiche préremplie à créer ; bon de commande du même montant proposé d'office ; référence, date et montant verrouillés. Scan ou photo : saisie à la main |
 | Comparer plusieurs offres | Non | Demande de prix au-delà d'un seuil |
 | Corriger un bon validé | Répartition figée | Répartition modifiable tant que rien n'est payé |
 

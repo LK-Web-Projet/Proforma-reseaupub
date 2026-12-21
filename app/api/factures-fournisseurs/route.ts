@@ -3,11 +3,14 @@ import prisma from "@/lib/prisma";
 import { Prisma, StatutFactureFournisseur } from "@prisma/client";
 import { auth } from "@clerk/nextjs/server";
 import { saveFactureFournisseurPieceJointe, describeFsError } from "@/lib/uploadFactureFournisseur";
-import { safeCreatedById, requireAnyPage, requirePermission } from "@/lib/authz";
+import { peut, safeCreatedById, requireAnyPage, requirePermission } from "@/lib/authz";
+import { lireChampsFiche } from "@/lib/miseAJourFiche";
+import { appliquerFiche } from "@/lib/miseAJourFicheServeur";
 import { exigeBonDeCommande } from "@/lib/typeFournisseur";
 import { refusCommandeFacture, refusLigneBudgetFacture, refusMontantFactureCommande } from "@/lib/commandeFournisseurSuivi";
 import { etatEcheance } from "@/lib/retardPaiement";
 import { getDelaisPaiement } from "@/lib/retardPaiementServeur";
+import { lireFacturePrestataire, type ResultatLecturePrestataire } from "@/lib/factureNormaliseeServeur";
 
 // GET /api/factures-fournisseurs - Récupérer toutes les factures fournisseurs
 export async function GET(req: NextRequest) {
@@ -120,15 +123,36 @@ export async function POST(req: NextRequest) {
     const formData = await req.formData();
 
     const file = formData.get("pieceJointe") as File | null;
-    const reference = formData.get("reference") as string | null;
-    const montant = formData.get("montant") as string | null;
-    const date = formData.get("date") as string | null;
+    let reference = formData.get("reference") as string | null;
+    let montant = formData.get("montant") as string | null;
+    let date = formData.get("date") as string | null;
     const fournisseurId = formData.get("fournisseurId") as string | null;
     const statusValue = formData.get("status");
     // Bon de commande réglé par cette facture (facultatif) : il doit être du même prestataire.
     const commandeId = (formData.get("commandeId") as string | null) || null;
     // Prestataire interne / externe : rattachement direct (facultatif) à une ligne de budget.
     const ligneBudgetId = (formData.get("ligneBudgetId") as string | null) || null;
+
+    // Facture lue dans le PDF (e-MECeF) : contrôles refaits (au nom de l'entreprise, doublon, IFU du
+    // prestataire, montant du bon) ; référence et date du document ; montant = celui du bon (facture
+    // d'un bon), sinon le total du document. Scan ou photo : saisie à la main, comme avant.
+    let lu: ResultatLecturePrestataire | null = null;
+    if (file && file.size > 0) {
+      const r = await lireFacturePrestataire({ octets: new Uint8Array(await file.arrayBuffer()), nom: file.name, type: file.type }, { fournisseurId, commandeId, peutModifierFournisseur: peut(droitsAcces, "fournisseurs.modifier") });
+      if (r.lisible && r.lecture) {
+        const refus = r.controles.find((c) => c.niveau === "BLOQUANT");
+        if (refus) return NextResponse.json({ message: refus.message }, { status: 400 });
+        lu = r;
+        reference = r.lecture.reference ?? reference;
+        date = r.lecture.dateEmission ?? date;
+        if (commandeId) {
+          const bon = await prisma.commandeFournisseur.findUnique({ where: { id: commandeId }, select: { montantNet: true } });
+          if (bon) montant = String(Number(bon.montantNet));
+        } else if (r.lecture.total !== null) {
+          montant = String(r.lecture.total);
+        }
+      }
+    }
 
     const status =
       typeof statusValue === "string"
@@ -237,8 +261,23 @@ export async function POST(req: NextRequest) {
         createdById,
         commandeId,
         ligneBudgetId,
+        ...(lu?.lecture
+          ? {
+              lueAutomatiquement: true,
+              codeMecef: lu.lecture.codeMecef,
+              totalDocument: lu.lecture.total,
+              aibPayeEnLigne: lu.lecture.aibPaye,
+            }
+          : {}),
       },
     });
+    // Fiche du prestataire complétée d'après la facture (IFU, téléphone, adresse, e-mail cochés à
+    // l'écran ; proposition recalculée ici : un champ vide se complète, une valeur ne se remplace
+    // qu'avec le droit « Modifier un prestataire »).
+    if (lu?.ficheFournisseur) {
+      const auteurFiche = await prisma.user.findUnique({ where: { id: droitsAcces.userId }, select: { nom: true } }).catch(() => null);
+      await appliquerFiche(lu.ficheFournisseur, lireChampsFiche(formData.get("majFiche")), { reference, auteurEmail: droitsAcces.email, auteurNom: auteurFiche?.nom ?? null });
+    }
 
     return NextResponse.json(newFacture, { status: 201 });
   } catch (error) {

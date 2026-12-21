@@ -36,6 +36,7 @@ import { BoutonRetardPaiement, EcheanceFacture, classeLigneRetard } from "@/comp
 import type { EtatEcheance } from "@/lib/retardPaiement";
 import { useDroits } from "@/components/DroitsProvider";
 import { PrestataireDepartementCard, type HistoriqueDepartementEntree } from "@/components/fournisseurs/PrestataireDepartementCard";
+import { FicheHistoriqueCard, type FicheHistoriqueEntree } from "@/components/fournisseurs/FicheHistoriqueCard";
 
 interface StatutHistoriqueEntry {
   id: string;
@@ -53,6 +54,7 @@ interface FournisseurDetails extends Fournisseur {
   posteDepartement: string | null;
   departement: { id: string; nom: string; code: string | null; actif: boolean } | null;
   departementHistorique: HistoriqueDepartementEntree[];
+  ficheHistorique?: FicheHistoriqueEntree[];
 }
 
 export default function FournisseurDetailsPage() {
@@ -138,6 +140,8 @@ export default function FournisseurDetailsPage() {
         <span>Début de contrat : {fournisseur.dateDebutContrat ? format(new Date(fournisseur.dateDebutContrat), "dd/MM/yyyy") : "—"}</span>
         <span>Fin de contrat : {fournisseur.dateFinContrat ? format(new Date(fournisseur.dateFinContrat), "dd/MM/yyyy") : "—"}</span>
       </div>
+
+      <FicheHistoriqueCard prestataire={fournisseur} historique={fournisseur.ficheHistorique ?? []} />
 
       <PrestataireDepartementCard prestataire={fournisseur} onChange={fetchFournisseurDetails} />
 

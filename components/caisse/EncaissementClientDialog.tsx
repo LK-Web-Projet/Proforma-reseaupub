@@ -14,6 +14,7 @@ import { moyensProposes } from '@/lib/moyensPaiement';
 import { useMoyensPaiement } from '@/lib/useMoyensPaiement';
 import { versFcfa } from '@/lib/devises';
 import { LectureFactureApercu, lectureBloquante, lireFactureNormalisee, type ResultatLecture } from '@/components/proforma/LectureFactureNormalisee';
+import { champsFicheAEnvoyer, useChoixFiche } from '@/components/MiseAJourFicheChoix';
 import {
   erreurNatureEncaissement,
   NATURE_ENCAISSEMENT_LABELS,
@@ -101,6 +102,8 @@ export function EncaissementClientDialog({
   const [lectureEnCours, setLectureEnCours] = useState(false);
   // Proforma à laquelle la lecture a été comparée (relue si l'on en choisit une autre).
   const [lectureCible, setLectureCible] = useState<string | null>(null);
+  // Fiche du client à compléter d'après la facture (cases cochées).
+  const [choixFiche, setChoixFiche] = useChoixFiche(lecture?.ficheClient);
   const [infoLecture, setInfoLecture] = useState<string | null>(null);
   const { moyens, charge: moyensCharges, caisses: caissesDuMoyen } = useMoyensPaiement();
 
@@ -285,7 +288,10 @@ export function EncaissementClientDialog({
             }),
       })
     );
-    if (modeFacture === 'NOUVELLE' && factureFile) data.append('factureFile', factureFile);
+    if (modeFacture === 'NOUVELLE' && factureFile) {
+      data.append('factureFile', factureFile);
+      data.append('majFiche', champsFicheAEnvoyer(lecture?.ficheClient, choixFiche));
+    }
     preuves.forEach((f) => data.append('files', f));
 
     setEnvoi(true);
@@ -324,7 +330,7 @@ export function EncaissementClientDialog({
               </Label>
               <Input id="enc-fact-depot" type="file" accept=".pdf,image/*" onChange={(e) => choisirFichierFacture(e.target.files?.[0] ?? null)} />
               <p className="text-xs text-muted-foreground">La proforma, le montant, la date d&apos;émission et le moyen de paiement se remplissent seuls. Sinon, choisissez la proforma ci-dessous.</p>
-              <LectureFactureApercu resultat={lecture} enCours={lectureEnCours} />
+              <LectureFactureApercu resultat={lecture} enCours={lectureEnCours} fiche={lecture?.ficheClient} choixFiche={choixFiche} onChoixFiche={setChoixFiche} />
             </div>
           )}
           {infoLecture && <p className="rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800">{infoLecture}</p>}
@@ -400,7 +406,7 @@ export function EncaissementClientDialog({
                       <Input id="enc-fact-file" type="file" accept=".pdf,image/*" onChange={(e) => choisirFichierFacture(e.target.files?.[0] ?? null)} />
                     </div>
                     <div className="sm:col-span-2 md:col-span-3">
-                      <LectureFactureApercu resultat={lecture} enCours={lectureEnCours} />
+                      <LectureFactureApercu resultat={lecture} enCours={lectureEnCours} fiche={lecture?.ficheClient} choixFiche={choixFiche} onChoixFiche={setChoixFiche} />
                     </div>
                     <div className="space-y-1">
                       <Label htmlFor="enc-fact-num">N° de facture *</Label>

@@ -16,7 +16,9 @@ import { ENCAISSEMENT_ACTIF, verrouillerProforma } from "@/lib/annulationEcritur
 import { safeCreatedById } from "@/lib/authz";
 import { sendProformaPaiementNotification } from "@/lib/email/proformaPaiement";
 import { requireCaisseUser } from "@/lib/budgetAuth";
-import { requirePermission } from "@/lib/authz";
+import { peut, requirePermission } from "@/lib/authz";
+import { lireChampsFiche } from "@/lib/miseAJourFiche";
+import { completerFicheClient } from "@/lib/miseAJourFicheServeur";
 import { proformaDansPortee } from "@/lib/proformaPortee";
 import { auteurDepuisUtilisateur, journaliserProforma } from "@/lib/proformaHistoriqueServeur";
 import { fcfa, libelleStatutProforma } from "@/lib/proformaHistorique";
@@ -117,6 +119,7 @@ export async function POST(
     // Une dépense imputée à une proforma est une sortie de caisse hors budget : même droit que la
     // saisie directe au journal (les encaissements clients restent ouverts comme avant).
     let auteur = { email: "inconnu", name: null as string | null };
+    let peutModifierClient = false;
     if (type === "PAIEMENT") {
       // Encaissement d'une recette client : droit « Enregistrer un encaissement » (page Proforma),
       // sur une proforma de sa portée.
@@ -126,6 +129,7 @@ export async function POST(
         return NextResponse.json({ error: "Cette proforma n'est pas dans votre portée (vous ne voyez que les vôtres)." }, { status: 403 });
       }
       auteur = { email: droits.email, name: null };
+      peutModifierClient = peut(droits, "client.modifier");
     }
     if (type === "DEPENSE") {
       const caisseCaps = await requireCaisseUser();
@@ -200,6 +204,7 @@ export async function POST(
     // Encaissement : nature contrôlée, et facture normalisée obligatoire (déjà jointe, ou jointe ici).
     let nouvelleFacture: { fichier: { url: string; fileName: string; fileType: string }; champs: ChampsDocument & Partial<FactureDeposee["extra"]> } | null = null;
     let factureExistante: { id: string; numeroFacture: string | null; fileName: string | null } | null = null;
+    let ficheClient: FactureDeposee["ficheClient"] = null;
     if (type === "PAIEMENT") {
       const reste = parseFloat(invoice.resteAPayer.toString());
       const erreurNature = erreurNatureEncaissement(natureEncaissement, montantDecimal, reste, invoice._count.paiements > 0);
@@ -216,8 +221,9 @@ export async function POST(
         // Encaissement qui solde la proforma : la facture n'a plus de délai de relance.
         const soldee = montantDecimal >= reste - TOLERANCE_ENCAISSEMENT;
         // Lue dans le PDF : émetteur contrôlé, doublon refusé, numéro / montant / date pris du document.
-        const depot = await preparerFactureDeposee(factureFile, invoiceId, (champsFacture ?? {}) as Record<string, unknown>);
+        const depot = await preparerFactureDeposee(factureFile, invoiceId, (champsFacture ?? {}) as Record<string, unknown>, { peutModifierClient });
         if ("erreur" in depot) return NextResponse.json({ error: depot.erreur }, { status: 400 });
+        ficheClient = depot.ficheClient;
         const champs = depot.documentExistantId
           ? null
           : validerChampsDocument("FACTURE_NORMALISEE", depot.brut, config.delaiRelanceFactureClient, { soldee });
@@ -458,6 +464,9 @@ export async function POST(
         });
       }
     }
+
+    // Fiche du client complétée d'après la facture (champs cochés à l'écran, recontrôlés ici).
+    if (ficheClient) await completerFicheClient(invoiceId, ficheClient, lireChampsFiche(formData.get("majFiche")), { email: auteur.email, nom: auteur.name });
 
     return NextResponse.json(result.updatedInvoice, { status: 201 });
   } catch (error) {

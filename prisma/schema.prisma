@@ -130,15 +130,15 @@ model Client {
 
 // Personnes à contacter chez un client ; au plus une est le contact principal.
 model ContactClient {
-  id        String   @id @default(uuid())
+  id        String  @id @default(uuid())
   clientId  String
-  ordre     Int      @default(0)
+  ordre     Int     @default(0)
   nom       String
   fonction  String?
   telephone String?
   email     String?
-  principal Boolean  @default(false)
-  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  principal Boolean @default(false)
+  client    Client  @relation(fields: [clientId], references: [id], onDelete: Cascade)
 
   @@index([clientId, ordre])
 }
@@ -253,19 +253,19 @@ model Invoice {
 /// pourcentage du total TTC (somme = 100). Les encaissements remplissent les tranches dans l'ordre
 /// (lib/echeancier.ts) ; une tranche dont l'échéance est passée sans être payée est « en retard ».
 model EcheanceProforma {
-  id                String        @id @default(uuid())
-  invoiceId         String
-  ordre             Int
-  libelle           String
-  pourcentage       Decimal       @db.Decimal(5, 2)
-  type              TypeEcheance
+  id              String       @id @default(uuid())
+  invoiceId       String
+  ordre           Int
+  libelle         String
+  pourcentage     Decimal      @db.Decimal(5, 2)
+  type            TypeEcheance
   // Jours après la validation ou après la fin de prestation (selon le type).
-  jours             Int           @default(0)
+  jours           Int          @default(0)
   // Date fixe (minuit UTC du jour), pour le type DATE_FIXE.
-  dateFixe          DateTime?
+  dateFixe        DateTime?
   // Retard déjà signalé dans l'alerte du matin (une seule fois par tranche).
-  retardNotifieAt   DateTime?
-  invoice           Invoice       @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  retardNotifieAt DateTime?
+  invoice         Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
 
   @@index([invoiceId, ordre])
 }
@@ -305,35 +305,35 @@ enum TypeDocumentProforma {
 // sorte possibles (ex. facture d'acompte puis de solde). Les fichiers restent rangés par sorte dans
 // public/Upload/Bon|Facture|Attestation|Autre/<numéro de proforma>/ ; `url` est l'adresse publique.
 model DocumentProforma {
-  id                String               @id @default(uuid())
-  invoiceId         String
-  type              TypeDocumentProforma
-  url               String
-  fileName          String?
-  fileType          String?
+  id                 String               @id @default(uuid())
+  invoiceId          String
+  type               TypeDocumentProforma
+  url                String
+  fileName           String?
+  fileType           String?
   // Précision libre (ex. « Acompte 50 % », « Solde »).
-  precision         String?
+  precision          String?
   // Facture normalisée : numéro, montant facturé, date d'émission, date d'envoi au client et délai
   // de relance (jours). Échéance = date d'envoi + délai ; au-delà, s'il reste à encaisser : « à
   // réclamer » (rouge, notification une seule fois : relanceNotifieeAt).
-  numeroFacture     String?
-  montant           Decimal?             @db.Decimal(14, 2)
-  dateEmission      DateTime?
-  dateEnvoiClient   DateTime?
-  delaiRelanceJours Int?
-  relanceNotifieeAt DateTime?
+  numeroFacture      String?
+  montant            Decimal?             @db.Decimal(14, 2)
+  dateEmission       DateTime?
+  dateEnvoiClient    DateTime?
+  delaiRelanceJours  Int?
+  relanceNotifieeAt  DateTime?
   // Lecture automatique du PDF (lib/factureNormalisee.ts) : numéro, montant et date d'émission viennent
   // alors du document et ne se modifient plus ; code MECeF et avertissements du dépôt gardés.
-  lueAutomatiquement Boolean             @default(false)
-  codeMecef         String?
-  controlesLecture  Json?
-  ajouteParEmail    String?
-  ajouteParNom      String?
-  createdAt         DateTime             @default(now())
-  updatedAt         DateTime             @updatedAt
-  invoice           Invoice              @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  lueAutomatiquement Boolean              @default(false)
+  codeMecef          String?
+  controlesLecture   Json?
+  ajouteParEmail     String?
+  ajouteParNom       String?
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  invoice            Invoice              @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
   // Encaissements couverts par cette facture normalisée (une facture peut en couvrir plusieurs).
-  encaissements     Paiement[]           @relation("EncaissementFacture")
+  encaissements      Paiement[]           @relation("EncaissementFacture")
 
   @@index([invoiceId, type])
   @@index([numeroFacture])
@@ -548,6 +548,8 @@ model Fournisseur {
   nom                   String?
   prenom                String?
   entreprise            String                             @unique
+  // IFU (13 chiffres) : sert à reconnaître le prestataire sur ses factures normalisées (lib/factureNormalisee.ts).
+  ifu                   String?                            @unique
   contact               String
   domaineActivite       String
   adresse               String
@@ -570,8 +572,29 @@ model Fournisseur {
   departement           Departement?                       @relation(fields: [departementId], references: [id])
   posteDepartement      String?
   departementHistorique FournisseurDepartementHistorique[]
+  // Chaque modification de la fiche (saisie, ou mise à jour d'après une facture normalisée lue).
+  ficheHistorique       FournisseurFicheHistorique[]
 
   @@index([departementId])
+}
+
+// Historique de la fiche d'un prestataire : un champ par ligne (ancienne → nouvelle valeur), avec la
+// source (SAISIE à la main, FACTURE lue — référence de la facture —, CREATION de la fiche) et l'auteur.
+// Statut actif/inactif et département ont leurs propres historiques.
+model FournisseurFicheHistorique {
+  id             String      @id @default(uuid())
+  fournisseurId  String
+  champ          String
+  ancienneValeur String?
+  nouvelleValeur String?
+  source         String
+  reference      String?
+  auteurEmail    String?
+  auteurNom      String?
+  createdAt      DateTime    @default(now())
+  fournisseur    Fournisseur @relation(fields: [fournisseurId], references: [id], onDelete: Cascade)
+
+  @@index([fournisseurId, createdAt])
 }
 
 // Départements (services) de l'entreprise : chaque ligne de budget est rattachée à un département,
@@ -685,9 +708,16 @@ model FactureFournisseur {
   // seule, ou campagne sans budget) : l'écriture de caisse qui l'a payée. Protège son statut.
   paiementCaisseId        Int?                                 @unique
   paiementCaisse          CashJournal?                         @relation("FacturePaiementCaisse", fields: [paiementCaisseId], references: [id])
+  // Lecture automatique du PDF e-MECeF : référence et date viennent du document (non modifiables) ;
+  // total du document (TTC) et AIB que le prestataire a déjà payé en ligne, gardés pour contrôle.
+  lueAutomatiquement      Boolean                              @default(false)
+  codeMecef               String?
+  totalDocument           Decimal?                             @db.Decimal(14, 2)
+  aibPayeEnLigne          Decimal?                             @db.Decimal(14, 2)
 
   // Deux prestataires peuvent avoir le même numéro de facture ; le même prestataire, non.
   @@unique([fournisseurId, reference])
+  @@index([reference])
 }
 
 // Changements de statut faits à la main sur une facture de prestataire (marquée payée hors

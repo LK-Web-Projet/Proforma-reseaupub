@@ -43,8 +43,10 @@ export interface LectureFactureNormalisee {
   /** « JJ/MM/AAAA HH:MM:SS » (heure MECeF) */
   heureMecef: string | null;
   codeMecef: string | null;
-  emetteur: { nom: string | null; ifu: string | null };
-  client: { nom: string | null; ifu: string | null };
+  /** Adresse, téléphone et e-mail de l'émetteur : facultatifs (servent à préremplir une fiche prestataire). */
+  emetteur: { nom: string | null; ifu: string | null; adresse?: string | null; contact?: string | null; email?: string | null };
+  /** Adresse, téléphone et e-mail du client : facultatifs (servent à compléter sa fiche). */
+  client: { nom: string | null; ifu: string | null; adresse?: string | null; contact?: string | null; email?: string | null };
   /** Numéro de proforma imprimé sur la facture (« RP-PRO-26/11-0383 »). */
   proforma: string | null;
   total: number | null;
@@ -170,6 +172,34 @@ const entre = (texte: string, debut: RegExp, fin: RegExp): string[] => {
   return sortie;
 };
 
+/** Bloc « Adresse … / Contact … / e-mail » (lignes du bloc) : adresse sur une ou plusieurs lignes, téléphone, e-mail. */
+function lireCoordonnees(lignesBloc: string[]): { adresse: string | null; contact: string | null; email: string | null } {
+  const lignes = lignesBloc.map((l) => l.trim());
+  let adresse: string | null = null;
+  let contact: string | null = null;
+  let email: string | null = null;
+  const iAdresse = lignes.findIndex((l) => /^Adresse\b/i.test(l));
+  const iContact = lignes.findIndex((l) => /^Contact\b/i.test(l));
+  if (iAdresse >= 0) {
+    const fin = iContact > iAdresse ? iContact : lignes.length;
+    const morceaux = [lignes[iAdresse].replace(/^Adresse\s*:?\s*/i, ""), ...lignes.slice(iAdresse + 1, fin)].filter(Boolean);
+    // « Kindonou, Cotonou » puis « Cotonou » : une ville déjà écrite n'est pas répétée.
+    adresse = morceaux.reduce((acc, m) => (acc.toLowerCase().includes(m.toLowerCase()) ? acc : acc ? `${acc}, ${m}` : m), "") || null;
+  }
+  if (iContact >= 0) {
+    contact = lignes[iContact].match(/Contact\s*:?\s*(\+?\d[\d ]{6,})/i)?.[1].replace(/\s/g, "") ?? null;
+    const reste = lignes.slice(iContact);
+    const iMail = reste.findIndex((l) => l.includes("@"));
+    if (iMail >= 0) {
+      let mail = reste[iMail];
+      // Une adresse coupée en fin de ligne (« …@GMAIL.CO » puis « M ») est recollée.
+      for (let k = iMail + 1; k < reste.length && /^[A-Za-z.]{1,4}$/.test(reste[k]); k++) mail += reste[k];
+      email = mail.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/)?.[0].toLowerCase() ?? null;
+    }
+  }
+  return { adresse, contact, email };
+}
+
 /** Lit le texte d'une facture normalisée. `nomFichier` aide à retrouver la référence exacte. */
 export function lireTexteFactureNormalisee(texteBrut: string, nomFichier?: string | null): LectureFactureNormalisee {
   // Caractères invisibles (tiret conditionnel, espaces spéciaux) → retirés ou normalisés.
@@ -245,6 +275,11 @@ export function lireTexteFactureNormalisee(texteBrut: string, nomFichier?: strin
 
   const aib = texte.match(/AIB\s+de\s+(?:franc\s+CFA\s*)?([\d.]+)/i);
 
+  // Coordonnées : bloc « Adresse … / Contact … / e-mail », pour l'émetteur (entre « MECeF Heure » et
+  // « VMCF ») et pour le client (après son IFU, avant la ventilation des impôts).
+  const emetteurCoord = lireCoordonnees(entre(texte, /MECeF\s*Heure/i, /^\s*VMCF\b|^\s*CLIENT\s*$/i));
+  const clientCoord = lireCoordonnees(entre(texte, /^\s*CLIENT\s*$/i, /VENTILATION|Groupe\s+Total/i).filter((l) => !/^\s*(Nom|IFU)\b/i.test(l)));
+
   return {
     nature,
     reference,
@@ -253,8 +288,12 @@ export function lireTexteFactureNormalisee(texteBrut: string, nomFichier?: strin
     dateEmission,
     heureMecef,
     codeMecef,
-    emetteur: { nom: emetteurNom, ifu: ifuEmetteur ? ifuEmetteur[1].replace(/\s/g, "") : null },
-    client: { nom: clientNom, ifu: clientIfu },
+    emetteur: {
+      nom: emetteurNom,
+      ifu: ifuEmetteur ? ifuEmetteur[1].replace(/\s/g, "") : null,
+      ...emetteurCoord,
+    },
+    client: { nom: clientNom, ifu: clientIfu, ...clientCoord },
     proforma,
     total,
     lignes,
@@ -263,3 +302,41 @@ export function lireTexteFactureNormalisee(texteBrut: string, nomFichier?: strin
     aibPaye: aib ? lireMontant(aib[1]) : null,
   };
 }
+
+// Mots qui ne disent rien du nom (formes juridiques, liaisons) : ignorés dans la ressemblance.
+const MOTS_VIDES = new Set(["SARL", "SARLU", "SA", "SAS", "SASU", "ETS", "ETABLISSEMENT", "ETABLISSEMENTS", "STE", "SOCIETE", "ET", "DE", "DU", "DES", "LA", "LE", "LES", "AND", "THE", "GIE", "SCI"]);
+
+function distance(a: string, b: string): number {
+  const d = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let prec = d[0];
+    d[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const tmp = d[j];
+      d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prec + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prec = tmp;
+    }
+  }
+  return d[b.length];
+}
+const ressemblance = (a: string, b: string) => (a && b ? 1 - distance(a, b) / Math.max(a.length, b.length) : 0);
+
+/**
+ * Ressemblance de deux noms, de 0 à 1, tolérante aux fautes (« Bryan » / « Brayan »), à l'ordre des
+ * mots et aux noms incomplets (« Bryan LEKE » dans « LEKE LEGBA BRYAN ALAN ») : chaque mot du nom le
+ * plus court est comparé au mot le plus proche de l'autre.
+ */
+export function similariteNoms(a: string | null | undefined, b: string | null | undefined): number {
+  const mots = (s: string | null | undefined) => normaliserNom(s).split(" ").filter((m) => m.length > 1 && !MOTS_VIDES.has(m));
+  const x = mots(a);
+  const y = mots(b);
+  if (x.length === 0 || y.length === 0) return 0;
+  const [court, long] = x.length <= y.length ? [x, y] : [y, x];
+  const parMot = court.reduce((total, m) => total + Math.max(...long.map((n) => ressemblance(m, n))), 0) / court.length;
+  // Un seul mot en commun compte moins (prénom courant).
+  const score = court.length === 1 ? parMot * 0.9 : parMot;
+  return Math.max(score, ressemblance(x.join(""), y.join("")));
+}
+
+/** Seuil à partir duquel un nom est proposé comme « ressemblant ». */
+export const SEUIL_RESSEMBLANCE = 0.75;

@@ -3,6 +3,8 @@
 import { AlertTriangle, CheckCircle2, Loader2, ScanText, XCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { ResultatLecture } from '@/lib/factureNormaliseeServeur';
+import type { ChampFiche, PropositionFiche } from '@/lib/miseAJourFiche';
+import { MiseAJourFicheChoix } from '@/components/MiseAJourFicheChoix';
 
 export type { ResultatLecture };
 
@@ -23,7 +25,24 @@ export const lectureBloquante = (r: ResultatLecture | null) => r?.controles.find
 const fcfa = (n: number) => `${Math.round(n).toLocaleString('fr-FR')} FCFA`;
 
 /** Résultat de la lecture : taux, ce qui a été lu, contrôles (vert : concordant, orange : à vérifier, rouge : refusé). */
-export function LectureFactureApercu({ resultat, enCours }: { resultat: ResultatLecture | null; enCours: boolean }) {
+export function LectureFactureApercu({
+  resultat,
+  enCours,
+  messageIllisible = "Lecture automatique impossible (scan, photo ou autre document) : saisissez le numéro, le montant et la date d'émission.",
+  piedDePage = "Le numéro, le montant et la date d'émission viennent du document : ils ne se modifient pas.",
+  fiche,
+  choixFiche = [],
+  onChoixFiche,
+}: {
+  resultat: Pick<ResultatLecture, 'lisible' | 'lecture' | 'detection' | 'controles'> | null;
+  enCours: boolean;
+  messageIllisible?: string;
+  piedDePage?: string;
+  /** Fiche client / prestataire à compléter d'après la facture (cases à cocher). */
+  fiche?: PropositionFiche | null;
+  choixFiche?: ChampFiche[];
+  onChoixFiche?: (choix: ChampFiche[]) => void;
+}) {
   if (enCours) {
     return (
       <p className="flex items-center gap-2 rounded-md border bg-muted/40 p-2 text-xs text-muted-foreground">
@@ -36,7 +55,7 @@ export function LectureFactureApercu({ resultat, enCours }: { resultat: Resultat
     return (
       <p className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800">
         <ScanText className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-        Lecture automatique impossible (scan, photo ou autre document) : saisissez le numéro, le montant et la date d&apos;émission.
+        {messageIllisible}
       </p>
     );
   }
@@ -74,7 +93,8 @@ export function LectureFactureApercu({ resultat, enCours }: { resultat: Resultat
           </li>
         ))}
       </ul>
-      <p className="text-muted-foreground">Le numéro, le montant et la date d&apos;émission viennent du document : ils ne se modifient pas.</p>
+      {fiche && onChoixFiche && <MiseAJourFicheChoix proposition={fiche} choix={choixFiche} onChange={onChoixFiche} />}
+      <p className="text-muted-foreground">{piedDePage}</p>
     </div>
   );
 }

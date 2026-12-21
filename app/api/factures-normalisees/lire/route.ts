@@ -29,10 +29,11 @@ export async function POST(request: Request) {
 
   try {
     const fichier = { octets: new Uint8Array(await file.arrayBuffer()), nom: file.name, type: file.type };
-    let resultat = await lireFactureNormalisee(fichier, invoiceId);
+    const peutModifierClient = peut(droits, "client.modifier");
+    let resultat = await lireFactureNormalisee(fichier, invoiceId, { peutModifierClient });
     // Proforma désignée par la facture hors de la portée de l'utilisateur : lue sans elle.
     if (!invoiceId && resultat.proformaTrouvee && !(await proformaDansPortee(prisma, droits, resultat.proformaTrouvee.id))) {
-      resultat = await lireFactureNormalisee(fichier, null, { chercherProforma: false });
+      resultat = await lireFactureNormalisee(fichier, null, { chercherProforma: false, peutModifierClient });
     }
     return NextResponse.json(resultat);
   } catch (error) {

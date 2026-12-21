@@ -21,6 +21,7 @@ import {
 } from '@/lib/proformaPieces';
 import { cn } from '@/lib/utils';
 import { LectureFactureApercu, lectureBloquante, lireFactureNormalisee, type ResultatLecture } from '@/components/proforma/LectureFactureNormalisee';
+import { champsFicheAEnvoyer, useChoixFiche } from '@/components/MiseAJourFicheChoix';
 
 export interface DocumentProforma {
   id: string;
@@ -89,6 +90,8 @@ function DocumentProformaDialog({
   // Lecture automatique de la facture normalisée déposée (PDF e-MECeF).
   const [lecture, setLecture] = useState<ResultatLecture | null>(null);
   const [lectureEnCours, setLectureEnCours] = useState(false);
+  // Fiche du client à compléter d'après la facture (cases cochées).
+  const [choixFiche, setChoixFiche] = useChoixFiche(lecture?.ficheClient);
 
   useEffect(() => {
     if (!open) return;
@@ -176,6 +179,7 @@ function DocumentProformaDialog({
         data.append('type', type);
         data.append('file', fichier!);
         Object.entries(champs).forEach(([k, v]) => data.append(k, v));
+        if (facture) data.append('majFiche', champsFicheAEnvoyer(lecture?.ficheClient, choixFiche));
         res = await fetch(`/api/factures/${invoiceId}/documents`, { method: 'POST', body: data });
       }
       const reponse = await res.json().catch(() => ({}));
@@ -229,7 +233,9 @@ function DocumentProformaDialog({
           </div>
           {facture && (
             <>
-              {!document && <LectureFactureApercu resultat={lecture} enCours={lectureEnCours} />}
+              {!document && (
+                <LectureFactureApercu resultat={lecture} enCours={lectureEnCours} fiche={lecture?.ficheClient} choixFiche={choixFiche} onChoixFiche={setChoixFiche} />
+              )}
               {document?.lueAutomatiquement && (
                 <p className="text-xs text-muted-foreground">Facture lue dans le document : le numéro, le montant et la date d&apos;émission ne se modifient pas.</p>
               )}

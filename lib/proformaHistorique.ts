@@ -23,6 +23,7 @@ export const ACTIONS_PROFORMA = {
   FIN_PRESTATION: { libelle: "Fin de prestation", couleur: "bg-teal-50 text-teal-700" },
   REMISE: { libelle: "Remise", couleur: "bg-amber-50 text-amber-700" },
   RELANCE_NOTIFIEE: { libelle: "Relance de paiement", couleur: "bg-red-50 text-red-700" },
+  FICHE_CLIENT: { libelle: "Fiche client complétée", couleur: "bg-emerald-50 text-emerald-700" },
 } as const;
 
 export type ActionProforma = keyof typeof ACTIONS_PROFORMA;

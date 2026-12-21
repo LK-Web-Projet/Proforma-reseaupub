@@ -39,7 +39,9 @@ Toute correction doit respecter ces principes :
   - un `.env.local` de développement pointe dessus ;
   - les migrations sont d'abord appliquées en test, puis en production au déploiement (`migrate deploy` au démarrage du conteneur).
 
-### ☐ 3. Contrôle des droits absent sur une partie des routes
+### ☑ 3. Contrôle des droits absent sur une partie des routes
+
+- **Vérifié le 2026-12-21** : les 118 routes du serveur contrôlent les droits (hors routes d'intégration, protégées par clé). Voir `docs/audit-general-2026-12.md`.
 
 - **Risque** : ces routes vérifient seulement que l'utilisateur est connecté (middleware). N'importe quel employé connecté peut donc modifier une proforma, un client, les paramètres de l'entreprise ou une facture fournisseur. Le module budget est verrouillé, le reste non.
 - **Où** (relevé du 17/11/2026, non exhaustif) :

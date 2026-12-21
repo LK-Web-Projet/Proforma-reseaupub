@@ -25,6 +25,112 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-21 — Historique de la fiche prestataire, audit général et deux régressions corrigées
+
+**Demande / Contexte**
+1. Suivre l'historique de la fiche prestataire (comme le statut et le département).
+2. Refaire un audit complet de l'application : défauts, régressions, améliorations au regard des outils courants de finance et de CRM (le chantier CRM viendra plus tard).
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20261220180000_historique_fiche_prestataire` : table `FournisseurFicheHistorique` (champ, ancienne et nouvelle valeur, source CREATION / SAISIE / FACTURE, référence de la facture, auteur, date).
+- `lib/ficheFournisseurHistorique.ts` (nouveau) : champs suivis (entreprise, nom, prénom, IFU, téléphone, e-mail, adresse, domaine, type, dates de contrat), comparaison avant / après, écriture.
+- `app/api/fournisseurs/route.ts` : création tracée. `app/api/fournisseurs/[id]/route.ts` : chaque champ modifié tracé ; historique renvoyé avec la fiche.
+- `lib/miseAJourFicheServeur.ts`, `app/api/factures-fournisseurs/route.ts` : mise à jour d'après une facture tracée avec sa référence et l'auteur, dans la même transaction.
+- `components/fournisseurs/FicheHistoriqueCard.tsx` (nouveau), `app/(main)/fournisseur/[id]/page.tsx` : coordonnées de la fiche (IFU, téléphone, e-mail, adresse, domaine) et « Historique de la fiche » sur la page du prestataire.
+- `docs/audit-general-2026-12.md` (nouveau) : audit général.
+- **Régression corrigée** : `package-lock.json` — l'outil de lecture des PDF (`unpdf`) n'y figurait pas ; l'image de production (`npm ci`) n'aurait pas pu se construire. Ajouté avec `npm install --package-lock-only` ; aucune autre version modifiée.
+- **Régression corrigée** : `components/FactureFournisseurModal.tsx` — date affichée en anglais, maintenant en français.
+
+**Erreurs rencontrées & solutions**
+- Base de test momentanément injoignable et machine chargée → essais relancés.
+- Nettoyage de l'essai d'historique interrompu par une coupure → fiche d'essai supprimée ensuite (historique supprimé avec elle).
+
+**Vérifications**
+- Essai réel (7/7) : création tracée ; seuls les champs modifiés tracés, ancienne → nouvelle valeur ; réenregistrement sans changement → rien ; mise à jour d'après une facture tracée avec référence et auteur ; historique renvoyé du plus récent au plus ancien.
+- Types et contrôle du code sur tout le projet : aucune erreur. Les 118 routes contrôlent les droits.
+- Compilation de production (dossier séparé `.next-verif`, supprimé ensuite) : compilation, types, contrôle du code et 59 pages réussis ; dernière étape (paquet autonome) coupée par la limite de temps de l'essai → à confirmer au premier déploiement.
+- `docs/dette-technique.md` : point 3 (droits sur les routes) coché.
+
+**À tester / points d'attention**
+- Voir `docs/audit-general-2026-12.md`, partie 7 (priorités).
+- En production : migrations `20261220150000` à `20261220180000` (`migrate deploy`).
+
+## 2026-12-20 (suite 9) — Fiches client et prestataire complétées d'après les factures lues
+
+**Demande / Contexte**
+Chaque fois qu'une facture normalisée passe (facture de vente pour un client, facture reçue d'un prestataire ou fournisseur), proposer de mettre à jour la fiche avec ce qu'elle porte (IFU, etc.), pour enrichir la base au fil de l'eau.
+
+**Règles retenues**
+- Informations reprises : IFU, téléphone, adresse, e-mail (lus sur la facture, pour l'émetteur comme pour le client).
+- Une case par information, dans l'aperçu de la lecture : champ vide sur la fiche → coché d'office ; valeur différente → proposée en remplacement, décochée d'office.
+- Compléter un champ vide : permis à quiconque enregistre la facture. Remplacer une valeur : droit « Modifier un client » / « Modifier un prestataire » (sinon case grisée).
+- L'IFU n'est jamais remplacé (un autre IFU = une autre entreprise) ; IFU ou e-mail déjà sur une autre fiche → signalé, non repris.
+- Client : seulement si le client de la facture est celui de la proforma (même nom ou même IFU).
+- Même téléphone reconnu malgré l'ancien format (8 chiffres) et le nouveau (10 chiffres avec « 01 ») ; même adresse si l'une contient l'autre.
+- Le serveur recalcule la proposition à l'enregistrement : seuls les champs cochés ET encore proposés sont écrits.
+
+**Modifications apportées**
+- `lib/factureNormalisee.ts` : coordonnées (adresse, téléphone, e-mail) lues aussi pour le client ; lecture commune `lireCoordonnees`.
+- `lib/miseAJourFiche.ts` (nouveau, écran et serveur) : comparaison fiche / facture, champs proposés, cases par défaut.
+- `lib/miseAJourFicheServeur.ts` (nouveau) : propositions pour un client ou un prestataire, écriture des champs cochés, ligne d'historique « Fiche client complétée » sur la proforma.
+- `lib/proformaHistorique.ts` : action d'historique `FICHE_CLIENT`.
+- `lib/factureNormaliseeServeur.ts` : la lecture renvoie la fiche à compléter (client de la proforma / prestataire choisi ou reconnu) ; l'avertissement « fiche sans IFU » laisse place à la proposition.
+- Routes : `factures-normalisees/lire`, `factures/[id]/documents`, `factures/[id]/paiements`, `factures-fournisseurs/lire`, `factures-fournisseurs` (POST) : champ `majFiche` (cases cochées) appliqué après l'enregistrement. L'IFU du prestataire n'est plus ajouté d'office sans la case.
+- `components/MiseAJourFicheChoix.tsx` (nouveau) : encadré « Mettre à jour la fiche … avec la facture » et ses cases.
+- `components/proforma/LectureFactureNormalisee.tsx`, `PiecesProformaCard.tsx`, `caisse/EncaissementClientDialog.tsx`, `FactureFournisseurModal.tsx` : encadré affiché dans l'aperçu de lecture, cases envoyées avec le formulaire.
+
+**Erreurs rencontrées & solutions**
+- Base de test momentanément injoignable → essai relancé après quelques secondes.
+
+**Vérifications**
+- Lecture : 100 % sur les deux exemples ; coordonnées du client lues (essai avec un bloc client rempli).
+- Essai réel (base de test, 14/14) : IFU du client proposé seul ; case décochée → fiche inchangée ; cochée → IFU ajouté, historique de la proforma ; relue → plus rien à proposer. Prestataire : IFU et téléphone vides proposés, adresse en remplacement, e-mail déjà sur une autre fiche signalé ; sans droit, remplacement refusé ; enregistrement → champs cochés écrits, adresse gardée ; avec droit, adresse remplacée. Données supprimées.
+- Essai précédent des factures prestataires relancé (21/21).
+- Écran : cases et envoi vérifiés sur la facture prestataire et l'encaissement client.
+- Types : 0 erreur ; lint : aucun avertissement.
+
+**À tester / points d'attention**
+- L'encaissement réussi n'a pas été rejoué en base (il crée des écritures de caisse) : même code que les pièces de la proforma, vérifié à l'écran.
+- Les fiches prestataire n'ont pas d'historique de modification : la mise à jour n'y laisse pas de trace (celle du client est notée sur la proforma).
+
+## 2026-12-20 (suite 8) — Lecture automatique des factures prestataires et IFU des prestataires (audit 4.4)
+
+**Demande / Contexte**
+Même principe que pour les factures normalisées émises : on dépose la facture du prestataire et le formulaire se remplit. Décisions prises :
+- facture au nom d'une autre entreprise que Reseaupub → refusée, demander une facture au nom de Reseaupub ;
+- facture d'un bon de commande : même montant que le bon (l'AIB est toujours à la charge de celui qui émet ; s'il l'a payé en ligne, la facture garde le montant du bon) ;
+- prestataire introuvable → proposer les fiches au nom ressemblant (ex. « Bryan » / « Brayan ») ou créer une fiche préremplie (nom, IFU, téléphone, adresse, e-mail) ; l'IFU manquant d'une fiche est complété d'office ;
+- bon de commande proposé automatiquement ;
+- scan ou photo illisible → formulaire à remplir à la main.
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20261220170000_lecture_facture_prestataire` : IFU sur la fiche prestataire (unique) ; sur la facture prestataire : lue automatiquement, code MECeF, total du document, AIB déjà payé en ligne ; index sur la référence.
+- `lib/factureNormalisee.ts` : lecture de l'adresse, du téléphone et de l'e-mail de l'émetteur (pour préremplir une fiche) ; ressemblance de deux noms (`similariteNoms`, seuil 75 %).
+- `lib/factureNormaliseeServeur.ts` : `lireFacturePrestataire` — contrôles : au nom de l'entreprise, pas une facture de Reseaupub, facture de vente, déjà enregistrée (même référence, fichier renommé compris) ; prestataire par IFU, sinon noms ressemblants ; IFU du prestataire choisi différent ou déjà pris par une autre fiche → refus ; bons sans facture du prestataire, ceux du même montant en premier ; montant différent du bon → refus ; AIB payé en ligne alors que le bon en retient → avertissement.
+- `app/api/factures-fournisseurs/lire/route.ts` (nouveau) : lecture sans enregistrement.
+- `app/api/factures-fournisseurs/route.ts` : à l'enregistrement, contrôles refaits ; référence et date du document ; montant du bon (sinon total du document) ; IFU ajouté à la fiche s'il manquait.
+- `app/api/factures-fournisseurs/[id]/route.ts` : facture lue → référence, montant, date et prestataire non modifiables.
+- `app/api/fournisseurs/route.ts`, `app/api/fournisseurs/[id]/route.ts` : champ IFU (espaces retirés, contrôlé ; « IFU déjà pris » en clair) ; en modification, l'IFU n'est touché que s'il est envoyé.
+- `components/FournisseurForm.tsx`, `components/FournisseurModal.tsx` : champ IFU ; fiche préremplie possible à la création.
+- `components/FactureFournisseurModal.tsx` : la facture se dépose en premier ; lecture et contrôles affichés ; prestataire choisi d'office (IFU) ou proposé (« Est-ce l'un de ces prestataires ? ») avec « Créer sa fiche (préremplie) » ; bon du même montant choisi d'office et marqué « ✓ montant de la facture » ; référence, date, montant verrouillés ; bouton bloqué en cas de refus ; scan → saisie à la main.
+- `components/proforma/LectureFactureNormalisee.tsx` : textes de l'aperçu adaptables.
+- `docs/audit-gestion-financiere.md` : 4.4, IFU de la fiche et saisie de la facture prestataire marqués faits.
+
+**Erreurs rencontrées & solutions**
+- Le bloc de coordonnées de l'émetteur coupe l'e-mail en fin de ligne (« …@GMAIL.CO » puis « M ») → morceaux recollés.
+- Essai : la base de test contient déjà une fiche au nom très proche de celui de l'exemple ; elle est proposée en premier, ce qui est le bon comportement → vérification de l'essai ajustée.
+
+**Vérifications**
+- Lecture : 100 % sur les deux exemples ; adresse, téléphone, e-mail de l'émetteur lus.
+- Essai réel sur la base de test (21/21) : exemple refusé (au nom d'une autre société) ; IFU créé, doublon d'IFU et IFU invalide refusés ; noms ressemblants proposés ; bon du même montant proposé, autre montant refusé ; prestataire d'un autre IFU refusé ; enregistrement (référence et date du document, montant du bon, AIB payé gardé, IFU ajouté à la fiche) ; relue : reconnue par IFU et doublon refusé (fichier renommé compris) ; modification verrouillée ; IFU gardé si non envoyé ; photo → saisie à la main. Données d'essai supprimées.
+- Écran (faux serveur) : prestataire proposé puis bon choisi d'office ; prestataire reconnu par IFU ; refus (bouton bloqué) ; scan (saisie libre) ; fiche préremplie.
+- Types : 0 erreur ; lint : aucun avertissement.
+
+**À tester / points d'attention**
+- En production : appliquer les migrations (`migrate deploy`) et installer `unpdf`.
+- Exemple d'une facture liée à un bon de commande attendu : vérifier si le numéro du bon y figure, pour le retrouver par son numéro.
+- Seules les factures de vente (FV) sont prises ; les factures d'avoir ne le sont pas encore.
+
 ## 2026-12-20 (suite 7) — Lecture automatique des factures normalisées (audit 4.2)
 
 **Demande / Contexte**
