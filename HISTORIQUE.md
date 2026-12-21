@@ -25,6 +25,66 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-21 (suite 4) — CRM, étape 0 : étapes du client, commercial attitré, historiques, doublons (branche `feature/crm`)
+
+**Demande / Contexte**
+Faire le CRM sur une branche à part et commencer par l'étape 0 du plan (`docs/plan-crm.md`, § 8) : préparer le terrain. Réglages retenus (proposés, sans réponse contraire) : « Fidélisé » à partir de 3 proformas validées, comptées sur toute la durée ; relance d'un devis après 7 jours. Les deux se changent dans Paramètres.
+
+**Modifications apportées**
+- **Base** (`prisma/schema.prisma`, migration `20261221100000_crm_etapes_client`) :
+  - fiche client : étape (`statut`, défaut Prospect) et date d'entrée, commercial attitré (liste des commerciaux), origine, potentiel estimé, besoin, motif de perte, créateur ;
+  - nouvelles tables : historique des étapes, historique de la fiche client (comme celle des prestataires), activités commerciales (appel, rendez-vous, relance… — prête pour l'étape 1, pas encore d'écran) ;
+  - réglages : seuil « Fidélisé » (3) et délai de relance d'un devis (7 jours).
+  - **Reprise** des clients existants dans la migration : étape d'après leurs proformas (mêmes critères de vente que les chiffres : validée, payée, soldée, ou archivée payée), une ligne d'historique « Reprise du 21/12/2026 » par client, commercial attitré = celui qui revient le plus sur ses proformas. Essai en lecture seule sur la base de test : 70 prospects, 43 clients, 6 fidélisés ; 90 clients reçoivent un commercial.
+  - **Droits** repris sans rien retirer : la page Clients donne « Voir tous les clients » ; « Modifier un client » donne « Changer l'étape » et « Changer le commercial attitré » ; « Faire reculer l'étape » aux administrateurs.
+- **Règle des étapes** (`lib/crmEtapes.ts`, nouveau, testée) : envoyée → Devis, première vente → Client, N ventes → Fidélisé, tout seul ; jamais de recul automatique ; « Perdu » à la main avec motif, et une nouvelle proforma envoyée ou validée fait repartir le client ; à la main, ni au-dessus ni en dessous de ce que les proformas prouvent ; reculer = droit à part + motif.
+- **Côté serveur** (`lib/crmEtapesServeur.ts`, nouveau) : branché dans `journaliserProforma` (`lib/proformaHistoriqueServeur.ts`) : tout changement de statut d'une proforma, quelle que soit la route (modification, envoi par e-mail, encaissement, annulation d'écriture), fait avancer l'étape du client dans la même transaction, et donne au client sans commercial celui de la proforma (s'il est seul). Baisser le seuil « Fidélisé » fait passer tout de suite les clients qui l'atteignent.
+- **Historique de la fiche client** (`lib/ficheClientHistorique.ts`, nouveau) : écrit à chaque modification (`lib/ficheClientServeur.ts`) et quand la fiche est complétée d'après une facture normalisée (`lib/miseAJourFicheServeur.ts`).
+- **Portée** (`lib/clientPortee.ts`, nouveau) : sans « Voir tous les clients », un commercial voit ceux dont il est le commercial attitré, ceux qu'il a créés, ceux sans commercial et ceux de ses proformas. Appliquée à la fiche (lecture, modification, suppression, étape) et à la liste de la page Clients. Le formulaire de proforma garde la liste complète des noms (choisir un client existant plutôt que créer un doublon).
+- **Routes** : `GET/PUT/DELETE /api/clients/[id]` (suivi commercial, portée, droit de réattribuer — prendre pour soi un client sans commercial reste permis ; suppression refusée s'il y a des activités), `POST /api/clients/[id]/etape` (nouveau), `GET /api/clients/doublons` (nouveau, `lib/doublonsClient.ts` : même IFU, même téléphone, même e-mail, nom ressemblant), `POST /api/clients` (créateur, commercial par défaut = soi), `POST /api/factures` (client créé depuis la proforma : créateur, commercial, historique), `/api/budget-config` (deux réglages), `GET /api/gestionnaires` ouvert à la page Clients.
+- **Écrans** :
+  - fiche client : fil d'Ariane (étape en couleur, dates au survol, bandeau « Perdu » avec motif), boutons d'étape permis (passer en discussion, marquer perdu, reprendre, revenir en arrière) avec leur fenêtre, carte « Historique du suivi » (étapes et modifications de la fiche) ; `components/client/SuiviCommercial.tsx` (nouveau) ;
+  - formulaire de fiche : section « Suivi commercial » (commercial attitré, origine, potentiel, besoin) ;
+  - création d'un client : alerte « Ce client existe peut-être déjà » (avertissement, pas un refus) ;
+  - liste : « Clients et prospects », colonnes Étape et Commercial, filtres par étape (avec le nombre) et par commercial ;
+  - Paramètres → Rôles : carte « Suivi commercial » (seuil et délai) ; module de droits « Clients et prospects » (nouvelles cases).
+- **Commercial relié à un compte** (demandé en cours de route : la fonction n'existait pas, le rapprochement se faisait seulement par l'e-mail) :
+  - base : `Gestionnaire.userId` (un compte = au plus un commercial), dans la même migration, avec reprise par e-mail identique — essai sur la base de test : **aucun** des 4 commerciaux n'a le même e-mail qu'un compte, ils sont à relier à la main ;
+  - `lib/commercialDuCompte.ts` (nouveau) : « ce commercial est l'utilisateur connecté » = relié à son compte, ou, s'il n'est relié à aucun compte, même e-mail. Utilisé par la portée des proformas (`lib/proformaPortee.ts`), celle des clients et le commercial attitré par défaut ;
+  - routes : `/api/gestionnaires` et `/api/gestionnaires/[id]` acceptent le compte (refus s'il est désactivé ou déjà relié, `lib/commercialCompteServeur.ts`), `GET /api/gestionnaires/comptes` (nouveau, liste des comptes actifs) ;
+  - écrans Commerciaux : choix du compte à la création et à la modification (proposition automatique si un compte a le même e-mail), compte affiché sur la fiche et sur la liste (« Aucun compte relié » en orange) ; `components/commercial/ChoixCompte.tsx` (nouveau).
+- **Fiche client plus claire** : le nom est celui de l'entreprise (ou « Nom et prénom » pour un particulier) ; « Coordonnées principales » de l'entreprise ou de la personne ; « Personnes à contacter » (plusieurs, une principale) juste en dessous, avec une aide selon le type ; « Suivi commercial » ensuite.
+- `tests/crm.test.ts` (nouveau) : 23 contrôles (étapes, passage automatique avec une fausse base, changement à la main, commercial relié au compte, historique de la fiche, doublons).
+
+**Erreurs rencontrées & solutions**
+- Trois attentes de test étaient fausses, pas le code (reprise d'un perdu dont le devis est encore ouvert ; sigle seul reconnu comme doublon ; identifiant du client dans l'historique) → tests corrigés.
+- `app/api/budget-config/route.ts` a des fins de ligne mélangées : modifications faites une à une.
+
+**Vérifications**
+- Types (`tsc`) : aucune erreur. Contrôle du code : aucune remarque. Tests : 93 réussis sur 93.
+- Reprise essayée en lecture seule sur la base de test (voir ci-dessus).
+
+**À tester / points d'attention**
+- **La migration n'est pas appliquée** : à lancer sur la base de test (`pnpm prisma migrate deploy`). Sans elle, la fiche client et les changements de statut des proformas échouent : code et migration doivent partir ensemble. Rien n'est en production ; la mise en production se fera avec le DevOps.
+- **Relier chaque commercial à son compte** (Commerciaux → fiche → Modifier → Compte utilisateur) : sans ce lien, un commercial ne retrouve « ses » proformas et clients que si son e-mail est le même que celui de son compte.
+- Pour que les commerciaux ne voient que leurs clients : décocher « Voir tous les clients et prospects » pour le rôle Commercial (Paramètres → Rôles). Par défaut, rien ne change.
+- Les personnes à contacter sont encore remplacées en bloc à chaque enregistrement de la fiche : à revoir à l'étape 1, pour qu'une activité garde son contact.
+- À essayer à l'écran : envoi d'une proforma d'un prospect (→ Devis envoyé), validation (→ Client), marquer perdu puis reprendre, alerte de doublon, filtre par étape.
+
+## 2026-12-21 (suite 3) — Plan du CRM (suivi commercial)
+
+**Demande / Contexte**
+Passer au CRM pour les commerciaux (prospects, discussions, devis, relances, rendez-vous) : préparer le terrain puis enchaîner sur les fonctions importantes. Fil d'Ariane voulu : prospect → en discussion → devis → client (proforma validée) → fidélisé (à partir d'un nombre de proformas validées). Garder la table des clients avec un statut, et des tables annexes pour les appels, rappels et rendez-vous.
+
+**Modifications apportées**
+- `docs/plan-crm.md` (nouveau) : principe, étapes et règles de passage, données à ajouter, écrans, automatismes, droits, décisions à prendre, ordre de réalisation (étape 0 préparation, étape 1 fonctions indispensables, étape 2 pilotage). Aucun code modifié.
+
+**Vérifications**
+- Mesure en lecture seule sur la base de test : 119 clients ; 70 sans proforma validée, 33 avec une, 10 avec deux, 6 avec trois ou plus ; aucun contact enregistré ; 4 commerciaux actifs.
+
+**À tester / points d'attention**
+- Décisions attendues avant l'étape 0 : seuil de fidélisation, période de calcul, délai de relance des devis (voir le plan, § 7).
+
 ## 2026-12-21 (suite 2) — Tests automatiques en local, lancement avant déploiement proposé au DevOps (audit général G1)
 
 **Demande / Contexte**

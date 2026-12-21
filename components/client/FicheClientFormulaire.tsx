@@ -1,6 +1,7 @@
 'use client';
 
-import { Building2, CalendarClock, Contact, Plus, Star, StickyNote, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Building2, CalendarClock, Contact, Plus, Star, StickyNote, Target, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -8,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { EcheancierEditeur } from '@/components/proforma/EcheancierEditeur';
 import { echeancierParDefaut } from '@/lib/echeancier';
 import { MAX_CONTACTS, TYPES_CLIENT, type ContactClient, type FicheClient, type TypeClient } from '@/lib/ficheClient';
+import { LIBELLES_ORIGINE, ORIGINES_CLIENT, type OrigineClient } from '@/lib/crmEtapes';
 import { cn } from '@/lib/utils';
 
 const AUCUN = '__aucun__';
@@ -35,12 +37,42 @@ function Section({ icone: Icone, titre, aide, children }: { icone: typeof Buildi
   );
 }
 
+type Commercial = { id: string; nom: string; prenom: string; actif: boolean };
+
 /**
  * Formulaire de la fiche client (création et modification) : seul le nom est obligatoire. Le serveur
  * refait tous les contrôles (lib/ficheClient.ts).
+ * `creation` : sans commercial choisi, c'est celui qui crée la fiche. `peutChoisirCommercial` : droit de
+ * changer le commercial attitré (sinon le choix est affiché en lecture seule).
  */
-export function FicheClientFormulaire({ value, onChange }: { value: FicheClient; onChange: (f: FicheClient) => void }) {
+export function FicheClientFormulaire({
+  value,
+  onChange,
+  creation = false,
+  peutChoisirCommercial = true,
+}: {
+  value: FicheClient;
+  onChange: (f: FicheClient) => void;
+  creation?: boolean;
+  peutChoisirCommercial?: boolean;
+}) {
+  const [commerciaux, setCommerciaux] = useState<Commercial[]>([]);
+  useEffect(() => {
+    fetch('/api/gestionnaires')
+      .then((r) => (r.ok ? r.json() : []))
+      .then((liste: Commercial[]) => setCommerciaux(Array.isArray(liste) ? liste : []))
+      .catch(() => setCommerciaux([]));
+  }, []);
+  // Les commerciaux inactifs ne sont plus proposés, sauf celui déjà attitré.
+  const proposes = commerciaux.filter((g) => g.actif || g.id === value.responsableId);
+  const [potentielSaisi, setPotentielSaisi] = useState(value.potentiel === null ? '' : String(value.potentiel));
+  useEffect(() => {
+    setPotentielSaisi((s) => (Number(s.replace(/\s/g, '').replace(',', '.')) === value.potentiel ? s : value.potentiel === null ? '' : String(value.potentiel)));
+  }, [value.potentiel]);
+
   const maj = (champ: Partial<FicheClient>) => onChange({ ...value, ...champ });
+  // Particulier : le nom est celui de la personne ; sinon celui de l'entreprise, avec ses contacts.
+  const particulier = value.type === 'PARTICULIER';
   const texte = (champ: keyof FicheClient) => ({
     value: (value[champ] as string | null) ?? '',
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => maj({ [champ]: e.target.value } as Partial<FicheClient>),
@@ -60,7 +92,7 @@ export function FicheClientFormulaire({ value, onChange }: { value: FicheClient;
     <div className="space-y-6">
       <Section icone={Building2} titre="Identité" aide="Seul le nom est obligatoire : le reste se complète quand on le connaît.">
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <Champ label="Nom / raison sociale *" className="md:col-span-2">
+          <Champ label={particulier ? 'Nom et prénom *' : "Nom de l'entreprise / raison sociale *"} className="md:col-span-2">
             <Input {...texte('nom')} required maxLength={150} />
           </Champ>
           <Champ label="Type de client">
@@ -90,7 +122,15 @@ export function FicheClientFormulaire({ value, onChange }: { value: FicheClient;
         </div>
       </Section>
 
-      <Section icone={Contact} titre="Coordonnées">
+      <Section
+        icone={Contact}
+        titre="Coordonnées principales"
+        aide={
+          particulier
+            ? 'Celles de la personne.'
+            : "Celles de l'entreprise (standard, e-mail général). Les personnes à joindre s'ajoutent juste en dessous."
+        }
+      >
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <Champ label="E-mail">
             <Input type="email" {...texte('email')} maxLength={120} />
@@ -107,7 +147,15 @@ export function FicheClientFormulaire({ value, onChange }: { value: FicheClient;
         </div>
       </Section>
 
-      <Section icone={Contact} titre="Personnes à contacter" aide="L'étoile désigne le contact principal.">
+      <Section
+        icone={Contact}
+        titre="Personnes à contacter"
+        aide={
+          particulier
+            ? 'Facultatif pour un particulier (ses coordonnées sont au-dessus) : un proche, un assistant… L’étoile désigne le contact principal.'
+            : `Autant de personnes que nécessaire (${MAX_CONTACTS} au plus) : directeur, chargé de communication, comptable… L'étoile désigne le contact principal.`
+        }
+      >
         <div className="space-y-2">
           {value.contacts.length === 0 && <p className="text-xs italic text-muted-foreground">Aucun contact enregistré.</p>}
           {value.contacts.map((c, i) => (
@@ -135,6 +183,63 @@ export function FicheClientFormulaire({ value, onChange }: { value: FicheClient;
           <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={ajouterContact} disabled={value.contacts.length >= MAX_CONTACTS}>
             <Plus className="mr-1 h-3.5 w-3.5" /> Ajouter un contact
           </Button>
+        </div>
+      </Section>
+
+      <Section icone={Target} titre="Suivi commercial" aide="Qui suit ce client, d'où il vient et ce qu'on peut en espérer.">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <Champ label="Commercial attitré">
+            <Select
+              value={value.responsableId ?? AUCUN}
+              onValueChange={(v) => maj({ responsableId: v === AUCUN ? null : v })}
+              disabled={!peutChoisirCommercial}
+            >
+              <SelectTrigger aria-label="Commercial attitré">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={AUCUN}>{creation ? 'Moi (si je suis dans la liste des commerciaux)' : 'Aucun'}</SelectItem>
+                {proposes.map((g) => (
+                  <SelectItem key={g.id} value={g.id}>
+                    {g.nom} {g.prenom}
+                    {!g.actif && ' (inactif)'}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {!peutChoisirCommercial && <p className="text-[11px] text-muted-foreground">Le changer demande le droit « Changer le commercial attitré ».</p>}
+          </Champ>
+          <Champ label="Origine">
+            <Select value={value.origine ?? AUCUN} onValueChange={(v) => maj({ origine: v === AUCUN ? null : (v as OrigineClient) })}>
+              <SelectTrigger aria-label="Origine">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={AUCUN}>Non précisée</SelectItem>
+                {ORIGINES_CLIENT.map((o) => (
+                  <SelectItem key={o} value={o}>
+                    {LIBELLES_ORIGINE[o]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Champ>
+          <Champ label="Potentiel estimé (FCFA par an)">
+            <Input
+              inputMode="numeric"
+              value={potentielSaisi}
+              placeholder="Facultatif"
+              onChange={(e) => {
+                setPotentielSaisi(e.target.value);
+                const brut = e.target.value.replace(/\s/g, '').replace(',', '.');
+                const n = Number(brut);
+                maj({ potentiel: brut === '' || !Number.isFinite(n) ? null : n });
+              }}
+            />
+          </Champ>
+          <Champ label="Besoin exprimé">
+            <Input {...texte('besoin')} placeholder="Affichage grand format à Cotonou, campagne radio…" maxLength={500} />
+          </Champ>
         </div>
       </Section>
 
@@ -185,5 +290,10 @@ export function ficheDepuisClient(c: Partial<Record<keyof FicheClient, unknown>>
     contacts: Array.isArray(c.contacts)
       ? (c.contacts as ContactClient[]).map((x) => ({ nom: x.nom, fonction: x.fonction ?? null, telephone: x.telephone ?? null, email: x.email ?? null, principal: !!x.principal }))
       : [],
+    responsableId: t(c.responsableId),
+    origine: (t(c.origine) as OrigineClient | null) ?? null,
+    // Montant reçu en texte (décimal de la base) ou en nombre.
+    potentiel: c.potentiel === null || c.potentiel === undefined || c.potentiel === '' ? null : Number(c.potentiel),
+    besoin: t(c.besoin),
   };
 }

@@ -27,6 +27,8 @@ import {
 } from "lucide-react";
 import { FicheClientFormulaire, ficheDepuisClient } from "@/components/client/FicheClientFormulaire";
 import { libelleTypeClient, lireEcheancierHabituel, resumeEcheancier, type ContactClient, type FicheClient } from "@/lib/ficheClient";
+import { libelleOrigine, type EtapeClient } from "@/lib/crmEtapes";
+import { ActionsEtape, FilAriane, HistoriqueClient, type EtapeHistorique, type FicheHistorique } from "@/components/client/SuiviCommercial";
 
 type Client = {
   id: string;
@@ -43,6 +45,25 @@ type Client = {
   echeancierHabituel: unknown;
   createdAt: string;
   contacts: (ContactClient & { id: string })[];
+  // Suivi commercial (GET /api/clients/[id]).
+  statut: EtapeClient;
+  statutDepuis: string;
+  responsableId: string | null;
+  responsable: { id: string; nom: string; prenom: string; actif: boolean } | null;
+  origine: string | null;
+  potentiel: string | number | null;
+  besoin: string | null;
+  motifPerte: string | null;
+  motifPerteDetail: string | null;
+  createdBy: { nom: string } | null;
+  etapesHistorique: EtapeHistorique[];
+  ficheHistorique: FicheHistorique[];
+  crm: {
+    faits: { nbVentes: number; devisEnCours: boolean };
+    seuilFidelisation: number;
+    etapesPermises: EtapeClient[];
+    peutReattribuer: boolean;
+  };
 };
 
 function Info({ label, valeur }: { label: string; valeur: string | null | undefined }) {
@@ -145,20 +166,32 @@ export default function ClientDetailPage() {
   const [isSaving, setIsSaving] = useState(false);
   const [activeStatusFilter, setActiveStatusFilter] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
+  const [interdit, setInterdit] = useState<string | null>(null);
 
-  const fetchData = useCallback(async () => {
+  // `silencieux` : relecture après un changement (pas d'écran de chargement).
+  const fetchData = useCallback(async (silencieux = false) => {
     if (!id) return;
-    setLoadingClient(true);
-    setLoadingFactures(true);
+    if (!silencieux) {
+      setLoadingClient(true);
+      setLoadingFactures(true);
+    }
     try {
       const [clientRes, facturesRes] = await Promise.all([
         fetch(`/api/clients/${id}`),
         fetch(`/api/factures?clientId=${id}`)
       ]);
       
+      if (clientRes.status === 403) {
+        // Hors de la portée du commercial : message clair plutôt qu'« introuvable ».
+        const d = await clientRes.json().catch(() => ({}));
+        setInterdit(typeof d.error === "string" ? d.error : "Ce client n'est pas dans votre portée.");
+        setClient(null);
+        return;
+      }
       if (!clientRes.ok) throw new Error("Client non trouvé");
       const clientData = await clientRes.json();
       setClient(clientData);
+      setInterdit(null);
 
       if (!facturesRes.ok) throw new Error("Factures non trouvées");
       const facturesData = await facturesRes.json();
@@ -193,9 +226,10 @@ export default function ClientDetailPage() {
         setErreurFiche(data.error ?? "La mise à jour a échoué.");
         return;
       }
-      setClient(data);
       toast.success("Client mis à jour avec succès!");
       setIsEditing(false);
+      // Relire la fiche complète (commercial, historique du suivi).
+      await fetchData(true);
     } catch (error) {
       console.error(error);
       toast.error("Impossible de mettre à jour le client.");
@@ -252,7 +286,8 @@ export default function ClientDetailPage() {
     return (
       <div className="flex flex-col items-center justify-center min-h-[400px] space-y-4 text-center p-10">
           <AlertCircle className="w-12 h-12 text-red-500" />
-          <h2 className="text-xl font-bold italic">Oups ! Client introuvable</h2>
+          <h2 className="text-xl font-bold italic">{interdit ? "Client hors de votre portée" : "Oups ! Client introuvable"}</h2>
+          {interdit && <p className="max-w-md text-sm text-muted-foreground">{interdit}</p>}
           <Button asChild variant="outline">
               <Link href="/client">Retour à la liste</Link>
           </Button>
@@ -309,6 +344,39 @@ export default function ClientDetailPage() {
         </div>
       </div>
 
+      {/* Suivi commercial : fil d'Ariane, actions d'étape, commercial attitré */}
+      <Card className="shadow-sm">
+        <CardContent className="space-y-4 pt-6">
+          <FilAriane
+            etape={client.statut}
+            depuis={client.statutDepuis}
+            historique={client.etapesHistorique}
+            motifPerte={client.motifPerte}
+            motifPerteDetail={client.motifPerteDetail}
+          />
+          <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+            <div className="grid flex-1 grid-cols-2 gap-4 md:grid-cols-4">
+              <Info
+                label="Commercial attitré"
+                valeur={client.responsable ? `${client.responsable.nom} ${client.responsable.prenom}${client.responsable.actif ? "" : " (inactif)"}` : null}
+              />
+              <Info label="Origine" valeur={libelleOrigine(client.origine)} />
+              <Info label="Potentiel estimé" valeur={client.potentiel !== null && client.potentiel !== "" ? `${formatMoney(Number(client.potentiel), "XOF")} / an` : null} />
+              <Info
+                label="Proformas validées"
+                valeur={`${client.crm.faits.nbVentes}${client.statut === "CLIENT" ? ` (fidélisé à ${client.crm.seuilFidelisation})` : ""}`}
+              />
+              {client.besoin && (
+                <div className="col-span-2 md:col-span-4">
+                  <Info label="Besoin exprimé" valeur={client.besoin} />
+                </div>
+              )}
+            </div>
+            <ActionsEtape clientId={client.id} etape={client.statut} permises={client.crm.etapesPermises} onChange={() => fetchData(true)} />
+          </div>
+        </CardContent>
+      </Card>
+
       {isEditing && fiche ? (
         <Card className="border-2 border-primary/20 animate-in slide-in-from-top-4 duration-300">
             <CardHeader>
@@ -317,7 +385,7 @@ export default function ClientDetailPage() {
             </CardHeader>
             <CardContent>
                 <form onSubmit={handleUpdate} className="space-y-6">
-                    <FicheClientFormulaire value={fiche} onChange={setFiche} />
+                    <FicheClientFormulaire value={fiche} onChange={setFiche} peutChoisirCommercial={client.crm.peutReattribuer || !client.responsableId} />
                     {erreurFiche && <p className="rounded-md bg-red-50 p-2 text-sm font-medium text-red-700">{erreurFiche}</p>}
                     <div className="flex justify-end pt-4">
                         <Button type="submit" loading={isSaving}><Save className="w-4 h-4 mr-2" /> {isSaving ? "Enregistrement..." : "Enregistrer les modifications"}</Button>
@@ -338,7 +406,14 @@ export default function ClientDetailPage() {
                 <Info label="Ville" valeur={client.ville} />
                 <Info label="Type" valeur={libelleTypeClient(client.type)} />
                 <Info label="Secteur" valeur={client.secteur} />
-                <Info label="Client depuis" valeur={client.createdAt ? new Date(client.createdAt).toLocaleDateString("fr-FR", { month: "long", year: "numeric" }) : null} />
+                <Info
+                  label="Fiche créée"
+                  valeur={
+                    client.createdAt
+                      ? `${new Date(client.createdAt).toLocaleDateString("fr-FR", { month: "long", year: "numeric" })}${client.createdBy ? ` par ${client.createdBy.nom}` : ""}`
+                      : null
+                  }
+                />
               </div>
               <div className="rounded-lg border bg-slate-50/60 p-3">
                 <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground"><CalendarClock className="h-3.5 w-3.5" /> Délai de paiement habituel</p>
@@ -354,6 +429,7 @@ export default function ClientDetailPage() {
               )}
             </CardContent>
           </Card>
+          <div className="space-y-4">
           <Card className="shadow-sm">
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base"><Phone className="h-4 w-4 text-primary" /> Personnes à contacter</CardTitle>
@@ -378,6 +454,8 @@ export default function ClientDetailPage() {
               )}
             </CardContent>
           </Card>
+          <HistoriqueClient etapes={client.etapesHistorique} fiche={client.ficheHistorique} />
+          </div>
         </div>
       )}
 

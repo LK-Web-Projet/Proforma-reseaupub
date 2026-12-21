@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { libelleEcheance, lireEcheancier, refusEcheancier, type Echeance } from "@/lib/echeancier";
+import { ORIGINES_CLIENT, type OrigineClient } from "@/lib/crmEtapes";
 
 /**
  * Fiche client (écran et serveur) : seul le nom est obligatoire, tout le reste se complète quand on le
@@ -40,6 +41,12 @@ export type FicheClient = {
   remarques: string | null;
   echeancierHabituel: Echeance[] | null;
   contacts: ContactClient[];
+  // Suivi commercial (lib/crmEtapes.ts). Changer le commercial attitré d'un client existant demande le
+  // droit « client.reattribuer » ; à la création, il vaut par défaut celui qui crée la fiche.
+  responsableId: string | null;
+  origine: OrigineClient | null;
+  potentiel: number | null;
+  besoin: string | null;
 };
 
 export const ficheClientVide = (): FicheClient => ({
@@ -55,6 +62,10 @@ export const ficheClientVide = (): FicheClient => ({
   remarques: null,
   echeancierHabituel: null,
   contacts: [],
+  responsableId: null,
+  origine: null,
+  potentiel: null,
+  besoin: null,
 });
 
 /** Texte facultatif : espaces retirés, vide → null, longueur bornée. */
@@ -132,6 +143,24 @@ export const schemaFicheClient = z.object({
       if (sansNom >= 0) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Contact ${sansNom + 1} : indiquez son nom.` });
       if (c.some((x) => x.nom.length > 120)) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Nom du contact : 120 caractères au plus." });
     }),
+  responsableId: z
+    .string()
+    .nullish()
+    .transform((v) => (v ?? "").trim() || null),
+  origine: z
+    .enum(ORIGINES_CLIENT, { message: "Origine inconnue." })
+    .nullish()
+    .transform((v) => v ?? null),
+  potentiel: z
+    .union([z.number(), z.string()])
+    .nullish()
+    .transform((v) => {
+      if (v === null || v === undefined || String(v).trim() === "") return null;
+      const n = typeof v === "number" ? v : Number(String(v).replace(/\s/g, "").replace(",", "."));
+      return Number.isFinite(n) ? Math.round(n * 100) / 100 : NaN;
+    })
+    .refine((v) => v === null || (!Number.isNaN(v) && v >= 0 && v < 1e12), "Potentiel estimé : un montant positif."),
+  besoin: optionnel(500, "Besoin"),
 });
 
 /** Modification : seuls les champs envoyés changent (le nom reste obligatoire s'il est envoyé). */

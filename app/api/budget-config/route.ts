@@ -4,6 +4,8 @@ import { TypeBudget } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { requirePermission } from "@/lib/authz";
 import { getEntrepriseConfig } from "@/lib/entreprise";
+import { appliquerSeuilFidelisation } from "@/lib/crmEtapesServeur";
+import { auteurDepuisUtilisateur } from "@/lib/proformaHistoriqueServeur";
 
 // Paramètres du circuit budget, réservés aux administrateurs (même garde que la page Rôles, où
 // ils sont affichés) :
@@ -14,7 +16,8 @@ import { getEntrepriseConfig } from "@/lib/entreprise";
 // - liasse complète exigée pour payer le solde d'un bon de commande ;
 // - délais de paiement des factures prestataires selon le type (au-delà : en retard) ;
 // - délai de relance proposé pour une facture normalisée envoyée au client ;
-// - remise encadrée des proformas : seuil d'accord, plafond, prix baissés comptés (lib/remiseProforma.ts).
+// - remise encadrée des proformas : seuil d'accord, plafond, prix baissés comptés (lib/remiseProforma.ts) ;
+// - suivi commercial : seuil « Fidélisé » (proformas validées) et délai de relance d'un devis (lib/crmEtapes.ts).
 const reponse = (config: {
   plafondValidationDeleguee: unknown;
   typesBudgetSigneRequis: TypeBudget[];
@@ -27,6 +30,8 @@ const reponse = (config: {
   remiseSeuilAccord: unknown;
   remisePlafond: unknown;
   remiseCompterBaissePrix: boolean;
+  seuilFidelisation: number;
+  delaiRelanceDevis: number;
 }) => ({
   plafondValidationDeleguee: Number(config.plafondValidationDeleguee),
   typesBudgetSigneRequis: config.typesBudgetSigneRequis,
@@ -39,6 +44,7 @@ const reponse = (config: {
     plafond: config.remisePlafond === null || config.remisePlafond === undefined ? null : Number(config.remisePlafond),
     compterBaissePrix: config.remiseCompterBaissePrix,
   },
+  crm: { seuilFidelisation: config.seuilFidelisation, delaiRelanceDevis: config.delaiRelanceDevis },
 });
 
 export async function GET() {
@@ -70,6 +76,12 @@ const schema = z
       })
       .refine((r) => r.plafond === null || r.plafond >= r.seuil, { message: "Le plafond doit être au moins égal au seuil d'accord." })
       .optional(),
+    crm: z
+      .object({
+        seuilFidelisation: z.number().int("Nombre entier.").min(2, "Au moins 2 proformas validées.").max(100, "Au plus 100."),
+        delaiRelanceDevis: z.number().int("Nombre de jours entier.").min(1, "Au moins 1 jour.").max(90, "Au plus 90 jours."),
+      })
+      .optional(),
   })
   .refine((d) => Object.values(d).some((v) => v !== undefined), {
     message: "Aucun réglage à enregistrer.",
@@ -83,7 +95,7 @@ export async function PUT(request: NextRequest) {
   if (!validation.success) {
     return NextResponse.json({ error: validation.error.issues[0]?.message ?? "Valeur invalide." }, { status: 400 });
   }
-  const { plafondValidationDeleguee, typesBudgetSigneRequis, plafondPetiteDepense, liasseExigeePourSolde, delaisPaiement, delaiRelanceFactureClient, remise } = validation.data;
+  const { plafondValidationDeleguee, typesBudgetSigneRequis, plafondPetiteDepense, liasseExigeePourSolde, delaisPaiement, delaiRelanceFactureClient, remise, crm } = validation.data;
 
   await getEntrepriseConfig(); // garantit l'existence de la ligne singleton
   const config = await prisma.entrepriseConfig.update({
@@ -94,6 +106,7 @@ export async function PUT(request: NextRequest) {
       ...(plafondPetiteDepense !== undefined ? { plafondPetiteDepense } : {}),
       ...(liasseExigeePourSolde !== undefined ? { liasseExigeePourSolde } : {}),
       ...(delaiRelanceFactureClient !== undefined ? { delaiRelanceFactureClient } : {}),
+      ...(crm ? { seuilFidelisation: crm.seuilFidelisation, delaiRelanceDevis: crm.delaiRelanceDevis } : {}),
       ...(remise
         ? { remiseSeuilAccord: remise.seuil, remisePlafond: remise.plafond, remiseCompterBaissePrix: remise.compterBaissePrix }
         : {}),
@@ -106,6 +119,11 @@ export async function PUT(request: NextRequest) {
         : {}),
     },
   });
+  if (crm) {
+    // Seuil « Fidélisé » baissé : les clients qui l'atteignent passent tout de suite.
+    const auteur = await auteurDepuisUtilisateur(prisma, droitsAcces.userId);
+    await prisma.$transaction((tx) => appliquerSeuilFidelisation(tx, crm.seuilFidelisation, auteur ?? { email: droitsAcces.email }), { timeout: 60000 });
+  }
   if (delaisPaiement) {
     // Nouveaux délais : les factures à payer seront réévaluées (et renotifiées si toujours en
     // retard) au prochain passage de la tâche du matin.

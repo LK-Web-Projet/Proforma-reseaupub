@@ -25,6 +25,8 @@ export const DEFAULT_ENTREPRISE: Omit<EntrepriseConfig, "updatedAt"> = {
     remiseSeuilAccord: new Prisma.Decimal(10),
     remisePlafond: new Prisma.Decimal(30),
     remiseCompterBaissePrix: true,
+    seuilFidelisation: 3,
+    delaiRelanceDevis: 7,
 };
 
 /**

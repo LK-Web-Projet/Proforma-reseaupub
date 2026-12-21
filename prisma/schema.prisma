@@ -58,6 +58,10 @@ model User {
   createdAt DateTime @default(now())
 
   facturesCreees                   Invoice[]                     @relation("InvoiceCreatedBy")
+  clientsCrees                     Client[]                      @relation("ClientCreatedBy")
+  commercial                       Gestionnaire?                 @relation("CommercialDuCompte")
+  activitesAssignees               ActiviteCommerciale[]         @relation("ActiviteAssignee")
+  activitesCreees                  ActiviteCommerciale[]         @relation("ActiviteCreatedBy")
   paiementsCrees                   Paiement[]                    @relation("PaiementCreatedBy")
   cashJournalEntriesCrees          CashJournal[]                 @relation("CashJournalCreatedBy")
   facturesFournisseurCrees         FactureFournisseur[]          @relation("FactureFournisseurCreatedBy")
@@ -102,20 +106,24 @@ model EntrepriseConfig {
   remiseSeuilAccord         Decimal      @default(10) @db.Decimal(5, 2)
   remisePlafond             Decimal?     @default(30) @db.Decimal(5, 2)
   remiseCompterBaissePrix   Boolean      @default(true)
+  // Suivi commercial (lib/crmEtapes.ts) : un client passe « Fidélisé » à partir de ce nombre de
+  // proformas validées ; une proforma envoyée sans réponse depuis ce nombre de jours est à relancer.
+  seuilFidelisation         Int          @default(3)
+  delaiRelanceDevis         Int          @default(7)
   updatedAt                 DateTime     @updatedAt
 }
 
 // Fiche client : seul le nom est obligatoire ; tout le reste se complète quand on le connaît
-// (lib/ficheClient.ts). Base du futur suivi commercial (CRM).
+// (lib/ficheClient.ts). Un prospect est un client qui n'a pas encore commandé : même fiche.
 model Client {
-  id                 String          @id @default(uuid())
-  nom                String          @unique
+  id                 String                  @id @default(uuid())
+  nom                String                  @unique
   email              String?
   telephone          String?
   adresse            String?
   type               TypeClient?
   // Identifiant fiscal unique : un même IFU ne peut appartenir qu'à un seul client.
-  ifu                String?         @unique
+  ifu                String?                 @unique
   rccm               String?
   secteur            String?
   ville              String?
@@ -123,22 +131,164 @@ model Client {
   // Délai de paiement habituel (tranches au format de l'échéancier, sans date fixe) : repris par
   // défaut dans l'échéancier d'une nouvelle proforma de ce client.
   echeancierHabituel Json?
-  createdAt          DateTime        @default(now())
+  createdAt          DateTime                @default(now())
+  // Suivi commercial (docs/plan-crm.md, lib/crmEtapes.ts) : étape du fil d'Ariane, qui avance toute
+  // seule avec les proformas (envoyée → Devis, validée → Client, N validées → Fidélisé) et ne recule
+  // qu'à la main. Chaque changement est gardé dans ClientEtapeHistorique.
+  statut             EtapeClient             @default(PROSPECT)
+  statutDepuis       DateTime                @default(now())
+  // Commercial attitré (liste des commerciaux des proformas, relié au compte par l'e-mail).
+  responsableId      String?
+  origine            OrigineClient?
+  // Montant annuel espéré (facultatif, utile pour un prospect) et besoin exprimé.
+  potentiel          Decimal?                @db.Decimal(14, 2)
+  besoin             String?
+  // Étape « Perdu » : motif (mêmes motifs que la perte d'une proforma) et précision.
+  motifPerte         MotifPerte?
+  motifPerteDetail   String?
+  createdById        String?
   factures           Invoice[]
   contacts           ContactClient[]
+  responsable        Gestionnaire?           @relation(fields: [responsableId], references: [id], onDelete: SetNull)
+  createdBy          User?                   @relation("ClientCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  etapesHistorique   ClientEtapeHistorique[]
+  ficheHistorique    ClientFicheHistorique[]
+  activites          ActiviteCommerciale[]
+
+  @@index([statut])
+  @@index([responsableId])
+}
+
+// Étapes du fil d'Ariane d'un client (dans l'ordre), et « Perdu » à part.
+enum EtapeClient {
+  PROSPECT
+  DISCUSSION
+  DEVIS
+  CLIENT
+  FIDELE
+  PERDU
+}
+
+// D'où vient le prospect.
+enum OrigineClient {
+  RECOMMANDATION
+  EVENEMENT
+  RESEAUX_SOCIAUX
+  SITE_WEB
+  PROSPECTION
+  APPEL_ENTRANT
+  ANCIEN_CLIENT
+  AUTRE
+}
+
+// Chaque changement d'étape d'un client : automatique (proforma envoyée, validée…, avec son numéro en
+// référence) ou à la main (avec motif). Sert à mesurer la durée des étapes et la transformation.
+model ClientEtapeHistorique {
+  id          String       @id @default(uuid())
+  clientId    String
+  ancienne    EtapeClient?
+  nouvelle    EtapeClient
+  automatique Boolean      @default(false)
+  motif       String?
+  motifPerte  MotifPerte?
+  reference   String?
+  auteurEmail String?
+  auteurNom   String?
+  createdAt   DateTime     @default(now())
+  client      Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId, createdAt])
+}
+
+// Historique de la fiche client : un champ par ligne (ancienne → nouvelle valeur), avec la source
+// (CREATION, SAISIE à la main, FACTURE lue) et l'auteur — sur le modèle de la fiche prestataire.
+model ClientFicheHistorique {
+  id             String   @id @default(uuid())
+  clientId       String
+  champ          String
+  ancienneValeur String?
+  nouvelleValeur String?
+  source         String
+  reference      String?
+  auteurEmail    String?
+  auteurNom      String?
+  createdAt      DateTime @default(now())
+  client         Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId, createdAt])
+}
+
+enum TypeActivite {
+  APPEL
+  RENDEZ_VOUS
+  EMAIL
+  WHATSAPP
+  VISITE
+  NOTE
+  RELANCE
+}
+
+enum StatutActivite {
+  PLANIFIEE
+  FAITE
+  ANNULEE
+}
+
+enum ResultatActivite {
+  JOINT
+  PAS_DE_REPONSE
+  A_RAPPELER
+  INTERESSE
+  PAS_INTERESSE
+}
+
+// Activités commerciales (appel, rendez-vous, relance…) : une même table pour ce qui est prévu
+// (PLANIFIEE, date et personne assignée) et ce qui est fait (FAITE, compte rendu et résultat), comme
+// Pipedrive. Rattachée au client, éventuellement à un contact et à une proforma. `automatique` : créée
+// par l'application (relance d'un devis sans réponse) ; `rappelNotifieAt` : rappel déjà envoyé.
+model ActiviteCommerciale {
+  id              String            @id @default(uuid())
+  clientId        String
+  type            TypeActivite
+  statut          StatutActivite    @default(PLANIFIEE)
+  objet           String
+  dateDebut       DateTime
+  dureeMinutes    Int?
+  lieu            String?
+  resultat        ResultatActivite?
+  compteRendu     String?
+  faiteLe         DateTime?
+  assigneId       String?
+  contactId       String?
+  invoiceId       String?
+  automatique     Boolean           @default(false)
+  rappelNotifieAt DateTime?
+  createdById     String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  client          Client            @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  assigne         User?             @relation("ActiviteAssignee", fields: [assigneId], references: [id], onDelete: SetNull)
+  contact         ContactClient?    @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  invoice         Invoice?          @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  createdBy       User?             @relation("ActiviteCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([clientId, dateDebut])
+  @@index([assigneId, statut, dateDebut])
+  @@index([invoiceId])
 }
 
 // Personnes à contacter chez un client ; au plus une est le contact principal.
 model ContactClient {
-  id        String  @id @default(uuid())
+  id        String                @id @default(uuid())
   clientId  String
-  ordre     Int     @default(0)
+  ordre     Int                   @default(0)
   nom       String
   fonction  String?
   telephone String?
   email     String?
-  principal Boolean @default(false)
-  client    Client  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  principal Boolean               @default(false)
+  client    Client                @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  activites ActiviteCommerciale[]
 
   @@index([clientId, ordre])
 }
@@ -244,6 +394,7 @@ model Invoice {
   budgetDepenses             BudgetDepense[]
   documents                  DocumentProforma[]
   historique                 InvoiceHistorique[]
+  activites                  ActiviteCommerciale[]
 }
 
 // Anciennes tables des pièces de la proforma (une seule pièce par sorte) : reprises dans
@@ -398,14 +549,20 @@ model InvoiceProduit {
 }
 
 model Gestionnaire {
-  id        String                @id @default(uuid())
-  nom       String
-  prenom    String
-  email     String                @unique
-  telephone String?
+  id            String                @id @default(uuid())
+  nom           String
+  prenom        String
+  email         String                @unique
+  telephone     String?
   // Inactif : n'est plus proposé sur les nouvelles proformas, reste affiché sur les anciennes.
-  actif     Boolean               @default(true)
-  factures  InvoiceGestionnaire[]
+  actif         Boolean               @default(true)
+  factures      InvoiceGestionnaire[]
+  // Clients et prospects dont il est le commercial attitré.
+  clientsSuivis Client[]
+  // Compte utilisateur de ce commercial (un compte = au plus un commercial) : c'est par lui qu'un
+  // utilisateur « est » ce commercial (portée des proformas et des clients). Repris par l'e-mail.
+  userId        String?               @unique
+  user          User?                 @relation("CommercialDuCompte", fields: [userId], references: [id], onDelete: SetNull)
 }
 
 model InvoiceGestionnaire {

@@ -1,17 +1,67 @@
 import { Prisma } from "@prisma/client";
-import type { FicheClient } from "@/lib/ficheClient";
+import { lireEcheancierHabituel, libelleTypeClient, resumeEcheancier, type FicheClient } from "@/lib/ficheClient";
+import { libelleOrigine } from "@/lib/crmEtapes";
+import { differencesFicheClient, journaliserFicheClient, type ChampFicheClient } from "@/lib/ficheClientHistorique";
+import { gestionnaireDuCompte, journaliserCreationClient, nomGestionnaire } from "@/lib/crmEtapesServeur";
 
 /** Refus métier lors de l'enregistrement d'une fiche client (doublon de nom ou d'IFU) → 409. */
 export class RefusFicheClient extends Error {}
 
 export const INCLURE_CONTACTS = { contacts: { orderBy: { ordre: "asc" } } } satisfies Prisma.ClientInclude;
 
+/** Qui enregistre la fiche (historique, créateur, commercial attitré par défaut). */
+export interface TraceFicheClient {
+  userId?: string | null;
+  email?: string | null;
+  nom?: string | null;
+}
+
+const montant = (n: unknown) => (n === null || n === undefined ? null : Number(n).toLocaleString("fr-FR"));
+
+/** État lisible de la fiche, pour l'historique (seuls les champs présents dans `f`). */
+async function ficheLisible(
+  db: Prisma.TransactionClient,
+  f: Partial<Omit<FicheClient, "echeancierHabituel" | "contacts" | "potentiel">> & {
+    echeancierHabituel?: unknown;
+    contacts?: { nom: string; fonction: string | null }[];
+    potentiel?: unknown;
+  }
+): Promise<Partial<Record<ChampFicheClient, unknown>>> {
+  // Un champ non envoyé vaut `undefined` : il ne compte pas (une valeur effacée vaut `null`).
+  const r: Partial<Record<ChampFicheClient, unknown>> = {};
+  for (const champ of ["nom", "secteur", "ifu", "rccm", "email", "telephone", "adresse", "ville", "remarques", "besoin"] as const) {
+    if (f[champ] !== undefined) r[champ] = f[champ];
+  }
+  if (f.type !== undefined) r.type = libelleTypeClient(f.type);
+  if (f.origine !== undefined) r.origine = libelleOrigine(f.origine);
+  if (f.potentiel !== undefined) r.potentiel = montant(f.potentiel);
+  if (f.echeancierHabituel !== undefined) {
+    const e = lireEcheancierHabituel(f.echeancierHabituel);
+    r.echeancierHabituel = e ? resumeEcheancier(e) : null;
+  }
+  if (f.contacts !== undefined) r.contacts = f.contacts.map((c) => (c.fonction ? `${c.nom} (${c.fonction})` : c.nom)).join(", ");
+  if (f.responsableId !== undefined) {
+    const g = f.responsableId ? await db.gestionnaire.findUnique({ where: { id: f.responsableId }, select: { nom: true, prenom: true } }) : null;
+    r.responsable = nomGestionnaire(g);
+  }
+  return r;
+}
+
 /**
  * Crée (id null) ou modifie une fiche client. Seuls les champs présents dans `fiche` changent ; la liste
  * des contacts, si elle est envoyée, remplace l'ancienne. Refuse un nom ou un IFU déjà pris par un autre
- * client (le nom sans tenir compte des majuscules).
+ * client (le nom sans tenir compte des majuscules), ou un commercial inconnu.
+ * Création : étape Prospect (première ligne de l'historique des étapes), créateur, et commercial attitré
+ * par défaut = celui qui crée la fiche s'il est dans la liste des commerciaux.
+ * Modification : chaque champ changé est gardé dans l'historique de la fiche.
+ * Le droit de changer le commercial attitré se vérifie dans la route.
  */
-export async function enregistrerFicheClient(db: Prisma.TransactionClient, id: string | null, fiche: Partial<FicheClient>) {
+export async function enregistrerFicheClient(
+  db: Prisma.TransactionClient,
+  id: string | null,
+  fiche: Partial<FicheClient>,
+  trace: TraceFicheClient = {}
+) {
   const autre = id ? { NOT: { id } } : {};
 
   if (fiche.nom !== undefined) {
@@ -25,6 +75,10 @@ export async function enregistrerFicheClient(db: Prisma.TransactionClient, id: s
     const memeIfu = await db.client.findFirst({ where: { ifu: fiche.ifu, ...autre }, select: { nom: true } });
     if (memeIfu) throw new RefusFicheClient(`L'IFU ${fiche.ifu} est déjà celui du client « ${memeIfu.nom} ».`);
   }
+  if (fiche.responsableId) {
+    const g = await db.gestionnaire.findUnique({ where: { id: fiche.responsableId }, select: { id: true } });
+    if (!g) throw new RefusFicheClient("Ce commercial n'existe pas (ou plus).");
+  }
 
   const { contacts, echeancierHabituel, ...champs } = fiche;
   const data = {
@@ -32,13 +86,31 @@ export async function enregistrerFicheClient(db: Prisma.TransactionClient, id: s
     ...(echeancierHabituel !== undefined ? { echeancierHabituel: echeancierHabituel ?? Prisma.DbNull } : {}),
   };
 
-  const client = id ? await db.client.update({ where: { id }, data }) : await db.client.create({ data: { nom: fiche.nom ?? "", ...data } });
+  const avant = id
+    ? await db.client.findUniqueOrThrow({ where: { id }, include: INCLURE_CONTACTS })
+    : null;
+
+  let client;
+  if (id) {
+    client = await db.client.update({ where: { id }, data });
+  } else {
+    const responsableId = fiche.responsableId ?? (await gestionnaireDuCompte(db, trace));
+    client = await db.client.create({
+      data: { nom: fiche.nom ?? "", ...data, responsableId, createdById: trace.userId ?? null },
+    });
+    await journaliserCreationClient(db, client.id, trace);
+  }
 
   if (contacts !== undefined) {
     await db.contactClient.deleteMany({ where: { clientId: client.id } });
     if (contacts.length > 0) {
       await db.contactClient.createMany({ data: contacts.map((c, i) => ({ ...c, clientId: client.id, ordre: i + 1 })) });
     }
+  }
+
+  if (avant) {
+    const changements = differencesFicheClient(await ficheLisible(db, avant), await ficheLisible(db, fiche));
+    await journaliserFicheClient(db, client.id, changements, { source: "SAISIE", auteurEmail: trace.email, auteurNom: trace.nom });
   }
 
   return db.client.findUniqueOrThrow({ where: { id: client.id }, include: INCLURE_CONTACTS });

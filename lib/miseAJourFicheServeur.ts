@@ -1,6 +1,7 @@
 import prisma from "@/lib/prisma";
 import { journaliserProforma, type AuteurHistorique } from "@/lib/proformaHistoriqueServeur";
 import { journaliserFicheFournisseur } from "@/lib/ficheFournisseurHistorique";
+import { journaliserFicheClient } from "@/lib/ficheClientHistorique";
 import {
   comparerFiche,
   LIBELLES_CHAMP_FICHE,
@@ -56,7 +57,7 @@ export async function propositionFicheFournisseur(fournisseurId: string, lu: Coo
 export async function appliquerFiche(
   proposition: PropositionFiche | null,
   demandes: ChampFiche[],
-  /** Prestataire : trace dans l'historique de sa fiche (référence de la facture, auteur). */
+  /** Trace dans l'historique de la fiche (référence de la facture, auteur). */
   trace: { reference?: string | null; auteurEmail?: string | null; auteurNom?: string | null } = {}
 ): Promise<ChampPropose[]> {
   if (!proposition || demandes.length === 0) return [];
@@ -68,8 +69,17 @@ export async function appliquerFiche(
     data[colonne] = c.lu;
   }
   try {
-    if (proposition.cible === "CLIENT") await prisma.client.update({ where: { id: proposition.id }, data });
-    else {
+    if (proposition.cible === "CLIENT") {
+      await prisma.$transaction(async (tx) => {
+        await tx.client.update({ where: { id: proposition.id }, data });
+        await journaliserFicheClient(
+          tx,
+          proposition.id,
+          retenus.map((c) => ({ champ: c.champ, ancienneValeur: c.actuel, nouvelleValeur: c.lu })),
+          { source: "FACTURE", ...trace }
+        );
+      });
+    } else {
       await prisma.$transaction(async (tx) => {
         await tx.fournisseur.update({ where: { id: proposition.id }, data });
         await journaliserFicheFournisseur(
@@ -94,7 +104,8 @@ export const resumeChampsFiche = (champs: ChampPropose[]) =>
 
 /** Fiche du client complétée d'après la facture jointe à sa proforma, avec une ligne d'historique de la proforma. */
 export async function completerFicheClient(invoiceId: string, proposition: PropositionFiche | null, demandes: ChampFiche[], auteur: AuteurHistorique) {
-  const ecrits = await appliquerFiche(proposition, demandes);
+  const numero = (await prisma.invoice.findUnique({ where: { id: invoiceId }, select: { numero: true } }))?.numero ?? null;
+  const ecrits = await appliquerFiche(proposition, demandes, { reference: numero, auteurEmail: auteur.email, auteurNom: auteur.nom });
   if (proposition && ecrits.length > 0) {
     await journaliserProforma(prisma, invoiceId, "FICHE_CLIENT", `Fiche du client ${proposition.nom} complétée d'après la facture normalisée : ${resumeChampsFiche(ecrits)}.`, auteur, {
       clientId: proposition.id,

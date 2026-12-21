@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import type { ActionProforma } from "@/lib/proformaHistorique";
+import { suivreProformaPourCrm } from "@/lib/crmEtapesServeur";
 
 type Db = Prisma.TransactionClient;
 
@@ -30,6 +31,9 @@ export async function journaliserProforma(
       auteurNom: auteur?.nom ?? null,
     },
   });
+  // Suivi commercial : chaque changement de statut d'une proforma passe ici (dans la même transaction),
+  // c'est donc ici que l'étape du client avance (envoyée → Devis, validée → Client…).
+  if (action === "STATUT") await suivreProformaPourCrm(db, invoiceId, auteur);
 }
 
 /** Nom et e-mail d'un utilisateur (identifiant Clerk) pour l'historique. */

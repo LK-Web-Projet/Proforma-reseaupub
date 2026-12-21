@@ -15,6 +15,7 @@ import { filtrePorteeProformas } from "@/lib/proformaPortee";
 import { auteurDepuisUtilisateur, journaliserProforma } from "@/lib/proformaHistoriqueServeur";
 import { fcfa } from "@/lib/proformaHistorique";
 import { SELECT_CAMPAGNE_PROFORMA } from "@/lib/campagneProforma";
+import { gestionnaireDuCompte, journaliserCreationClient } from "@/lib/crmEtapesServeur";
 
 export async function GET(request: Request) {
   // Liste partagée : les écrans Proforma et Clients reçoivent les proformas complètes ; tout autre
@@ -160,9 +161,20 @@ export async function POST(request: Request) {
       });
 
       if (!client) {
+        // Nouveau client saisi sur la proforma : prospect, commercial attitré = celui de la proforma (à
+        // défaut, celui qui la crée), première ligne de l'historique des étapes.
+        const commercialProforma =
+          typeof gestionnaireId === "string" && gestionnaireId
+            ? (await tx.gestionnaire.findUnique({ where: { id: gestionnaireId }, select: { id: true } }))?.id ?? null
+            : null;
         client = await tx.client.create({
-          data: { nom: clientNom },
+          data: {
+            nom: clientNom,
+            createdById,
+            responsableId: commercialProforma ?? (await gestionnaireDuCompte(tx, droitsAcces)),
+          },
         });
+        await journaliserCreationClient(tx, client.id, { email: droitsAcces.email }, "Création de la fiche depuis une proforma");
       }
 
       // 2. Calcul des totaux

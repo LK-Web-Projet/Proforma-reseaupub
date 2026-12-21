@@ -97,6 +97,9 @@ export default function RolesPage() {
   // Remise encadrée des proformas (seuil d'accord, plafond, prix baissés comptés).
   const [remise, setRemise] = useState({ seuil: "", plafond: "", compterBaissePrix: true });
   const [isSavingRemise, setIsSavingRemise] = useState(false);
+  // Suivi commercial : seuil « Fidélisé » et délai de relance d'un devis.
+  const [crm, setCrm] = useState({ seuilFidelisation: "", delaiRelanceDevis: "" });
+  const [isSavingCrm, setIsSavingCrm] = useState(false);
 
   useEffect(() => {
     fetch("/api/budget-config")
@@ -108,6 +111,7 @@ export default function RolesPage() {
         setPlafondPetite(String(data.plafondPetiteDepense ?? ""));
         setLiasseExigee(data.liasseExigeePourSolde ?? true);
         if (data.delaiRelanceFactureClient) setDelaiRelance(String(data.delaiRelanceFactureClient));
+        if (data.crm) setCrm({ seuilFidelisation: String(data.crm.seuilFidelisation), delaiRelanceDevis: String(data.crm.delaiRelanceDevis) });
         if (data.remise) {
           setRemise({ seuil: String(data.remise.seuil), plafond: data.remise.plafond === null ? "" : String(data.remise.plafond), compterBaissePrix: !!data.remise.compterBaissePrix });
         }
@@ -174,6 +178,33 @@ export default function RolesPage() {
       toast.error(error instanceof Error ? error.message : "Erreur.");
     } finally {
       setIsSavingRemise(false);
+    }
+  };
+
+  const enregistrerCrm = async () => {
+    const seuilFidelisation = Number(crm.seuilFidelisation);
+    const delaiRelanceDevis = Number(crm.delaiRelanceDevis);
+    if (!Number.isInteger(seuilFidelisation) || seuilFidelisation < 2 || seuilFidelisation > 100) {
+      return void toast.error("Le seuil « Fidélisé » est un nombre entier de proformas validées, entre 2 et 100.");
+    }
+    if (!Number.isInteger(delaiRelanceDevis) || delaiRelanceDevis < 1 || delaiRelanceDevis > 90) {
+      return void toast.error("Le délai de relance d'un devis est un nombre entier de jours, entre 1 et 90.");
+    }
+    setIsSavingCrm(true);
+    try {
+      const res = await fetch("/api/budget-config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ crm: { seuilFidelisation, delaiRelanceDevis } }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : "Erreur lors de l'enregistrement.");
+      setCrm({ seuilFidelisation: String(data.crm.seuilFidelisation), delaiRelanceDevis: String(data.crm.delaiRelanceDevis) });
+      toast.success("Réglages du suivi commercial enregistrés !");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Erreur.");
+    } finally {
+      setIsSavingCrm(false);
     }
   };
 
@@ -533,6 +564,32 @@ export default function RolesPage() {
               </Button>
             </div>
           </div>
+        </CardContent>
+      </Card>
+
+      <Card className="mt-6">
+        <CardContent className="pt-6 space-y-4">
+          <div>
+            <p className="text-sm font-medium">Suivi commercial (clients et prospects)</p>
+            <p className="text-xs text-muted-foreground">
+              Un client passe « Fidélisé » tout seul à partir de ce nombre de proformas validées (baisser le seuil fait passer tout de
+              suite les clients qui l&apos;atteignent ; le relever ne fait reculer personne). Une proforma envoyée sans réponse depuis le
+              délai de relance est à relancer par son commercial.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-xl">
+            <div className="space-y-1">
+              <Label htmlFor="crm-seuil" className="text-xs">Fidélisé à partir de (proformas validées)</Label>
+              <Input id="crm-seuil" type="number" min={2} max={100} step={1} value={crm.seuilFidelisation} onChange={(e) => setCrm((p) => ({ ...p, seuilFidelisation: e.target.value }))} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="crm-relance" className="text-xs">Relance d&apos;un devis sans réponse (jours)</Label>
+              <Input id="crm-relance" type="number" min={1} max={90} step={1} value={crm.delaiRelanceDevis} onChange={(e) => setCrm((p) => ({ ...p, delaiRelanceDevis: e.target.value }))} />
+            </div>
+          </div>
+          <Button onClick={enregistrerCrm} loading={isSavingCrm} disabled={isSavingCrm}>
+            {isSavingCrm ? "..." : "Enregistrer"}
+          </Button>
         </CardContent>
       </Card>
 

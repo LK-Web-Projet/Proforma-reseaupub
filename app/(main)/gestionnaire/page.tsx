@@ -17,6 +17,7 @@ interface Gestionnaire {
   prenom: string;
   email: string;
   actif?: boolean;
+  user?: { id: string; nom: string; email: string } | null;
 }
 
 export default function GestionnairesPage() {
@@ -79,6 +80,9 @@ export default function GestionnairesPage() {
               </CardHeader>
               <CardContent>
                 <p className="text-sm text-gray-600">{g.email}</p>
+                <p className={cn("mt-1 text-xs", g.user ? "text-emerald-700" : "text-amber-700")}>
+                  {g.user ? `Compte : ${g.user.nom}` : "Aucun compte relié"}
+                </p>
               </CardContent>
             </Card>
           </Link>

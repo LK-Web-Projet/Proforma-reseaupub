@@ -200,15 +200,32 @@ export const MODULES_DROITS: ModuleDroits[] = [
   },
   {
     id: "client",
-    label: "Clients",
+    label: "Clients et prospects",
     page: "client",
+    note: "L'étape du client (Devis envoyé, Client, Fidélisé) avance toute seule avec ses proformas.",
     actions: [
       {
+        key: "client.voirTout",
+        label: "Voir tous les clients et prospects",
+        description: "Sinon, seulement ceux dont on est le commercial attitré, qu'on a créés, ou qui n'ont pas encore de commercial.",
+      },
+      {
         key: "client.creer",
-        label: "Créer un client",
+        label: "Créer un client ou un prospect",
         description: "Depuis le formulaire de proforma, le droit « Créer une proforma » ou « Modifier le contenu » suffit.",
       },
       { key: "client.modifier", label: "Modifier un client" },
+      {
+        key: "client.changerEtape",
+        label: "Changer l'étape à la main",
+        description: "Passer en discussion, marquer perdu (avec motif), reprendre un client perdu.",
+      },
+      {
+        key: "client.reculerEtape",
+        label: "Faire reculer l'étape",
+        description: "Revenir à une étape précédente, quand les proformas ne la prouvent plus.",
+      },
+      { key: "client.reattribuer", label: "Changer le commercial attitré" },
       { key: "client.supprimer", label: "Supprimer un client", description: "Seulement s'il n'a aucune proforma." },
     ],
   },
@@ -482,6 +499,10 @@ export function permissionsAvantGrille(pages: string[], flags: Record<RoleFlag, 
           break;
         case "fournisseurs.factureStatutLibre":
           if (set.has("fournisseurs") && flags.canManageUsers) cles.push(a.key);
+          break;
+        // Miroir de la reprise de la migration 20261221100000_crm_etapes_client.
+        case "client.reculerEtape":
+          if (set.has("client") && flags.canManageUsers) cles.push(a.key);
           break;
         default:
           if (m.page && set.has(m.page)) cles.push(a.key);
