@@ -1,7 +1,8 @@
-import { Prisma, SourceDepense } from "@prisma/client";
+import { CategorieDepense, Prisma, SourceDepense } from "@prisma/client";
 import { erreurMoyensPaiement } from "@/lib/moyensPaiementServeur";
 import { recordCashDepense, recordDepensePaiement } from "@/lib/paiements";
 import { budgetsDeLaProforma, DepenseError, enregistrerDepense } from "@/lib/depenses/enregistrerDepense";
+import { categorieCampTrack } from "@/lib/depenses/paiementCampTrack";
 
 type Db = Prisma.TransactionClient;
 
@@ -33,6 +34,8 @@ export interface EntreeLot {
   dateDepense: Date;
   ligneBudgetId?: string | null;
   comptableEmail?: string | null;
+  /** Catégorie de la sortie de caisse ; absente = Prestation (categorieCampTrack). */
+  categorie?: CategorieDepense | null;
   lignes: LigneLotDetail[];
 }
 
@@ -54,6 +57,7 @@ export async function enregistrerLotPaiement(tx: Db, lot: EntreeLot) {
   const erreurMoyen = await erreurMoyensPaiement(tx, [lot.modePaiement], new Set([lot.modePaiement]));
   if (erreurMoyen) throw new DepenseError(erreurMoyen);
   const n = lot.lignes.length;
+  const categorie = categorieCampTrack(lot.categorie);
   const budgets = lot.proformaId ? await budgetsDeLaProforma(tx, lot.proformaId) : [];
   let cashJournalEntry: Prisma.CashJournalGetPayload<object>;
   let budgetDepenseId: string | null = null;
@@ -77,6 +81,7 @@ export async function enregistrerLotPaiement(tx: Db, lot: EntreeLot) {
       libelle: lot.libelle,
       methode: lot.modePaiement,
       reference: lot.referenceOperateur ?? lot.reference,
+      categorie,
     });
     cashJournalEntry = d.cashJournalEntry;
     budgetDepenseId = d.budgetDepense?.id ?? null;
@@ -91,6 +96,7 @@ export async function enregistrerLotPaiement(tx: Db, lot: EntreeLot) {
       methode: lot.modePaiement,
       reference: lot.referenceOperateur ?? lot.reference,
       auteur: { nom: "CampTrack", email: lot.comptableEmail ?? null },
+      categorie,
     });
     await tx.paiement.update({ where: { id: r.paiement.id }, data: { aRattacherBudget: true } });
     cashJournalEntry = r.cashJournalEntry;
@@ -102,6 +108,7 @@ export async function enregistrerLotPaiement(tx: Db, lot: EntreeLot) {
       montant: lot.montant,
       libelle: lot.libelle,
       date_operation: lot.dateDepense,
+      categorie,
     });
   }
 

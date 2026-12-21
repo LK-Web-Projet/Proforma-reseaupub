@@ -1,4 +1,5 @@
-import { Prisma } from "@prisma/client";
+import { CategorieDepense, Prisma } from "@prisma/client";
+import { z } from "zod";
 
 /**
  * Protection contre le double paiement des paiements INDIVIDUELS de CampTrack
@@ -10,6 +11,18 @@ import { Prisma } from "@prisma/client";
  */
 
 type Db = Prisma.TransactionClient;
+
+/**
+ * Catégorie de la sortie de caisse d'un paiement CampTrack (individuel ou lot). CampTrack paie des
+ * prestataires : « Prestation / sous-traitance » quand la catégorie n'est pas envoyée (versions de
+ * CampTrack antérieures au 2026-12-21) ou n'est pas une catégorie connue — un paiement n'est jamais
+ * refusé pour sa catégorie. Une ligne de budget catégorisée garde la sienne (enregistrerDepense).
+ */
+export const categorieCampTrackSchema = z.enum(CategorieDepense).optional().catch(undefined);
+
+export function categorieCampTrack(categorie?: CategorieDepense | null): CategorieDepense {
+  return categorie ?? CategorieDepense.PRESTATION;
+}
 
 /** Refus : rien n'est enregistré (400 ou 404). */
 export class RefusPaiementCampTrack extends Error {

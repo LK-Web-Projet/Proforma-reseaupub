@@ -25,6 +25,27 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-21 (suite) — Catégorie automatique des paiements CampTrack dans la caisse
+
+**Demande / Contexte**
+Les sorties de caisse créées par CampTrack (paiements de prestataires, de superviseurs, lots Mobile Money) arrivaient sans catégorie : elles n'étaient pas classées dans les états de dépenses par catégorie.
+
+**Modifications apportées**
+- `lib/depenses/paiementCampTrack.ts` : `categorieCampTrackSchema` (catégorie facultative ; une valeur inconnue est ignorée, jamais refusée) et `categorieCampTrack()` (« Prestation / sous-traitance » par défaut, CampTrack payant des prestataires).
+- `app/api/integration/cash-journal/depenses/route.ts` (paiements individuels), `app/api/integration/cash-journal/lots-paiement/route.ts` et `depenses-groupees/route.ts` (lots), `lib/depenses/enregistrerLotPaiement.ts` : champ `categorie` accepté et transmis aux trois chemins d'écriture (ligne de budget, proforma sans budget, caisse seule).
+- Une ligne de budget qui a sa propre catégorie la garde (règle déjà en place dans `enregistrerDepense`).
+- La catégorie ne fait pas partie du contrôle anti-doublon : un paiement repris avec la même référence, envoyé avant ce changement, reste reconnu comme « déjà payé ».
+
+**Erreurs rencontrées & solutions**
+- Une coupure (vers 4 h 20–5 h 50) a rempli de zéros plusieurs fichiers en cours d'écriture : ce fichier HISTORIQUE.md, côté CampTrack son HISTORIQUE.md, `package.json`, `docs/INTEGRATION_FINANCE_PAIEMENTS_GROUPES.md` et deux fichiers de tests, ainsi que le cache `tsconfig.tsbuildinfo`. Le code des deux projets était intact. Fichiers remis depuis git, puis ajouts refaits (cette entrée, tests et document CampTrack). Contrôle du contenu de tous les fichiers des deux projets (et des `.env`) : plus aucun fichier abîmé ; git intact (`git fsck`).
+- Attention : git ne voyait pas `package.json` de CampTrack comme modifié (même taille, même date) ; seul un contrôle du contenu l'a révélé.
+
+**Vérifications**
+- Types sur tout le projet : aucune erreur.
+
+**À tester / points d'attention**
+- Après déploiement des deux applications : un paiement CampTrack doit apparaître dans la caisse avec la catégorie « Prestation / sous-traitance ».
+
 ## 2026-12-21 — Historique de la fiche prestataire, audit général et deux régressions corrigées
 
 **Demande / Contexte**
