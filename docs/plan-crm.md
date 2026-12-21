@@ -160,9 +160,20 @@ création ; parcours d'un contact (il quitte le client, devient « ancien contac
 être recréé chez un autre client avec le lien « avant chez … ») ; suppression d'un contact réservée à un
 droit ; rôles « DR Commercial » et « Equipe Commercial » ; indicateurs sur chaque fiche client.
 
-**Étape 3 — Pistes** (à décider) : e-mails reçus et envoyés rattachés à la fiche, envoi groupé, fusion de
-doublons, rappels sur WhatsApp, synchronisation avec l'agenda du téléphone, tableau de bord commercial sur
-l'accueil, modèles de devis par type de client, relances en plusieurs temps.
+**Étape 3** — **première partie faite le 21/12/2026** sur `feature/crm` (détail dans `HISTORIQUE.md`),
+migration `20261223100000_crm_etape3` à appliquer sur la base de test :
+- fusion des doublons (page « Doublons », bouton sur la fiche ; proformas, contacts, activités, historiques
+  et étiquettes passent sur la fiche gardée ; l'ancien nom reste reconnu par CampTrack ; droit à part) ;
+- relances d'un devis en plusieurs temps (par défaut J+3 appeler, J+7 relancer, J+14 dernière relance et
+  prévenir la direction commerciale ; réglable dans Paramètres → Rôles) ;
+- tableau de bord commercial : page d'accueil des commerciaux, onglet « Commercial » du tableau de bord.
+
+Reportés à plus tard (décision du 21/12/2026) : e-mails rattachés à la fiche, envoi groupé, modèles de
+devis par type de client.
+À décider : rappels sur WhatsApp (API officielle WhatsApp Business : compte Meta, numéro dédié, modèles de
+messages validés, coût par message ; d'abord aux commerciaux, puis aux clients avec leur accord) ;
+agenda du téléphone (lien d'abonnement privé par personne, en lecture, et bouton « Ajouter à mon
+agenda » ; la synchronisation dans les deux sens viendrait plus tard).
 
 Chaque étape : base de test d'abord, tests, entrée dans `HISTORIQUE.md`. **Rien n'est mis en
 production sans l'accord du DevOps** (les migrations de base partent avec le déploiement).

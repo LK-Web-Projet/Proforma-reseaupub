@@ -52,6 +52,7 @@ export const EVENEMENTS_NOTIFICATION = {
   PROFORMA_RELANCE_PAIEMENT: { groupe: "Proformas", libelle: "Paiement client à réclamer (échéance de la facture normalisée atteinte)", destinataires: "Comptables et direction" },
   CRM_RAPPEL_ACTIVITE: { groupe: "Suivi commercial", libelle: "Rappel d'un appel ou rendez-vous (15 minutes avant)", destinataires: "Personne assignée à l'activité" },
   CRM_ACTIVITE_ASSIGNEE: { groupe: "Suivi commercial", libelle: "Activité confiée par un collègue", destinataires: "Personne assignée (si ce n'est pas elle qui l'a créée)" },
+  CRM_RELANCE_ALERTE: { groupe: "Suivi commercial", libelle: "Devis toujours sans réponse à une relance « prévenir la direction »", destinataires: "Direction commerciale (rapports de toute l'équipe), commercial du devis en copie" },
   CRM_RESUME_MATIN: { groupe: "Suivi commercial", libelle: "Résumé du matin : activités du jour, en retard, devis à relancer", destinataires: "Chaque personne qui a des activités ce jour-là" },
   BC_CREE: { groupe: "Fournisseurs", libelle: "Bon de commande créé (à signer)", destinataires: "Direction (valide les budgets mensuels)" },
   BC_VALIDE: { groupe: "Fournisseurs", libelle: "Bon de commande signé et validé", destinataires: "Comptables" },

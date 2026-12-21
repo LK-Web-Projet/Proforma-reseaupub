@@ -40,6 +40,11 @@ export async function GET(
       },
     });
     if (!client) {
+      // Fiche fusionnée dans une autre (doublon) : on indique laquelle, l'écran y renvoie.
+      const fusion = await prisma.clientFusion.findUnique({ where: { ancienId: id }, select: { clientId: true, ancienNom: true } });
+      if (fusion) {
+        return NextResponse.json({ error: `« ${fusion.ancienNom} » a été fusionnée dans une autre fiche.`, fusionneeDans: fusion.clientId }, { status: 404 });
+      }
       return NextResponse.json({ error: "Client non trouvé" }, { status: 404 });
     }
     const horsPortee = await refusClientHorsPortee(droits, id);
@@ -62,6 +67,7 @@ export async function GET(
         peutSupprimer: peut(droits, "client.supprimer") && nbProformas === 0,
         peutSupprimerContact: peut(droits, "client.supprimerContact"),
         peutGererEtiquettes: peut(droits, "client.etiquettes"),
+        peutFusionner: peut(droits, "client.fusionner"),
         faits,
         etapeProuvee: etapeProuvee(faits, reglages.seuilFidelisation),
         seuilFidelisation: reglages.seuilFidelisation,

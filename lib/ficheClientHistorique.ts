@@ -25,6 +25,7 @@ export const CHAMPS_FICHE_CLIENT = {
   besoin: "Besoin",
   contact: "Contact",
   etiquettes: "Étiquettes",
+  fusion: "Fusion de doublons",
 } as const;
 
 export type ChampFicheClient = keyof typeof CHAMPS_FICHE_CLIENT;
@@ -34,6 +35,7 @@ export const SOURCES_FICHE_CLIENT = {
   FACTURE: "D'après une facture normalisée",
   PROFORMA: "D'après une proforma",
   IMPORT: "Import Excel",
+  FUSION: "Fusion de doublons",
 } as const;
 
 export type SourceFicheClient = keyof typeof SOURCES_FICHE_CLIENT;

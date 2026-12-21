@@ -25,6 +25,37 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-21 (suite 7) — CRM, étape 3 : fusion des doublons, relances en plusieurs temps, tableau de bord commercial (branche `feature/crm`)
+
+**Demande / Contexte**
+Étape 3 du plan (`docs/plan-crm.md`). Demandé maintenant : fusion des doublons, tableau de bord commercial à l'accueil, relances en plusieurs temps. Reportés : e-mails rattachés à la fiche, envoi groupé, modèles de devis par client. Rappels WhatsApp et agenda du téléphone : expliquer la méthode d'abord (pas de code).
+
+**Modifications apportées**
+- **Base** (migration `20261223100000_crm_etape3`, écrite à la main) : numéro d'étape sur les relances automatiques ; suite des relances dans les réglages ; table des fiches fusionnées (ancien identifiant, ancien nom, copie de la fiche) ; table des paires « pas un doublon » ; droit « Fusionner des doublons » (`client.fusionner`) donné aux rôles qui peuvent supprimer un client.
+- **Fusion des doublons** (`lib/crmFusion.ts`, `lib/crmFusionServeur.ts`, routes `/api/clients/fusion` et `/api/clients/doublons/paires`, `components/crm/FusionClients.tsx`, page `/client/doublons`) : liste des doublons probables (même IFU, téléphone, e-mail ou nom ressemblant), « Pas un doublon » pour l'écarter ; fenêtre de fusion : fiche gardée (la plus riche par défaut, on peut inverser), choix champ par champ quand les deux diffèrent, remarques des deux gardées, case « J'ai compris ». Proformas, contacts (la personne principale reste celle de la fiche gardée), activités, historiques et étiquettes passent sur la fiche gardée ; l'étape devient la plus avancée des deux (jamais en dessous de ce que prouvent les proformas) ; la fusion est notée dans l'historique de la fiche. Sur la fiche client : bandeau « doublon probable » avec « Fusionner », et bouton « Fusionner… ».
+- **Après une fusion** : un ancien lien vers la fiche absorbée renvoie vers la fiche gardée (`app/api/clients/[id]/route.ts`, page de la fiche) ; CampTrack, qui retrouve les clients par leur nom, retrouve la fiche gardée sous l'ancien nom (`app/api/integration/clients/find-or-create/route.ts`) au lieu de recréer le doublon.
+- **Relances en plusieurs temps** (`lib/crmRelances.ts`, `lib/crmTachesServeur.ts`, `lib/crmEtapesServeur.ts`) : par défaut J+3 appeler, J+7 relancer, J+14 dernière relance avec alerte à la direction commerciale (commercial en copie). Une seule activité par étape et par devis ; si une étape n'a pas été faite, la suivante la remplace ; une action prévue à la main sur le devis suspend la suite ; devis validé, refusé ou annulé → relances prévues retirées. Après un arrêt de la minuterie, seule l'étape la plus avancée est créée (pas de rafale). Réglage dans Paramètres → Rôles → Suivi commercial (1 à 6 étapes : jour, action, consigne, « prévenir la direction ») ; le délai « devis sans réponse » devient celui de la première étape (3 jours au lieu de 7). Nouvel événement de notification « Devis toujours sans réponse ». « Ma journée » montre l'étape atteinte (« Relance 2/3 »).
+- **Tableau de bord commercial** (`lib/crmTableauDeBordServeur.ts`, `/api/crm/tableau-de-bord`, `components/crm/TableauDeBordCommercial.tsx`, page `/client/tableau-de-bord`) : ventes du mois face à l'objectif, devis en cours, prévision pondérée, nouveaux contacts, activités, retards ; à faire aujourd'hui ; devis à relancer ; pipeline par étape (montants et pondéré) ; clients à réactiver (client ou fidélisé sans vente depuis un an et sans rien de prévu) ; dernières ventes ; classement de l'équipe (ou objectifs du mois pour un commercial) ; ventes des 12 mois (graphique ou tableau). Ses chiffres, ou toute l'équipe / un commercial avec le droit « rapports de toute l'équipe ».
+- **Accueil** (`lib/permissions.ts`) : un rôle qui a la page Clients sans le tableau de bord général (Commercial, Equipe Commercial) arrive sur le tableau de bord commercial. Ceux qui ont le tableau de bord général y trouvent un onglet « Commercial » (`app/(main)/dashboard/page.tsx`).
+- **Menu et liste des clients** : « Tableau de bord commercial » en tête de Clients, « Doublons » (avec le droit) ; mêmes liens en haut de la liste.
+- `app/api/crm/rapports/route.ts` : le choix « moi / équipe / un commercial » est partagé avec le tableau de bord (même résultat).
+- Tests : `tests/crmEtape3.test.ts` (nouveau : choix des valeurs, remarques, étape après fusion, paires de doublons, étapes de relance, réglage refusé, droit, page d'accueil). **139 tests, tous passent.**
+
+**Erreurs rencontrées & solutions**
+- J'ai écrasé par erreur la route existante des doublons (utilisée par l'alerte à la création) en créant la nouvelle → restaurée telle quelle, la nouvelle route est sous `/api/clients/doublons/paires`.
+- Le calcul de différence de schéma proposait encore de supprimer les tables des scans de dépenses (autre branche) → migration écrite à la main.
+- Les réglages par défaut de l'entreprise ne compilaient plus avec le nouveau champ → champ exclu des valeurs par défaut.
+- Première version des relances : tant que la relance 1 n'était pas faite, la suite s'arrêtait (la direction n'aurait jamais été prévenue) → une étape échue remplace la précédente restée en attente.
+
+**Essai complet sur la base de test (transaction annulée à la fin)**
+Migration appliquée dans une transaction, parcours joué, tout annulé (contrôle après coup : 0 client d'essai, nouvelles tables et colonne absentes). 50 vérifications sur 50 : droit donné aux 4 rôles qui suppriment (DR Commercial oui, Equipe Commercial non) ; paire détectée puis écartée ; aperçu ; fusion (proforma, activité, contact, étiquette déplacés ; téléphone choisi, IFU et secteur repris, remarques réunies ; Jean reste principal ; étape En discussion → Client ; historiques ; trace ; ancien lien et ancien nom pour CampTrack ; refus de refusionner ; fusion en chaîne) ; relances J+2 rien, J+3 appel 1/3, J+7 relance 2/3 (la 1 remplacée), J+14 relance 3/3 avec alerte à la direction et commercial en copie, rien après ; visite prévue à la main → pas de relance ; devis validé → relance retirée ; suite réglée lue ; tableau de bord (ventes du mois, objectif à 50 %, retards, pipeline et pondéré, client à réactiver puis sorti après un appel prévu, dernières ventes, 12 mois, classement de l'équipe).
+
+**À tester / points d'attention**
+- Appliquer la migration sur la base de test : `pnpm prisma migrate deploy`.
+- Le délai « devis sans réponse » passe de 7 jours à 3 jours (première étape) : à ajuster dans Paramètres → Rôles si besoin.
+- La redirection vers le tableau de bord commercial à l'arrivée ne joue que si le contrôle des pages par rôle est activé (comme en local).
+- Rien n'est en production ni enregistré dans git : tout reste local sur `feature/crm`.
+
 ## 2026-12-21 (suite 6) — CRM, étape 2 : pilotage, type de client, parcours des contacts, rôles commerciaux (branche `feature/crm`)
 
 **Demande / Contexte**

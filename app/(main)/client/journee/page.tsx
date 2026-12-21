@@ -34,6 +34,8 @@ type Devis = {
   envoyeLe: string;
   joursSansReponse: number;
   actionPrevue: { id: string; dateDebut: string } | null;
+  /** Relance automatique déjà atteinte (« Relance 2/3 »). */
+  relance: { etape: number; total: number } | null;
 };
 
 type ClientSansAction = {
@@ -53,6 +55,7 @@ type Journee = {
   clientsSansAction: ClientSansAction[];
   chiffres: { enRetard: number; aujourdhui: number; faitesAujourdhui: number; devisSansReponse: number; sansProchaineAction: number };
   delaiRelanceDevis: number;
+  delaiDerniereRelance?: number;
 };
 
 type Fenetre = { clientId: string; clientNom: string; mode: ModeActivite; proformas?: ProformaChoix[] };
@@ -253,8 +256,13 @@ export default function MaJourneePage() {
                         <span className="shrink-0 text-xs font-semibold tabular-nums">{montant(d.totalTTC, d.devise)}</span>
                       </div>
                       <div className="mt-1.5 flex items-center justify-between gap-2 text-xs">
-                        <span className={cn(d.joursSansReponse >= 2 * (donnees?.delaiRelanceDevis ?? 7) ? "font-semibold text-red-600" : "text-amber-700")}>
+                        <span className={cn(d.joursSansReponse >= (donnees?.delaiDerniereRelance ?? 14) ? "font-semibold text-red-600" : "text-amber-700")}>
                           {d.joursSansReponse} jours sans réponse
+                          {d.relance && (
+                            <span className="ml-1.5 rounded bg-amber-50 px-1 py-px text-[10px] font-medium text-amber-800">
+                              Relance {Math.min(d.relance.etape, d.relance.total)}/{d.relance.total}
+                            </span>
+                          )}
                         </span>
                         {d.actionPrevue ? (
                           <span className="text-muted-foreground">Relance prévue {dateActivite(d.actionPrevue.dateDebut).toLowerCase()}</span>

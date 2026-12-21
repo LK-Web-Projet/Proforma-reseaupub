@@ -17,6 +17,8 @@ import { CashJournalLinesCard, type CashJournalLine } from '@/components/dashboa
 import { MonthlyFluctuationChart, type DailyFluctuation } from '@/components/dashboard/MonthlyFluctuationChart';
 import { DepensesDepartementCard } from '@/components/dashboard/DepensesDepartementCard';
 import { AlertCircle, TrendingUp, TrendingDown, Wallet, ArrowLeftRight } from 'lucide-react';
+import { useDroits } from '@/components/DroitsProvider';
+import { TableauDeBordCommercial } from '@/components/crm/TableauDeBordCommercial';
 
 const formatCurrency = (value: number) =>
   new Intl.NumberFormat('fr-FR', {
@@ -62,7 +64,10 @@ export default function DashboardPage() {
   const [monthData, setMonthData] = useState<MonthData | null>(null);
   const [loadingGlobal, setLoadingGlobal] = useState(true);
   const [loadingMonth, setLoadingMonth] = useState(false);
-  const [tab, setTab] = useState<'global' | 'month'>('global');
+  const [tab, setTab] = useState<'global' | 'month' | 'commercial'>('global');
+  // Onglet « Commercial » : pour qui a aussi la page Clients (direction commerciale, administrateurs…).
+  const { droits } = useDroits();
+  const voitCommercial = !!droits?.pages.includes('client');
 
   const fetchGlobal = useCallback(async () => {
     setLoadingGlobal(true);
@@ -97,7 +102,7 @@ export default function DashboardPage() {
   }, [fetchGlobal]);
 
   const handleTabChange = (value: string) => {
-    const next = value === 'month' ? 'month' : 'global';
+    const next = value === 'month' || value === 'commercial' ? value : 'global';
     setTab(next);
     if (next === 'month' && !monthData && !loadingMonth) {
       fetchMonth();
@@ -121,9 +126,10 @@ export default function DashboardPage() {
       </div>
 
       <Tabs value={tab} onValueChange={handleTabChange}>
-        <TabsList className="grid w-full grid-cols-2 lg:w-[300px]">
+        <TabsList className={voitCommercial ? 'grid w-full grid-cols-3 lg:w-[450px]' : 'grid w-full grid-cols-2 lg:w-[300px]'}>
           <TabsTrigger value="global">Général</TabsTrigger>
           <TabsTrigger value="month">Ce mois</TabsTrigger>
+          {voitCommercial && <TabsTrigger value="commercial">Commercial</TabsTrigger>}
         </TabsList>
 
         <TabsContent value="global" className="space-y-8 mt-6">
@@ -152,6 +158,12 @@ export default function DashboardPage() {
             </>
           )}
         </TabsContent>
+
+        {voitCommercial && (
+          <TabsContent value="commercial" className="mt-6">
+            {tab === 'commercial' && <TableauDeBordCommercial titre={false} />}
+          </TabsContent>
+        )}
 
         <TabsContent value="month" className="space-y-8 mt-6">
           {loadingMonth ? (

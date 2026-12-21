@@ -60,7 +60,20 @@ export async function GET(request: Request) {
     ]);
 
     const filtreProformas = compte ? filtreMesProformas(compte) : filtrePorteeProformas(droits);
-    const devis = await devisSansReponse(prisma, { filtre: filtreProformas, delaiJours: reglages.delaiRelanceDevis, maintenant });
+    const devisBruts = await devisSansReponse(prisma, { filtre: filtreProformas, delaiJours: reglages.delaiRelanceDevis, maintenant });
+    // Étape de relance déjà atteinte par proforma (relances automatiques en plusieurs temps ; ancienne relance sans numéro = 1).
+    const relancesFaites = devisBruts.length
+      ? await prisma.activiteCommerciale.findMany({
+          where: { automatique: true, invoiceId: { in: devisBruts.map((d) => d.id) }, statut: { not: "ANNULEE" } },
+          select: { invoiceId: true, etapeRelance: true },
+        })
+      : [];
+    const etapeAtteinte = new Map<string, number>();
+    for (const r of relancesFaites) {
+      if (r.invoiceId) etapeAtteinte.set(r.invoiceId, Math.max(etapeAtteinte.get(r.invoiceId) ?? 0, r.etapeRelance ?? 1));
+    }
+    const totalEtapes = reglages.sequence.length;
+    const devis = devisBruts.map((d) => ({ ...d, relance: etapeAtteinte.has(d.id) ? { etape: etapeAtteinte.get(d.id)!, total: totalEtapes } : null }));
 
     const filtreClients: Prisma.ClientWhereInput[] = [
       { statut: { in: [...ETAPES_A_SUIVRE] } },
@@ -100,6 +113,8 @@ export async function GET(request: Request) {
         sansProchaineAction: nbSansAction,
       },
       delaiRelanceDevis: reglages.delaiRelanceDevis,
+      // Dernière relance prévue (jours) : au-delà, le devis est vraiment en retard.
+      delaiDerniereRelance: reglages.sequence[reglages.sequence.length - 1].jours,
     });
   } catch (error) {
     console.error("Erreur lors de la lecture de la journée :", error);

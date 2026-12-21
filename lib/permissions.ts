@@ -89,6 +89,8 @@ const PAGE_DEFAULT_URLS: Record<PageKey, string> = {
  * coche désormais comme les autres et n'est plus un repli sûr).
  */
 export function resolveLandingUrl(pages: PageKey[] | undefined | null): string {
+  // Commerciaux (page Clients sans le tableau de bord général) : leur tableau de bord commercial.
+  if (pages?.includes("client") && !pages.includes("dashboard")) return "/client/tableau-de-bord";
   if (pages) {
     for (const key of PAGE_KEYS) {
       if (pages.includes(key)) return PAGE_DEFAULT_URLS[key];
@@ -243,6 +245,11 @@ export const MODULES_DROITS: ModuleDroits[] = [
         key: "client.supprimer",
         label: "Supprimer un client ou un prospect",
         description: "Seulement s'il n'a aucune proforma ; ses activités et contacts sont supprimés avec lui.",
+      },
+      {
+        key: "client.fusionner",
+        label: "Fusionner des doublons",
+        description: "Réunir deux fiches du même client : proformas, contacts, activités et historiques passent sur la fiche gardée ; l'autre disparaît.",
       },
       {
         key: "client.supprimerContact",

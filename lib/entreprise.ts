@@ -1,8 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import { EntrepriseConfig, Prisma, TypeBudget } from "@prisma/client";
 
-// Les champs JSON facultatifs (probabilités du pipeline) restent vides : leurs valeurs par défaut vivent dans le code.
-export const DEFAULT_ENTREPRISE: Omit<EntrepriseConfig, "updatedAt" | "probabilitesEtapes"> = {
+// Les champs JSON facultatifs (probabilités du pipeline, suite des relances) restent vides : leurs valeurs par défaut vivent dans le code.
+export const DEFAULT_ENTREPRISE: Omit<EntrepriseConfig, "updatedAt" | "probabilitesEtapes" | "sequenceRelanceDevis"> = {
     id: "singleton",
     nom: "Reseaupub",
     slogan: null,

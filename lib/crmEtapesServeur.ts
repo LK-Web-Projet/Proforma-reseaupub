@@ -8,6 +8,7 @@ import {
   type FaitsClient,
 } from "@/lib/crmEtapes";
 import { journaliserFicheClient } from "@/lib/ficheClientHistorique";
+import { lireSequence, type EtapeRelance } from "@/lib/crmRelances";
 import { lireProbabilites, type Probabilites } from "@/lib/crmRapports";
 import { filtreCommercialDuCompte } from "@/lib/commercialDuCompte";
 
@@ -41,15 +42,20 @@ export async function faitsClient(db: Db, clientId: string): Promise<FaitsClient
 }
 
 /** Réglages du suivi commercial (Paramètres), avec leurs valeurs par défaut. */
-export async function reglagesCrm(db: Db): Promise<{ seuilFidelisation: number; delaiRelanceDevis: number; probabilites: Probabilites }> {
+export async function reglagesCrm(
+  db: Db
+): Promise<{ seuilFidelisation: number; delaiRelanceDevis: number; probabilites: Probabilites; sequence: EtapeRelance[] }> {
   const c = await db.entrepriseConfig.findUnique({
     where: { id: "singleton" },
-    select: { seuilFidelisation: true, delaiRelanceDevis: true, probabilitesEtapes: true },
+    select: { seuilFidelisation: true, probabilitesEtapes: true, sequenceRelanceDevis: true },
   });
+  const sequence = lireSequence(c?.sequenceRelanceDevis);
   return {
     seuilFidelisation: c?.seuilFidelisation ?? SEUIL_FIDELISATION_DEFAUT,
-    delaiRelanceDevis: c?.delaiRelanceDevis ?? 7,
+    // Un devis est « sans réponse » dès la première relance de la suite.
+    delaiRelanceDevis: sequence[0].jours,
     probabilites: lireProbabilites(c?.probabilitesEtapes),
+    sequence,
   };
 }
 

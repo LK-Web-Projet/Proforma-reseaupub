@@ -113,6 +113,10 @@ model EntrepriseConfig {
   // Prévision pondérée : chance de signer selon l'étape, en % ({"PROSPECT":10,"DISCUSSION":25,"DEVIS":50}).
   // Vide = valeurs par défaut (lib/crmRapports.ts).
   probabilitesEtapes        Json?
+  // Relances d'un devis sans réponse, en plusieurs temps (lib/crmRelances.ts) :
+  // [{"jours":3,"type":"APPEL","objet":"…","alerter":false}, …]. Vide = suite par défaut.
+  // delaiRelanceDevis reste le délai de la première relance (liste « devis sans réponse »).
+  sequenceRelanceDevis      Json?
   updatedAt                 DateTime     @updatedAt
 }
 
@@ -158,6 +162,10 @@ model Client {
   ficheHistorique    ClientFicheHistorique[]
   activites          ActiviteCommerciale[]
   etiquettes         EtiquetteClient[]
+  // Fiches fusionnées dans celle-ci (doublons), et paires marquées « pas un doublon ».
+  fusions            ClientFusion[]
+  nonDoublonsA       ClientNonDoublon[]      @relation("NonDoublonA")
+  nonDoublonsB       ClientNonDoublon[]      @relation("NonDoublonB")
 
   @@index([statut])
   @@index([responsableId])
@@ -266,6 +274,8 @@ model ActiviteCommerciale {
   contactId       String?
   invoiceId       String?
   automatique     Boolean           @default(false)
+  // Relance automatique d'un devis : numéro de l'étape de la suite (1, 2, 3…), une seule fois chacune.
+  etapeRelance    Int?
   rappelNotifieAt DateTime?
   createdById     String?
   createdAt       DateTime          @default(now())
@@ -310,6 +320,38 @@ model ContactClient {
 
 // Étiquettes libres des clients et prospects (« Grand compte », « Salon 2026 », « Relancer en janvier »…),
 // pour filtrer la liste et le pipeline. Créées par qui a le droit « client.etiquettes ».
+// Fiche absorbée par une fusion de doublons (lib/crmFusionServeur.ts) : son ancien identifiant (les liens
+// vers /client/<ancien> mènent à la fiche gardée), son ancien nom (l'application des campagnes, qui
+// retrouve un client par son nom, retombe sur la fiche gardée) et une copie de la fiche telle qu'elle était.
+model ClientFusion {
+  id          String   @id @default(uuid())
+  clientId    String
+  ancienId    String   @unique
+  ancienNom   String
+  donnees     Json
+  auteurEmail String?
+  auteurNom   String?
+  createdAt   DateTime @default(now())
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId])
+  @@index([ancienNom])
+}
+
+// Deux fiches qui se ressemblent mais ne sont pas le même client : la paire n'est plus proposée dans
+// « Doublons probables » (clientAId < clientBId).
+model ClientNonDoublon {
+  clientAId   String
+  clientBId   String
+  auteurEmail String?
+  createdAt   DateTime @default(now())
+  clientA     Client   @relation("NonDoublonA", fields: [clientAId], references: [id], onDelete: Cascade)
+  clientB     Client   @relation("NonDoublonB", fields: [clientBId], references: [id], onDelete: Cascade)
+
+  @@id([clientAId, clientBId])
+  @@index([clientBId])
+}
+
 model EtiquetteClient {
   id        String   @id @default(uuid())
   nom       String   @unique

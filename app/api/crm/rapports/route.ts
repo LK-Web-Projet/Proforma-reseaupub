@@ -2,9 +2,9 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getDroits, peut } from "@/lib/authz";
 import { gestionnaireDuCompte } from "@/lib/crmEtapesServeur";
-import { filtreMesClients, filtreMesProformas } from "@/lib/crmSuiviServeur";
 import { periodeLibre, periodePredefinie, PERIODES, type ClePeriode } from "@/lib/crmRapports";
-import { construireRapport, type Perimetre } from "@/lib/crmRapportsServeur";
+import { construireRapport } from "@/lib/crmRapportsServeur";
+import { perimetreCommercial } from "@/lib/crmTableauDeBordServeur";
 
 /**
  * GET /api/crm/rapports?periode=mois|moisPrecedent|trimestre|annee|douzeMois (ou du=AAAA-MM-JJ&au=…)
@@ -28,23 +28,8 @@ export async function GET(request: Request) {
 
   try {
     const moi = await gestionnaireDuCompte(prisma, droits);
-    let perimetre: Perimetre;
-    if (equipe && choix === "tous") {
-      perimetre = { proformas: {}, clients: {}, activites: {}, gestionnaireIds: null };
-    } else if (equipe && choix !== "moi") {
-      const g = await prisma.gestionnaire.findUnique({ where: { id: choix }, select: { id: true, userId: true } });
-      if (!g) return NextResponse.json({ error: "Commercial introuvable." }, { status: 404 });
-      perimetre = {
-        proformas: { gestionnaires: { some: { gestionnaireId: g.id } } },
-        clients: { responsableId: g.id },
-        activites: { assigneId: g.userId ?? "__aucun__" },
-        gestionnaireIds: [g.id],
-      };
-    } else {
-      // Ses propres chiffres : ses proformas, ses clients, ses activités.
-      const compte = { userId: droits.userId, email: droits.email };
-      perimetre = { proformas: filtreMesProformas(compte), clients: filtreMesClients(compte), activites: { assigneId: droits.userId }, gestionnaireIds: moi ? [moi] : [] };
-    }
+    const perimetre = await perimetreCommercial(prisma, { equipe, choix, compte: { userId: droits.userId, email: droits.email }, moi });
+    if (!perimetre) return NextResponse.json({ error: "Commercial introuvable." }, { status: 404 });
 
     const [rapport, commerciaux] = await Promise.all([
       construireRapport(prisma, periode, perimetre),

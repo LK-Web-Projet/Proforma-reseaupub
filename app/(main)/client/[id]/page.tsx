@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, FormEvent, useMemo, useCallback } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,6 +32,7 @@ import { ActionsEtape, FilAriane, HistoriqueClient, type EtapeHistorique, type F
 import { ProchainesActions, useActivitesClient } from "@/components/crm/FicheActivites";
 import { ContactsClient, type ContactFiche } from "@/components/crm/ContactsClient";
 import { EtiquettesClient, IndicateursClient, SupprimerClient, TypeAPreciser, type Etiquette } from "@/components/crm/FicheExtras";
+import { FusionDepuisFiche } from "@/components/crm/FusionClients";
 
 type Client = {
   id: string;
@@ -73,6 +74,7 @@ type Client = {
     peutSupprimer: boolean;
     peutSupprimerContact: boolean;
     peutGererEtiquettes: boolean;
+    peutFusionner: boolean;
   };
 };
 
@@ -167,6 +169,7 @@ const statusConfig: Record<string, { label: string; color: string; icon: LucideI
 export default function ClientDetailPage() {
   const { peut } = useDroits();
   const { id } = useParams();
+  const router = useRouter();
   const [client, setClient] = useState<Client | null>(null);
   const [factures, setFactures] = useState<Facture[]>([]);
   const [loadingClient, setLoadingClient] = useState(true);
@@ -200,6 +203,15 @@ export default function ClientDetailPage() {
         setClient(null);
         return;
       }
+      if (clientRes.status === 404) {
+        // Fiche fusionnée dans une autre : on y va directement.
+        const d = await clientRes.json().catch(() => ({}));
+        if (typeof d.fusionneeDans === "string") {
+          toast.info(typeof d.error === "string" ? d.error : "Cette fiche a été fusionnée.");
+          router.replace(`/client/${d.fusionneeDans}`);
+          return;
+        }
+      }
       if (!clientRes.ok) throw new Error("Client non trouvé");
       const clientData = await clientRes.json();
       setClient(clientData);
@@ -215,7 +227,7 @@ export default function ClientDetailPage() {
       setLoadingClient(false);
       setLoadingFactures(false);
     }
-  }, [id]);
+  }, [id, router]);
 
   useEffect(() => {
     fetchData();
@@ -360,10 +372,12 @@ export default function ClientDetailPage() {
                 <Link href={`/facture/new?clientId=${client.id}`}><FileText className="w-4 h-4 mr-2" /> Créer une facture</Link>
             </Button>
             )}
+            {client.crm.peutFusionner && <FusionDepuisFiche mode="bouton" client={client} onFusionne={(r) => (r.clientId === client.id ? void fetchData(true) : router.push(`/client/${r.clientId}`))} />}
             {client.crm.peutSupprimer && <SupprimerClient clientId={client.id} nom={client.nom} nbActivites={client.crm.nbActivites} />}
         </div>
       </div>
 
+      {client.crm.peutFusionner && <FusionDepuisFiche mode="alerte" client={client} onFusionne={(r) => (r.clientId === client.id ? void fetchData(true) : router.push(`/client/${r.clientId}`))} />}
       {!client.type && peut("client.modifier") && <TypeAPreciser clientId={client.id} onFait={() => fetchData(true)} />}
 
       {/* Suivi commercial : fil d'Ariane, actions d'étape, commercial attitré */}

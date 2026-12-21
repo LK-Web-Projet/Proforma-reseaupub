@@ -38,6 +38,8 @@ import {
   CalendarDays,
   TrendingUp,
   FileSpreadsheet,
+  Gauge,
+  Combine,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -89,6 +91,11 @@ const facture = [
 // Menu client.
 const client = [
   {
+    title: "Tableau de bord commercial",
+    url: "/client/tableau-de-bord",
+    icon: Gauge,
+  },
+  {
     title: "Clients et prospects",
     url: "/client",
     icon: Calendar,
@@ -118,6 +125,12 @@ const client = [
     url: "/client/import",
     icon: FileSpreadsheet,
     droit: "client.importer",
+  },
+  {
+    title: "Doublons",
+    url: "/client/doublons",
+    icon: Combine,
+    droit: "client.fusionner",
   },
 ];
 const Commercial = [

@@ -1,14 +1,17 @@
+import type { Prisma, PrismaClient } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { escapeHtml } from "@/lib/email/sendEmail";
 import { notifier } from "@/lib/notifications/notifier";
 import { bornesJourBenin, LIBELLES_TYPE_ACTIVITE, RAPPEL_AVANT_MINUTES, type TypeActivite } from "@/lib/crmActivites";
 import { reglagesCrm } from "@/lib/crmEtapesServeur";
 import { devisSansReponse } from "@/lib/crmSuiviServeur";
+import { etapeDue, libelleEtapeRelance } from "@/lib/crmRelances";
 
 /**
  * Tâches automatiques du suivi commercial (lancées par lib/taches/planificateur.ts) :
- * - relance des devis : une proforma envoyée sans réponse depuis le délai des réglages reçoit une
- *   activité « Relancer » pour son commercial — une seule fois par proforma ;
+ * - relance des devis en plusieurs temps : une proforma envoyée sans réponse reçoit, à chaque étape de
+ *   la suite des réglages (J+3 appeler, J+7 relancer…), une activité pour son commercial — une seule fois
+ *   par étape ; la dernière peut prévenir la direction commerciale ;
  * - rappel d'activité : 15 minutes avant un appel ou un rendez-vous prévu, à la personne assignée ;
  * - résumé du matin : à chacun, ses activités du jour et en retard.
  */
@@ -17,32 +20,93 @@ const APP_URL = () => process.env.NEXT_PUBLIC_APP_URL || "https://proforma.resea
 const heureBenin = (d: Date) => new Intl.DateTimeFormat("fr-FR", { timeZone: "Africa/Porto-Novo", hour: "2-digit", minute: "2-digit" }).format(d);
 const jourBenin = (d: Date) => new Intl.DateTimeFormat("fr-FR", { timeZone: "Africa/Porto-Novo", day: "numeric", month: "long" }).format(d);
 
-/** Crée l'activité « Relancer » des devis sans réponse qui n'en ont jamais eu. */
-export async function creerRelancesDevis(maintenant = new Date()): Promise<string> {
-  const { delaiRelanceDevis } = await reglagesCrm(prisma);
-  const devis = await devisSansReponse(prisma, { delaiJours: delaiRelanceDevis, maintenant });
+type Db = Prisma.TransactionClient | PrismaClient;
+type Envoi = typeof notifier;
+
+/**
+ * Relances des devis sans réponse, en plusieurs temps (suite des réglages, lib/crmRelances.ts) : pour chaque
+ * proforma « Envoyée », l'étape échue la plus avancée qui n'a pas encore été créée devient une activité
+ * pour son commercial. Elle remplace la relance automatique précédente si celle-ci n'a pas été faite (la
+ * suite avance quand même, jusqu'à prévenir la direction) ; une action prévue à la main par le
+ * commercial sur la proforma, elle, suspend la suite. Une étape « prévenir la direction » envoie aussi
+ * une alerte aux personnes qui voient les rapports de toute l'équipe.
+ * Avant cela, les relances automatiques encore prévues d'un devis qui n'attend plus de réponse (validé,
+ * annulé, archivé…) sont annulées.
+ */
+export async function creerRelancesDevis(maintenant = new Date(), db: Db = prisma, envoyer: Envoi = notifier): Promise<string> {
+  const { sequence } = await reglagesCrm(db);
+
+  const menage = await db.activiteCommerciale.updateMany({
+    where: { automatique: true, statut: "PLANIFIEE", invoiceId: { not: null }, invoice: { statut: { not: "Envoyer" } } },
+    data: { statut: "ANNULEE", resultat: null },
+  });
+
+  const devis = await devisSansReponse(db, { delaiJours: sequence[0].jours, maintenant });
+  const ids = devis.map((d) => d.id);
+  const [deja, prevuesALaMain] = await Promise.all([
+    db.activiteCommerciale.findMany({
+      where: { invoiceId: { in: ids }, automatique: true },
+      select: { id: true, invoiceId: true, etapeRelance: true, statut: true },
+    }),
+    db.activiteCommerciale.findMany({ where: { invoiceId: { in: ids }, automatique: false, statut: "PLANIFIEE" }, select: { invoiceId: true } }),
+  ]);
+  const creees = new Map<string, number[]>();
+  // Relance automatique d'avant les étapes (une seule par devis) : comptée comme la première.
+  for (const a of deja) if (a.invoiceId) creees.set(a.invoiceId, [...(creees.get(a.invoiceId) ?? []), a.etapeRelance ?? 1]);
+  const suspendus = new Set(prevuesALaMain.map((a) => a.invoiceId));
+
+  const alertes: { d: (typeof devis)[number]; numero: number; faites: number }[] = [];
   let n = 0;
   for (const d of devis) {
-    if (d.actionPrevue) continue;
-    // Une seule relance automatique par proforma, même si elle a été faite ou annulée depuis.
-    const deja = await prisma.activiteCommerciale.count({ where: { invoiceId: d.id, type: "RELANCE", automatique: true } });
-    if (deja > 0) continue;
-    await prisma.activiteCommerciale.create({
+    if (suspendus.has(d.id)) continue;
+    const faites = creees.get(d.id) ?? [];
+    const i = etapeDue(d.joursSansReponse, sequence, faites);
+    if (i === null) continue;
+    const e = sequence[i];
+    // La relance automatique précédente, pas faite, est remplacée par celle-ci.
+    const enAttente = deja.filter((a) => a.invoiceId === d.id && a.statut === "PLANIFIEE").map((a) => a.id);
+    if (enAttente.length) await db.activiteCommerciale.updateMany({ where: { id: { in: enAttente } }, data: { statut: "ANNULEE", resultat: null } });
+    await db.activiteCommerciale.create({
       data: {
         clientId: d.client.id,
         invoiceId: d.id,
-        type: "RELANCE",
+        type: e.type,
         statut: "PLANIFIEE",
-        objet: `Relancer le devis ${d.numero}`,
-        compteRendu: `Envoyé le ${jourBenin(d.envoyeLe)}, sans réponse depuis ${d.joursSansReponse} jours.`,
+        objet: `${libelleEtapeRelance(i + 1, sequence.length)} — ${e.objet} (${d.numero})`.slice(0, 200),
+        compteRendu: `Devis envoyé le ${jourBenin(d.envoyeLe)}, sans réponse depuis ${d.joursSansReponse} jours${
+          enAttente.length ? " (la relance précédente n'a pas été faite)" : faites.length ? ` (${faites.length} relance(s) déjà faite(s))` : ""
+        }.`,
         dateDebut: maintenant,
         automatique: true,
+        etapeRelance: i + 1,
         assigneId: d.relanceurId,
       },
     });
     n++;
+    if (e.alerter) alertes.push({ d, numero: i + 1, faites: faites.length });
   }
-  return `${n} relance(s) de devis créée(s)`;
+
+  if (alertes.length > 0) {
+    const [direction, relanceurs] = await Promise.all([
+      db.user.findMany({ where: { active: true, role: { permissions: { some: { permission: "client.rapportsEquipe" } } } }, select: { email: true } }),
+      db.user.findMany({ where: { id: { in: alertes.map((a) => a.d.relanceurId).filter((x): x is string => !!x) } }, select: { id: true, email: true, nom: true } }),
+    ]);
+    for (const { d, numero } of alertes) {
+      const commercial = relanceurs.find((u) => u.id === d.relanceurId);
+      const sujet = `Devis ${d.numero} toujours sans réponse — ${d.client.nom}`;
+      const message = `${d.joursSansReponse} jours sans réponse, relance ${numero}/${sequence.length}${commercial ? ` confiée à ${commercial.nom}` : ""}. ${d.totalTTC.toLocaleString("fr-FR")} ${d.devise}.`;
+      await envoyer("CRM_RELANCE_ALERTE", {
+        to: direction.map((u) => u.email),
+        cc: commercial ? [commercial.email] : [],
+        subject: sujet,
+        message,
+        lien: `/client/${d.client.id}`,
+        html: `<p style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;"><strong>${escapeHtml(sujet)}</strong><br>${escapeHtml(message)}</p>
+<p style="font-family:Arial,sans-serif;"><a href="${APP_URL()}/client/${d.client.id}">Ouvrir la fiche du client</a></p>`,
+      }).catch((err) => console.error("[crm] alerte relance :", err));
+    }
+  }
+  return `${n} relance(s) de devis créée(s), ${alertes.length} alerte(s), ${menage.count} relance(s) devenue(s) inutile(s) annulée(s)`;
 }
 
 /**

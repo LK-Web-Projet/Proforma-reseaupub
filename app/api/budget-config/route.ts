@@ -6,6 +6,7 @@ import { requirePermission } from "@/lib/authz";
 import { getEntrepriseConfig } from "@/lib/entreprise";
 import { appliquerSeuilFidelisation } from "@/lib/crmEtapesServeur";
 import { lireProbabilites } from "@/lib/crmRapports";
+import { lireSequence, schemaSequenceRelance } from "@/lib/crmRelances";
 import { auteurDepuisUtilisateur } from "@/lib/proformaHistoriqueServeur";
 
 // Paramètres du circuit budget, réservés aux administrateurs (même garde que la page Rôles, où
@@ -34,6 +35,7 @@ const reponse = (config: {
   seuilFidelisation: number;
   delaiRelanceDevis: number;
   probabilitesEtapes?: unknown;
+  sequenceRelanceDevis?: unknown;
 }) => ({
   plafondValidationDeleguee: Number(config.plafondValidationDeleguee),
   typesBudgetSigneRequis: config.typesBudgetSigneRequis,
@@ -46,7 +48,11 @@ const reponse = (config: {
     plafond: config.remisePlafond === null || config.remisePlafond === undefined ? null : Number(config.remisePlafond),
     compterBaissePrix: config.remiseCompterBaissePrix,
   },
-  crm: { seuilFidelisation: config.seuilFidelisation, delaiRelanceDevis: config.delaiRelanceDevis, probabilites: lireProbabilites(config.probabilitesEtapes) },
+  crm: {
+    seuilFidelisation: config.seuilFidelisation,
+    probabilites: lireProbabilites(config.probabilitesEtapes),
+    sequenceRelance: lireSequence(config.sequenceRelanceDevis),
+  },
 });
 
 export async function GET() {
@@ -81,7 +87,8 @@ const schema = z
     crm: z
       .object({
         seuilFidelisation: z.number().int("Nombre entier.").min(2, "Au moins 2 proformas validées.").max(100, "Au plus 100."),
-        delaiRelanceDevis: z.number().int("Nombre de jours entier.").min(1, "Au moins 1 jour.").max(90, "Au plus 90 jours."),
+        // Relances d'un devis sans réponse, en plusieurs temps (lib/crmRelances.ts).
+        sequenceRelance: schemaSequenceRelance.optional(),
         // Prévision pondérée : chance de signer selon l'étape (%).
         probabilites: z
           .object({
@@ -117,7 +124,9 @@ export async function PUT(request: NextRequest) {
       ...(plafondPetiteDepense !== undefined ? { plafondPetiteDepense } : {}),
       ...(liasseExigeePourSolde !== undefined ? { liasseExigeePourSolde } : {}),
       ...(delaiRelanceFactureClient !== undefined ? { delaiRelanceFactureClient } : {}),
-      ...(crm ? { seuilFidelisation: crm.seuilFidelisation, delaiRelanceDevis: crm.delaiRelanceDevis } : {}),
+      ...(crm ? { seuilFidelisation: crm.seuilFidelisation } : {}),
+      // Le délai de la première relance reste aussi dans l'ancienne colonne (devis « sans réponse »).
+      ...(crm?.sequenceRelance ? { sequenceRelanceDevis: crm.sequenceRelance, delaiRelanceDevis: crm.sequenceRelance[0].jours } : {}),
       ...(crm?.probabilites ? { probabilitesEtapes: crm.probabilites } : {}),
       ...(remise
         ? { remiseSeuilAccord: remise.seuil, remisePlafond: remise.plafond, remiseCompterBaissePrix: remise.compterBaissePrix }

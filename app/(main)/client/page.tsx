@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ClientTableSkeleton } from "@/components/ClientTableSkeleton";
-import { Search, UserPlus, FileText, CheckCircle2, Wallet, CheckSquare, Columns3, Zap, BarChart3, CalendarDays, FileSpreadsheet, Building2, Landmark, UserRound, Tag } from "lucide-react";
+import { Search, UserPlus, FileText, CheckCircle2, Wallet, CheckSquare, Columns3, Zap, BarChart3, CalendarDays, FileSpreadsheet, Building2, Landmark, UserRound, Tag, Gauge, Combine } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { ClientModal } from "@/components/ClientModal";
 import { ProspectRapideDialog } from "@/components/crm/ProspectRapide";
@@ -144,6 +144,9 @@ export default function ClientsPage() {
         </div>
         <div className="flex flex-wrap gap-2 shrink-0">
           <Button asChild variant="outline">
+            <Link href="/client/tableau-de-bord"><Gauge className="w-4 h-4 mr-2" /> Tableau de bord</Link>
+          </Button>
+          <Button asChild variant="outline">
             <Link href="/client/pipeline"><Columns3 className="w-4 h-4 mr-2" /> Pipeline</Link>
           </Button>
           <Button asChild variant="outline">
@@ -155,6 +158,11 @@ export default function ClientsPage() {
           {peut("client.importer") && (
           <Button asChild variant="outline">
             <Link href="/client/import"><FileSpreadsheet className="w-4 h-4 mr-2" /> Importer</Link>
+          </Button>
+          )}
+          {peut("client.fusionner") && (
+          <Button asChild variant="outline">
+            <Link href="/client/doublons"><Combine className="w-4 h-4 mr-2" /> Doublons</Link>
           </Button>
           )}
           {peut("client.creer") && (
