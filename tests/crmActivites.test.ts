@@ -12,6 +12,8 @@ import { devisSansReponse } from "@/lib/crmSuiviServeur";
 import { remplacerContacts } from "@/lib/ficheClientServeur";
 
 const auteur = { userId: "u1", email: "moi@reseaupub.com", nom: "Moi" };
+/** Compte rendu valable (obligatoire pour tout échange fait, lib/crmPreuves.ts). */
+const CR = "Intéressé, attend le prix lundi";
 
 describe("Activités — dates au Bénin", () => {
   it("le jour commence à minuit heure du Bénin (23 h UTC la veille)", () => {
@@ -46,7 +48,7 @@ describe("Activités — saisie", () => {
     assert.equal(schemaNouvelleActivite.safeParse({ type: "NOTE" }).success, false);
     assert.equal(schemaNouvelleActivite.safeParse({ type: "NOTE", compteRendu: "Client pressé" }).success, true);
     assert.equal(schemaNouvelleActivite.safeParse({ type: "APPEL" }).success, false);
-    assert.equal(schemaNouvelleActivite.safeParse({ type: "APPEL", statut: "FAITE" }).success, true);
+    assert.equal(schemaNouvelleActivite.safeParse({ type: "APPEL", statut: "FAITE", compteRendu: CR }).success, true);
     const r = schemaNouvelleActivite.parse({ type: "RENDEZ_VOUS", dateDebut: "2026-12-22T09:00:00Z", objet: "  ", contactId: "" });
     assert.equal(r.statut, "PLANIFIEE");
     assert.equal(r.objet, null);
@@ -60,7 +62,7 @@ describe("Activités — saisie", () => {
   });
 
   it("modification : un champ absent reste absent (il ne sera pas effacé)", () => {
-    const m = schemaModifActivite.parse({ statut: "FAITE" });
+    const m = schemaModifActivite.parse({ statut: "ANNULEE" });
     assert.equal(m.compteRendu, undefined);
     assert.equal(m.assigneId, undefined);
     assert.equal(schemaModifActivite.parse({ assigneId: "" }).assigneId, null);
@@ -133,7 +135,7 @@ function fausseBase(
 describe("Activités — enregistrement (serveur)", () => {
   it("noter un appel fait chez un prospect : faite maintenant, pour soi, et propose « En discussion »", async () => {
     const b = fausseBase();
-    const r = await creerActivite(b.db, "c1", schemaNouvelleActivite.parse({ type: "APPEL", statut: "FAITE", resultat: "INTERESSE" }), auteur);
+    const r = await creerActivite(b.db, "c1", schemaNouvelleActivite.parse({ type: "APPEL", statut: "FAITE", resultat: "INTERESSE", compteRendu: CR }), auteur);
     assert.equal(r.activite.statut, "FAITE");
     assert.equal(r.activite.assigneId, "u1");
     assert.ok(b.activites[0].faiteLe instanceof Date);
@@ -164,7 +166,7 @@ describe("Activités — enregistrement (serveur)", () => {
 
   it("refuse le contact d'un autre client et un compte inactif", async () => {
     const b = fausseBase({ contacts: [{ id: "k1", clientId: "autre" }], actifs: ["u1"] });
-    await assert.rejects(creerActivite(b.db, "c1", schemaNouvelleActivite.parse({ type: "APPEL", statut: "FAITE", contactId: "k1" }), auteur), RefusActivite);
+    await assert.rejects(creerActivite(b.db, "c1", schemaNouvelleActivite.parse({ type: "APPEL", statut: "FAITE", contactId: "k1", compteRendu: CR }), auteur), RefusActivite);
     await assert.rejects(
       creerActivite(b.db, "c1", schemaNouvelleActivite.parse({ type: "APPEL", dateDebut: "2026-12-22T09:00:00Z", assigneId: "u9" }), auteur),
       RefusActivite
@@ -177,7 +179,7 @@ describe("Activités — enregistrement (serveur)", () => {
     const r = await creerActivite(
       b.db,
       "c1",
-      schemaNouvelleActivite.parse({ type: "APPEL", statut: "FAITE", contactId: "k1", suite: { type: "RENDEZ_VOUS", dateDebut: "2026-12-23T09:00:00Z" } }),
+      schemaNouvelleActivite.parse({ type: "APPEL", statut: "FAITE", contactId: "k1", compteRendu: CR, suite: { type: "RENDEZ_VOUS", dateDebut: "2026-12-23T09:00:00Z" } }),
       auteur
     );
     assert.ok(r.suite);
@@ -196,7 +198,7 @@ describe("Activités — enregistrement (serveur)", () => {
     await modifierActivite(b.db, activite.id, schemaModifActivite.parse({ dateDebut: "2026-12-23T09:00:00Z" }), auteur);
     assert.equal(b.activites[0].rappelNotifieAt, null);
 
-    const fait = await modifierActivite(b.db, activite.id, schemaModifActivite.parse({ statut: "FAITE", resultat: "JOINT", compteRendu: "OK" }), auteur);
+    const fait = await modifierActivite(b.db, activite.id, schemaModifActivite.parse({ statut: "FAITE", resultat: "JOINT", compteRendu: CR }), auteur);
     assert.equal(fait.activite.statut, "FAITE");
     assert.ok(b.activites[0].faiteLe instanceof Date);
     assert.equal(b.activites[0].resultat, "JOINT");
@@ -221,7 +223,7 @@ describe("Activités — trace de WhatsApp ou de l'appel lancé depuis l'applica
 
   it("l'échange WhatsApp noté ensuite reprend tout seul la trace la plus récente (même commercial, même client)", async () => {
     const b = fausseBase({ ouvertures: [ouverture("o1", "WHATSAPP", 3), ouverture("o2", "WHATSAPP", 1), ouverture("o3", "APPEL", 0.5)] });
-    await creerActivite(b.db, "c1", schemaNouvelleActivite.parse({ type: "WHATSAPP", statut: "FAITE" }), auteur);
+    await creerActivite(b.db, "c1", schemaNouvelleActivite.parse({ type: "WHATSAPP", statut: "FAITE", compteRendu: CR }), auteur);
     assert.equal(b.ouvertures.find((o) => o.id === "o2")!.activiteId, "a1");
     assert.equal(b.ouvertures.find((o) => o.id === "o1")!.activiteId, null);
     assert.equal(b.ouvertures.find((o) => o.id === "o3")!.activiteId, null, "un appel n'est pas un échange WhatsApp");
@@ -231,7 +233,7 @@ describe("Activités — trace de WhatsApp ou de l'appel lancé depuis l'applica
     const b = fausseBase({
       ouvertures: [ouverture("vieux", "WHATSAPP", 13), ouverture("collegue", "WHATSAPP", 1, { userId: "u2" }), ouverture("ailleurs", "WHATSAPP", 1, { clientId: "c2" })],
     });
-    await creerActivite(b.db, "c1", schemaNouvelleActivite.parse({ type: "WHATSAPP", statut: "FAITE" }), auteur);
+    await creerActivite(b.db, "c1", schemaNouvelleActivite.parse({ type: "WHATSAPP", statut: "FAITE", compteRendu: CR }), auteur);
     await creerActivite(b.db, "c1", schemaNouvelleActivite.parse({ type: "WHATSAPP", statut: "PLANIFIEE", dateDebut: "2026-12-30T09:00:00Z" }), auteur);
     assert.ok(b.ouvertures.every((o) => o.activiteId === null));
   });
@@ -257,9 +259,22 @@ describe("Activités — trace de WhatsApp ou de l'appel lancé depuis l'applica
     assert.equal(schemaNouvelleActivite.safeParse({ ...base, resultat: "JOINT", compteRendu: "ok vu" }).success, false);
     assert.equal(schemaNouvelleActivite.safeParse({ ...base, resultat: "JOINT", compteRendu: "Valide le devis, livraison vendredi" }).success, true);
     assert.equal(schemaNouvelleActivite.safeParse({ ...base, resultat: "PAS_DE_REPONSE" }).success, true);
-    assert.equal(schemaNouvelleActivite.safeParse({ type: "WHATSAPP", statut: "FAITE" }).success, true, "sans trace, rien n'est imposé");
+    assert.equal(schemaNouvelleActivite.safeParse({ type: "WHATSAPP", statut: "FAITE", compteRendu: CR }).success, true, "sans trace, le résultat n'est pas imposé");
     assert.equal(schemaModifActivite.safeParse({ statut: "FAITE", ouvertureId: "o1", resultat: "INTERESSE" }).success, false);
     assert.equal(schemaModifActivite.safeParse({ statut: "FAITE", ouvertureId: "o1", resultat: "INTERESSE", compteRendu: "Rappeler mardi pour le visuel" }).success, true);
+  });
+
+  it("tout échange marqué fait demande un compte rendu (sauf « Pas de réponse ») ; pas une activité prévue ni annulée", () => {
+    for (const type of ["APPEL", "RENDEZ_VOUS", "EMAIL", "WHATSAPP", "VISITE", "RELANCE"]) {
+      assert.equal(schemaNouvelleActivite.safeParse({ type, statut: "FAITE" }).success, false, type);
+      assert.equal(schemaNouvelleActivite.safeParse({ type, statut: "FAITE", compteRendu: "RAS" }).success, false, `${type} : trop court`);
+      assert.equal(schemaNouvelleActivite.safeParse({ type, statut: "FAITE", compteRendu: CR }).success, true, type);
+    }
+    assert.equal(schemaNouvelleActivite.safeParse({ type: "APPEL", statut: "FAITE", resultat: "PAS_DE_REPONSE" }).success, true);
+    assert.equal(schemaNouvelleActivite.safeParse({ type: "APPEL", statut: "PLANIFIEE", dateDebut: "2026-12-30T09:00:00Z" }).success, true);
+    assert.equal(schemaModifActivite.safeParse({ statut: "FAITE", resultat: "JOINT" }).success, false);
+    assert.equal(schemaModifActivite.safeParse({ statut: "ANNULEE" }).success, true);
+    assert.equal(schemaModifActivite.safeParse({ dateDebut: "2026-12-30T09:00:00Z" }).success, true, "décaler ne demande rien");
   });
 
   it("une note ne prend jamais de trace", async () => {

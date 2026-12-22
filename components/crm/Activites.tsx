@@ -578,8 +578,10 @@ export function ActiviteDialog({
   if (!mode) return null;
 
   const suite = avecSuite && suiteDate ? { type: suiteType, dateDebut: new Date(suiteDate).toISOString(), objet: null } : null;
-  // Point obligatoire au retour de WhatsApp ou d'un appel (sauf « Pas de réponse »).
-  const pointExige = pointRequis && (faite || terminer) && !note && !decaler;
+  // Compte rendu obligatoire pour tout échange fait (sauf « Pas de réponse ») ; au retour de WhatsApp ou
+  // d'un appel, le résultat aussi (lib/crmPreuves.ts, refusPointEchange).
+  const pointExige = (faite || terminer) && !note && !decaler;
+  const resultatExige = pointExige && (pointRequis || !!ouvertureId);
   const pointLibre = resultat === 'PAS_DE_REPONSE';
   const longueurPoint = compteRendu.trim().length;
 
@@ -588,9 +590,9 @@ export function ActiviteDialog({
     if (note && !compteRendu.trim()) return setErreur('Écrivez la note.');
     if (!note && !date) return setErreur('Indiquez la date.');
     if (avecSuite && !suiteDate) return setErreur('Indiquez la date de la prochaine action.');
-    if (pointExige && !resultat) return setErreur("Choisissez le résultat de l'échange.");
+    if (resultatExige && !resultat) return setErreur("Choisissez le résultat de l'échange.");
     if (pointExige && !pointLibre && longueurPoint < MIN_POINT_ECHANGE) {
-      return setErreur(`Faites le point sur l'échange : ce qui a été dit, ce que le client attend, la suite (${MIN_POINT_ECHANGE} caractères au moins).`);
+      return setErreur(`Écrivez le compte rendu de l'échange : ce qui a été dit, ce que le client attend, la suite (${MIN_POINT_ECHANGE} caractères au moins).`);
     }
     setEnvoi(true);
     try {
@@ -824,17 +826,19 @@ export function ActiviteDialog({
             <>
               {!note && (
                 <div className="space-y-1.5">
-                  <Label>Résultat{pointExige ? ' *' : ''}</Label>
+                  <Label>Résultat{resultatExige ? ' *' : ''}</Label>
                   <Puces valeurs={RESULTATS_ACTIVITE} libelles={LIBELLES_RESULTAT} valeur={resultat} onChange={setResultat} label="Résultat" />
                 </div>
               )}
               {pointExige && (
                 <div className="space-y-1.5 rounded-lg border-2 border-primary/30 bg-primary/5 p-3">
                   <Label htmlFor="point-echange" className="text-base">
-                    Point sur l&apos;échange{pointLibre ? '' : ' *'}
+                    {pointRequis ? 'Point sur l’échange' : 'Compte rendu de l’échange'}
+                    {pointLibre ? '' : ' *'}
                   </Label>
                   <p className="text-xs text-muted-foreground">
                     Ce qui a été dit, ce que le client attend (prix, quantités, délais), ce qui a été promis, la suite.
+                    {pointLibre ? ' Facultatif quand il n’y a pas eu de réponse.' : ''}
                   </p>
                   <Textarea
                     id="point-echange"

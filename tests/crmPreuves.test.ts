@@ -40,14 +40,15 @@ describe("Preuves des échanges — règles", () => {
     assert.equal(ouvertureRattachable({ ...o, createdAt: new Date("2026-12-22T16:00:00Z") }, "WHATSAPP", noteLe), false, "trace postérieure");
   });
 
-  it("point sur l'échange : exigé au retour (trace donnée) pour un échange fait, sauf pas de réponse ou note", () => {
+  it("compte rendu exigé pour tout échange fait (sauf pas de réponse ou note) ; résultat exigé au retour (trace donnée)", () => {
     const base = { type: "APPEL", statut: "FAITE", ouvertureId: "o1" };
     assert.match(refusPointEchange(base)!, /résultat/);
-    assert.match(refusPointEchange({ ...base, resultat: "JOINT", compteRendu: "x".repeat(MIN_POINT_ECHANGE - 1) })!, /point sur l'échange/);
+    assert.match(refusPointEchange({ ...base, resultat: "JOINT", compteRendu: "x".repeat(MIN_POINT_ECHANGE - 1) })!, /compte rendu/);
     assert.equal(refusPointEchange({ ...base, resultat: "JOINT", compteRendu: "x".repeat(MIN_POINT_ECHANGE) }), null);
     assert.equal(refusPointEchange({ ...base, resultat: "JOINT", compteRendu: `  ${"x".repeat(MIN_POINT_ECHANGE - 1)}   ` }) !== null, true, "les espaces ne comptent pas");
     assert.equal(refusPointEchange({ ...base, resultat: "PAS_DE_REPONSE" }), null);
-    assert.equal(refusPointEchange({ ...base, ouvertureId: null }), null);
+    assert.match(refusPointEchange({ ...base, ouvertureId: null })!, /compte rendu/, "sans trace : pas de résultat imposé, mais le compte rendu oui");
+    assert.equal(refusPointEchange({ ...base, ouvertureId: null, compteRendu: "x".repeat(MIN_POINT_ECHANGE) }), null);
     assert.equal(refusPointEchange({ ...base, statut: "PLANIFIEE" }), null);
     assert.equal(refusPointEchange({ ...base, type: "NOTE" }), null);
   });

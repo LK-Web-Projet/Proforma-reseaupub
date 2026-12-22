@@ -25,6 +25,28 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-22 (suite 3) — CRM : compte rendu obligatoire pour tout échange marqué fait
+
+**Demande / Contexte**
+Le compte rendu, déjà obligatoire au retour de WhatsApp ou d'un appel, doit l'être aussi pour tous les autres échanges.
+
+**Modifications apportées**
+- Règle générale (`refusPointEchange` dans `lib/crmPreuves.ts`, vérifiée par le serveur à la création et quand on marque une activité faite) :
+  - tout échange marqué fait (appel, WhatsApp, e-mail, rendez-vous, visite, relance) demande un compte rendu d'au moins 15 caractères ;
+  - exceptions : le résultat « Pas de réponse », et la note, qui demandait déjà un texte ;
+  - une activité seulement prévue, décalée ou annulée ne demande rien ;
+  - au retour de WhatsApp ou d'un appel lancé depuis l'application, le résultat reste aussi obligatoire.
+- Fenêtre « Fait » / « Noter » (`components/crm/Activites.tsx`) : le champ « Compte rendu de l'échange * » est mis en valeur, avec le guide et le compteur. Au retour de WhatsApp, il s'appelle « Point sur l'échange ». Avec « Pas de réponse », il devient facultatif.
+- Les activités créées automatiquement par l'application (relances prévues) ne sont pas concernées : elles sont créées « à faire ».
+
+**Vérifications**
+- Code sans erreur, style sans remarque, 152 tests réussis (anciens tests complétés d'un compte rendu, nouveau test sur les 6 types d'échange).
+- Scénario sur la base de test, dans une transaction annulée : 17/17, rien n'est resté en base.
+
+**À tester / points d'attention**
+- Les échanges déjà notés sans compte rendu restent tels quels ; la règle vaut pour les nouveaux.
+- Rien n'est en production ; modifications locales sur `review_code`, non enregistrées dans git.
+
 ## 2026-12-22 (suite 2) — CRM : point sur l'échange obligatoire au retour de WhatsApp ou d'un appel
 
 **Demande / Contexte**

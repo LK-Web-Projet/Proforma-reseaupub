@@ -28,12 +28,13 @@ export const EXTENSIONS_PREUVE = ["jpg", "jpeg", "png", "webp", "heic", "heif", 
  */
 export const DELAI_RATTACHEMENT_HEURES = 12;
 
-/** Point sur l'échange au retour de WhatsApp ou d'un appel : longueur minimale du compte rendu. */
+/** Compte rendu d'un échange fait : longueur minimale. */
 export const MIN_POINT_ECHANGE = 15;
 
 /**
- * Au retour de WhatsApp ou d'un appel lancé depuis l'application (trace donnée), le point sur l'échange
- * est obligatoire : le résultat, et un compte rendu d'au moins 15 caractères, sauf « Pas de réponse ».
+ * Tout échange marqué fait (appel, WhatsApp, e-mail, rendez-vous, visite, relance) demande un compte rendu
+ * d'au moins 15 caractères, sauf « Pas de réponse » (la note a sa propre règle). Au retour de WhatsApp ou
+ * d'un appel lancé depuis l'application (trace donnée), le résultat est aussi obligatoire.
  * Renvoie le message de refus, ou null.
  */
 export function refusPointEchange(a: {
@@ -43,11 +44,11 @@ export function refusPointEchange(a: {
   compteRendu?: string | null;
   ouvertureId?: string | null;
 }): string | null {
-  if (!a.ouvertureId || a.statut !== "FAITE" || a.type === "NOTE") return null;
-  if (!a.resultat) return "Choisissez le résultat de l'échange.";
+  if (a.statut !== "FAITE" || a.type === "NOTE") return null;
+  if (a.ouvertureId && !a.resultat) return "Choisissez le résultat de l'échange.";
   if (a.resultat === "PAS_DE_REPONSE") return null;
   if ((a.compteRendu ?? "").trim().length < MIN_POINT_ECHANGE) {
-    return `Faites le point sur l'échange : ce qui a été dit, ce que le client attend, la suite (${MIN_POINT_ECHANGE} caractères au moins).`;
+    return `Écrivez le compte rendu de l'échange : ce qui a été dit, ce que le client attend, la suite (${MIN_POINT_ECHANGE} caractères au moins).`;
   }
   return null;
 }
