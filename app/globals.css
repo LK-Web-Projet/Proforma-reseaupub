@@ -162,3 +162,66 @@
 @media (prefers-reduced-motion: reduce) {
   .ligne-retard { animation: none; }
 }
+
+/*
+ * Écrans commerciaux sur tablette ou téléphone (au doigt) : la classe `zone-tactile` est posée sur le
+ * corps de la page par les pages Clients (components/crm/ZoneTactile.tsx). Cibles d'au moins 44 px,
+ * champs en 16 px (pas de zoom automatique à la saisie), menus aérés, fenêtres plus larges qui défilent
+ * quand le clavier est ouvert, petits textes agrandis. Rien ne change à la souris.
+ */
+@media (pointer: coarse) {
+  body.zone-tactile [data-slot="button"] {
+    min-height: 2.75rem;
+  }
+  body.zone-tactile [data-slot="button"]:has(> svg:only-child) {
+    min-width: 2.75rem;
+  }
+  body.zone-tactile [data-slot="input"],
+  body.zone-tactile [data-slot="select-trigger"],
+  body.zone-tactile textarea {
+    min-height: 2.75rem;
+    font-size: 16px;
+  }
+  body.zone-tactile [data-slot="select-item"],
+  body.zone-tactile [data-slot="dropdown-menu-item"],
+  body.zone-tactile [data-slot="dropdown-menu-checkbox-item"],
+  body.zone-tactile [data-slot="dropdown-menu-radio-item"] {
+    min-height: 2.75rem;
+    font-size: 15px;
+  }
+  /* Pastilles de choix (type d'activité, vue de l'agenda, filtres…) */
+  body.zone-tactile button[role="radio"],
+  body.zone-tactile button[aria-pressed] {
+    min-height: 2.5rem;
+    font-size: 14px;
+  }
+  body.zone-tactile input[type="checkbox"],
+  body.zone-tactile input[type="radio"] {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+  body.zone-tactile [data-slot="dialog-content"] {
+    min-width: min(36rem, calc(100% - 1.5rem));
+    max-height: 92dvh;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  body.zone-tactile [data-slot="dialog-content"] > * {
+    flex-shrink: 0;
+  }
+  body.zone-tactile [data-slot="dialog-content"] > [data-slot="dialog-body"] {
+    flex-shrink: 1;
+  }
+  body.zone-tactile [data-slot="dialog-close"] {
+    top: 0.75rem;
+    right: 0.75rem;
+    padding: 0.5rem;
+  }
+  body.zone-tactile .text-\[10px\] {
+    font-size: 11.5px;
+  }
+  body.zone-tactile .text-\[11px\] {
+    font-size: 12.5px;
+  }
+}

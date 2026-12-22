@@ -196,7 +196,7 @@ export default function PipelinePage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Pipeline commercial</h1>
           <p className="text-sm text-muted-foreground">
-            {peutChanger ? "Glissez une carte vers une autre colonne pour changer son étape." : "Où en est chaque client et prospect."} L&apos;étape avance aussi toute seule avec les
+            {peutChanger ? "Glissez une carte vers une autre colonne (ou touchez « … » sur la carte) pour changer son étape." : "Où en est chaque client et prospect."} L&apos;étape avance aussi toute seule avec les
             proformas.
           </p>
         </div>
@@ -251,7 +251,7 @@ export default function PipelinePage() {
       {chargement ? (
         <p className="animate-pulse py-10 text-center text-muted-foreground">Chargement du pipeline…</p>
       ) : (
-        <div className="flex gap-3 overflow-x-auto pb-4">
+        <div className="flex snap-x gap-3 overflow-x-auto overscroll-x-contain pb-4 pointer-coarse:snap-mandatory">
           {colonnes.map((etape) => {
             const cartes = filtres.filter((c) => c.statut === etape);
             const total = cartes.reduce((s, c) => s + (c.devisEnCours.montant || (rangEtape(etape) <= 1 ? c.potentiel ?? 0 : 0)), 0);
@@ -269,7 +269,7 @@ export default function PipelinePage() {
                 onDragLeave={() => setSurvol((s) => (s === etape ? null : s))}
                 onDrop={(e) => surDepot(e, etape)}
                 className={cn(
-                  "flex w-72 shrink-0 flex-col rounded-xl border bg-slate-50/70 transition-colors",
+                  "flex w-72 shrink-0 snap-start flex-col rounded-xl border bg-slate-50/70 transition-colors pointer-coarse:w-80",
                   glisse && !possible && glisse.statut !== etape && "opacity-50",
                   possible && "border-dashed border-primary/50",
                   survol === etape && "bg-primary/5 ring-2 ring-primary/40"
@@ -318,7 +318,7 @@ export default function PipelinePage() {
                           </Link>
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
-                              <Button size="sm" variant="ghost" className="-mr-1 -mt-1 h-6 w-6 shrink-0 p-0" aria-label={`Actions pour ${c.nom}`}>
+                              <Button size="sm" variant="ghost" className="-mr-1 -mt-1 h-6 w-6 shrink-0 p-0 pointer-coarse:-mr-2 pointer-coarse:-mt-2" aria-label={`Actions pour ${c.nom}`}>
                                 <MoreHorizontal className="h-4 w-4" />
                               </Button>
                             </DropdownMenuTrigger>

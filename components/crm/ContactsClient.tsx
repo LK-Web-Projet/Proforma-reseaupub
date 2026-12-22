@@ -164,7 +164,7 @@ export function ContactsClient({
 
         {anciens.length > 0 && (
           <div className="border-t pt-2">
-            <button type="button" onClick={() => setVoirAnciens(!voirAnciens)} className="flex w-full items-center justify-between text-xs font-medium text-muted-foreground hover:text-foreground" aria-expanded={voirAnciens}>
+            <button type="button" onClick={() => setVoirAnciens(!voirAnciens)} className="flex w-full items-center justify-between text-xs font-medium text-muted-foreground pointer-coarse:min-h-11 pointer-coarse:text-sm hover:text-foreground" aria-expanded={voirAnciens}>
               Anciens contacts ({anciens.length})
               <ChevronDown className={cn('h-4 w-4 transition-transform', voirAnciens && 'rotate-180')} />
             </button>

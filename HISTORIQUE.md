@@ -25,6 +25,26 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-22 — CRM : écrans commerciaux adaptés à la tablette, choix du client dans l'agenda
+
+**Demande / Contexte**
+Dans l'agenda, la première fenêtre (choisir le client ou le prospect d'un rendez-vous) était trop petite : la liste se voyait mal, même en cherchant. Les écrans commerciaux servent sur le terrain : tout doit être confortable à la tablette.
+
+**Modifications apportées**
+- **Choix du client** (`components/crm/ChoixClient.tsx`, utilisé dans l'agenda, la fusion et le départ d'un contact) : la liste s'affichait par-dessus le champ, dans une petite fenêtre qui la coupait. Désormais grand champ de recherche et, juste en dessous, liste en grandes lignes à toucher (nom, étape, type, ville, téléphone) ; clients récents avant même de taper ; flèches et Entrée au clavier ; sur tablette, le clavier ne s'ouvre pas tout seul (il cacherait la liste).
+- **Recherche des clients** (`app/api/clients/recherche/route.ts`) : par nom, ville, nom d'une personne à contacter, ou téléphone (chiffres seuls : « 97 00 00 01 » trouve « +229 97000001 », y compris le téléphone d'un contact) ; 30 résultats ; sans texte, les clients qui ont bougé récemment.
+- **Agenda** (`app/(main)/client/agenda/page.tsx`) : vue « Jour » (heures plus hautes, activité avec objet, contact, lieu), choisie d'office sur un écran de moins de 1 024 px (tablette en hauteur) ; « + N autres » du mois ouvre la journée ; boutons plus grands ; fenêtre « Prévoir une activité » large : toucher un client passe directement à la suite ; client absent → « Nouveau prospect » créé sur place avec le nom tapé, puis le rendez-vous.
+- **Nouveau prospect** (`components/crm/ProspectRapide.tsx`) : peut recevoir le nom tapé et, depuis l'agenda, ne propose pas de « première action » (le rendez-vous suit).
+- **Couche tactile des pages Clients** (`components/crm/ZoneTactile.tsx`, `app/(main)/client/layout.tsx`, `app/globals.css`) : sur un écran tactile seulement, et sur les pages Clients et leurs fenêtres : boutons, champs, menus et pastilles de choix d'au moins 44 px ; champs en 16 px (pas de zoom à la saisie sur tablette) ; fenêtres plus larges qui défilent quand le clavier est ouvert ; petits textes agrandis ; cases à cocher plus grandes. À la souris, rien ne change ; le reste de l'application n'est pas touché.
+- **Terrain** : boutons Appeler / WhatsApp de vrais boutons au doigt (`components/crm/Activites.tsx`) ; raccourcis de date, étiquettes, « anciens contacts » plus faciles à toucher ; « Voir plus » des proformas d'une fiche visible sans survol ; pipeline : colonnes qui se calent au glissement du doigt, indication du menu « … » pour changer d'étape (le glisser-déposer ne marche qu'à la souris).
+
+**Vérifications**
+Code sans erreur, style sans remarque, 139 tests réussis, construction complète réussie (les nouvelles règles tactiles sont bien dans la feuille de style produite). Recherche par téléphone essayée sur la base de test (lecture seule) : un numéro enregistré avec des espaces est bien retrouvé par ses chiffres. Pas encore vu sur une vraie tablette.
+
+**À tester / points d'attention**
+- Sur une tablette (en hauteur et en largeur) : agenda (vue Jour, prévoir un rendez-vous, nouveau prospect), Ma journée, pipeline, fiche client, tableau de bord.
+- Rien n'est en production ; modifications locales sur la branche `review_code` (non enregistrées dans git).
+
 ## 2026-12-21 (suite 7) — CRM, étape 3 : fusion des doublons, relances en plusieurs temps, tableau de bord commercial (branche `feature/crm`)
 
 **Demande / Contexte**

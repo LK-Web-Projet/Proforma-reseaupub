@@ -23,7 +23,7 @@ export function PastilleEtiquette({ e, className, onRetirer }: { e: Etiquette; c
     <span className={cn('inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium', styleEtiquette(e.couleur), className)}>
       {e.nom}
       {onRetirer && (
-        <button type="button" onClick={onRetirer} className="opacity-60 hover:opacity-100" aria-label={`Retirer l'étiquette ${e.nom}`}>
+        <button type="button" onClick={onRetirer} className="opacity-60 hover:opacity-100 pointer-coarse:-my-1 pointer-coarse:p-1.5 pointer-coarse:opacity-100" aria-label={`Retirer l'étiquette ${e.nom}`}>
           ×
         </button>
       )}
@@ -106,7 +106,7 @@ export function EtiquettesClient({
       {peutModifier && (
         <Popover open={ouvert} onOpenChange={setOuvert}>
           <PopoverTrigger asChild>
-            <button type="button" className="inline-flex items-center gap-0.5 rounded-full border border-dashed px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted" disabled={etiquettes.length >= MAX_ETIQUETTES_CLIENT}>
+            <button type="button" className="inline-flex items-center gap-0.5 rounded-full border border-dashed px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted pointer-coarse:min-h-9 pointer-coarse:px-3 pointer-coarse:text-sm" disabled={etiquettes.length >= MAX_ETIQUETTES_CLIENT}>
               <Plus className="h-3 w-3" /> Étiquette
             </button>
           </PopoverTrigger>
@@ -116,7 +116,7 @@ export function EtiquettesClient({
               {toutes.map((e) => {
                 const pose = etiquettes.some((x) => x.id === e.id);
                 return (
-                  <button key={e.id} type="button" onClick={() => basculer(e.id)} className="flex w-full items-center justify-between rounded px-2 py-1 text-left text-xs hover:bg-muted">
+                  <button key={e.id} type="button" onClick={() => basculer(e.id)} className="flex w-full items-center justify-between rounded px-2 py-1 text-left text-xs hover:bg-muted pointer-coarse:min-h-11 pointer-coarse:text-sm">
                     <PastilleEtiquette e={e} />
                     {pose && <Check className="h-3.5 w-3.5 text-primary" />}
                   </button>

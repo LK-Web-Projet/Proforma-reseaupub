@@ -24,15 +24,19 @@ import {
   type ModeActivite,
 } from "@/components/crm/Activites";
 import { ChoixClient, type ClientTrouve } from "@/components/crm/ChoixClient";
+import { ProspectRapideDialog } from "@/components/crm/ProspectRapide";
 import { LIBELLES_RESULTAT, LIBELLES_STATUT_ACTIVITE, LIBELLES_TYPE_ACTIVITE, TYPES_ACTIVITE, type TypeActivite } from "@/lib/crmActivites";
 
-type Vue = "semaine" | "mois";
+type Vue = "jour" | "semaine" | "mois";
 type Fenetre = { clientId: string; clientNom: string; mode: ModeActivite; contacts?: ContactChoix[] };
 
 const HEURE_DEBUT = 7;
 const HEURE_FIN = 20;
-const HAUTEUR_HEURE = 48; // px
+const HAUTEUR_HEURE = 48; // px (vue semaine)
+const HAUTEUR_HEURE_JOUR = 64; // px (vue jour, plus confortable au doigt)
 const JOURS = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."];
+/** En dessous de cette largeur (tablette en hauteur, téléphone), l'agenda s'ouvre sur la journée. */
+const LARGEUR_VUE_JOUR = 1024;
 
 const lundi = (d: Date) => {
   const x = new Date(d);
@@ -48,8 +52,13 @@ const plusJours = (d: Date, n: number) => {
 const memeJour = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 const heure = (d: Date) => d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
 
-/** Fenêtre affichée : la semaine (lundi → dimanche) ou le mois complet en semaines entières. */
+/** Fenêtre affichée : la journée, la semaine (lundi → dimanche) ou le mois complet en semaines entières. */
 function bornes(vue: Vue, ref: Date) {
+  if (vue === "jour") {
+    const debut = new Date(ref);
+    debut.setHours(0, 0, 0, 0);
+    return { debut, fin: plusJours(debut, 1), jours: [debut] };
+  }
   if (vue === "semaine") {
     const debut = lundi(ref);
     return { debut, fin: plusJours(debut, 7), jours: Array.from({ length: 7 }, (_, i) => plusJours(debut, i)) };
@@ -70,9 +79,10 @@ function styleStatut(a: Activite) {
 }
 
 /**
- * Agenda des activités commerciales : semaine (grille horaire) ou mois. Glisser une activité prévue
- * vers un autre créneau la décale ; cliquer sur un créneau vide en prévoit une nouvelle (choix du client) ;
- * cliquer sur une activité l'ouvre (marquer fait, décaler, aller sur la fiche).
+ * Agenda des activités commerciales : journée, semaine (grille horaire) ou mois. Glisser une activité
+ * prévue vers un autre créneau la décale (à la souris) ; toucher un créneau vide en prévoit une nouvelle
+ * (choix du client, ou nouveau prospect) ; toucher une activité l'ouvre (fait, décaler, fiche).
+ * Sur tablette en hauteur, l'agenda s'ouvre sur la journée, plus lisible.
  */
 export default function AgendaPage() {
   const { peut } = useDroits();
@@ -87,6 +97,12 @@ export default function AgendaPage() {
   const [fenetre, setFenetre] = useState<Fenetre | null>(null);
   const [nouveau, setNouveau] = useState<Date | null>(null);
   const [survol, setSurvol] = useState<string | null>(null);
+
+  // Écran étroit (tablette en hauteur) : la journée d'abord.
+  useEffect(() => {
+    if (window.innerWidth < LARGEUR_VUE_JOUR) setVue("jour");
+  }, []);
+  const hh = vue === "jour" ? HAUTEUR_HEURE_JOUR : HAUTEUR_HEURE;
 
   const { debut, fin, jours } = useMemo(() => bornes(vue, ref), [vue, ref]);
   const peutAgir = peut("client.activites");
@@ -116,10 +132,12 @@ export default function AgendaPage() {
 
   const naviguer = (sens: -1 | 0 | 1) => {
     if (sens === 0) return setRef(new Date());
-    setRef((r) => (vue === "semaine" ? plusJours(r, 7 * sens) : new Date(r.getFullYear(), r.getMonth() + sens, 1)));
+    setRef((r) => (vue === "jour" ? plusJours(r, sens) : vue === "semaine" ? plusJours(r, 7 * sens) : new Date(r.getFullYear(), r.getMonth() + sens, 1)));
   };
   const titre =
-    vue === "semaine"
+    vue === "jour"
+      ? ref.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" })
+      : vue === "semaine"
       ? `${jours[0].toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} – ${jours[6].toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" })}`
       : ref.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
 
@@ -173,7 +191,7 @@ export default function AgendaPage() {
     if (r.proposerDiscussion && f && peut("client.changerEtape")) proposerDiscussion(f.clientId, () => void charger());
   };
 
-  const Pastille = ({ a, compacte }: { a: Activite; compacte?: boolean }) => {
+  const Pastille = ({ a, compacte, large }: { a: Activite; compacte?: boolean; large?: boolean }) => {
     const Icone = ICONES_ACTIVITE[a.type];
     return (
       <button
@@ -185,16 +203,24 @@ export default function AgendaPage() {
         }}
         title={`${heure(new Date(a.dateDebut))} · ${a.objet} — ${a.client.nom}${a.assigne ? ` (${a.assigne.nom})` : ""}`}
         className={cn(
-          "flex w-full items-start gap-1 overflow-hidden rounded px-1.5 py-0.5 text-left text-[11px] leading-tight",
+          "flex h-full w-full items-start gap-1 overflow-hidden rounded text-left leading-tight",
+          large ? "gap-2 px-2.5 py-1.5 text-sm" : "px-1.5 py-0.5 text-[11px]",
           COULEURS_ACTIVITE[a.type],
           a.statut === "PLANIFIEE" && peutAgir && "cursor-grab active:cursor-grabbing",
           styleStatut(a)
         )}
       >
-        {a.statut === "FAITE" ? <Check className="mt-px h-3 w-3 shrink-0" /> : <Icone className="mt-px h-3 w-3 shrink-0" />}
+        {a.statut === "FAITE" ? <Check className={cn("mt-px shrink-0", large ? "h-4 w-4" : "h-3 w-3")} /> : <Icone className={cn("mt-px shrink-0", large ? "h-4 w-4" : "h-3 w-3")} />}
         <span className="min-w-0">
           <span className="font-semibold tabular-nums">{heure(new Date(a.dateDebut))}</span> <span className="font-medium">{a.client.nom}</span>
-          {!compacte && <span className="block truncate opacity-80">{a.objet}</span>}
+          {!compacte && (
+            <span className="block truncate opacity-80">
+              {a.objet}
+              {large && a.contact ? ` · ${a.contact.nom}` : ""}
+              {large && a.lieu ? ` · ${a.lieu}` : ""}
+              {large && a.assigne && pour !== "moi" ? ` · ${a.assigne.nom}` : ""}
+            </span>
+          )}
         </span>
       </button>
     );
@@ -210,14 +236,14 @@ export default function AgendaPage() {
           <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
             <CalendarDays className="h-6 w-6 text-primary" /> Agenda
           </h1>
-          <p className="text-sm text-muted-foreground">Glissez une activité prévue pour la décaler ; cliquez sur un créneau libre pour en prévoir une.</p>
+          <p className="text-sm text-muted-foreground">Touchez une activité pour l&apos;ouvrir ou la décaler ; touchez un créneau libre pour en prévoir une.</p>
         </div>
         <div className="flex flex-wrap items-end gap-2">
           {voitTout && (
             <div className="space-y-1">
               <Label className="text-xs">Agenda de</Label>
               <Select value={pour} onValueChange={setPour}>
-                <SelectTrigger className="h-9 w-48">
+                <SelectTrigger className="h-10 w-48">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -234,36 +260,36 @@ export default function AgendaPage() {
               </Select>
             </div>
           )}
-          <div className="inline-flex rounded-md border p-0.5 text-xs" role="radiogroup" aria-label="Vue">
-            {(["semaine", "mois"] as const).map((v) => (
+          <div className="inline-flex rounded-md border p-0.5 text-sm" role="radiogroup" aria-label="Vue">
+            {(["jour", "semaine", "mois"] as const).map((v) => (
               <button
                 key={v}
                 type="button"
                 role="radio"
                 aria-checked={vue === v}
                 onClick={() => setVue(v)}
-                className={cn("rounded px-3 py-1.5 font-medium capitalize", vue === v ? "bg-primary text-primary-foreground" : "text-muted-foreground")}
+                className={cn("min-h-9 rounded px-3.5 py-1.5 font-medium capitalize", vue === v ? "bg-primary text-primary-foreground" : "text-muted-foreground")}
               >
                 {v}
               </button>
             ))}
           </div>
           <div className="flex items-center gap-1">
-            <Button variant="outline" size="sm" className="h-9" onClick={() => naviguer(-1)} aria-label="Précédent">
+            <Button variant="outline" size="sm" className="h-10 w-10" onClick={() => naviguer(-1)} aria-label="Précédent">
               <ChevronLeft className="h-4 w-4" />
             </Button>
-            <Button variant="outline" size="sm" className="h-9" onClick={() => naviguer(0)}>
+            <Button variant="outline" size="sm" className="h-10" onClick={() => naviguer(0)}>
               Aujourd&apos;hui
             </Button>
-            <Button variant="outline" size="sm" className="h-9" onClick={() => naviguer(1)} aria-label="Suivant">
+            <Button variant="outline" size="sm" className="h-10 w-10" onClick={() => naviguer(1)} aria-label="Suivant">
               <ChevronRight className="h-4 w-4" />
             </Button>
           </div>
-          <Button variant="outline" size="sm" className="h-9" onClick={() => void charger()} aria-label="Actualiser">
+          <Button variant="outline" size="sm" className="h-10 w-10" onClick={() => void charger()} aria-label="Actualiser">
             <RefreshCw className={cn("h-4 w-4", chargement && "animate-spin")} />
           </Button>
           {peutAgir && (
-            <Button size="sm" className="h-9" onClick={() => setNouveau(new Date())}>
+            <Button size="sm" className="h-10 px-4" onClick={() => setNouveau(new Date())}>
               <Plus className="mr-1 h-4 w-4" /> Prévoir
             </Button>
           )}
@@ -284,7 +310,7 @@ export default function AgendaPage() {
                 type="button"
                 aria-pressed={actif}
                 onClick={() => setTypes((l) => (actif ? l.filter((x) => x !== t) : [...l, t]))}
-                className={cn("rounded-full border px-2 py-0.5 text-[11px]", actif ? cn(COULEURS_ACTIVITE[t], "border-transparent font-semibold") : "text-muted-foreground hover:bg-muted")}
+                className={cn("min-h-8 rounded-full border px-3 py-1 text-xs", actif ? cn(COULEURS_ACTIVITE[t], "border-transparent font-semibold") : "text-muted-foreground hover:bg-muted")}
               >
                 {LIBELLES_TYPE_ACTIVITE[t]}
               </button>
@@ -293,14 +319,17 @@ export default function AgendaPage() {
         </div>
       </div>
 
-      {vue === "semaine" ? (
+      {vue !== "mois" ? (
         <Card className="overflow-hidden py-0 shadow-sm">
           <CardContent className="overflow-x-auto p-0">
-            <div className="grid min-w-[760px]" style={{ gridTemplateColumns: "48px repeat(7, minmax(0, 1fr))" }}>
+            <div
+              className={cn("grid", vue === "semaine" && "min-w-[760px]")}
+              style={{ gridTemplateColumns: vue === "jour" ? "56px minmax(0, 1fr)" : "48px repeat(7, minmax(0, 1fr))" }}
+            >
               <div className="border-b bg-slate-50" />
               {jours.map((j, i) => (
                 <div key={i} className={cn("border-b border-l bg-slate-50 px-2 py-1.5 text-center", memeJour(j, aujourdhui) && "bg-primary/5")}>
-                  <p className="text-[11px] uppercase text-muted-foreground">{JOURS[i]}</p>
+                  <p className="text-[11px] uppercase text-muted-foreground">{vue === "jour" ? j.toLocaleDateString("fr-FR", { weekday: "long" }) : JOURS[i]}</p>
                   <p className={cn("text-sm font-semibold", memeJour(j, aujourdhui) && "text-primary")}>{j.getDate()}</p>
                 </div>
               ))}
@@ -314,14 +343,14 @@ export default function AgendaPage() {
                 return (
                   <div key={i} className="min-h-[24px] space-y-0.5 border-b border-l p-0.5">
                     {hors.map((a) => (
-                      <Pastille key={a.id} a={a} compacte />
+                      <Pastille key={a.id} a={a} compacte={vue !== "jour"} large={vue === "jour"} />
                     ))}
                   </div>
                 );
               })}
               <div className="relative">
                 {heures.map((h) => (
-                  <div key={h} className="pr-1 text-right text-[10px] text-muted-foreground" style={{ height: HAUTEUR_HEURE }}>
+                  <div key={h} className="pr-1 text-right text-[10px] text-muted-foreground" style={{ height: hh }}>
                     {h} h
                   </div>
                 ))}
@@ -345,7 +374,7 @@ export default function AgendaPage() {
                         }}
                         onClick={() => peutAgir && setNouveau(creneau)}
                         className={cn("border-b border-dashed border-slate-100", peutAgir && "cursor-pointer hover:bg-muted/40", survol === cle && "bg-primary/10")}
-                        style={{ height: HAUTEUR_HEURE }}
+                        style={{ height: hh }}
                       />
                     );
                   })}
@@ -357,22 +386,22 @@ export default function AgendaPage() {
                     })
                     .map((a, k, liste) => {
                       const d = new Date(a.dateDebut);
-                      const haut = (d.getHours() - HEURE_DEBUT + d.getMinutes() / 60) * HAUTEUR_HEURE;
-                      const hauteur = Math.max(22, ((a.dureeMinutes ?? 30) / 60) * HAUTEUR_HEURE - 2);
+                      const haut = (d.getHours() - HEURE_DEBUT + d.getMinutes() / 60) * hh;
+                      const hauteur = Math.max(vue === "jour" ? 40 : 22, ((a.dureeMinutes ?? 30) / 60) * hh - 2);
                       // Chevauchements : on décale en colonnes simples.
                       const memes = liste.filter((b) => Math.abs(new Date(b.dateDebut).getTime() - d.getTime()) < 30 * 60_000);
                       const rang = memes.indexOf(a);
                       const largeur = 100 / Math.max(1, memes.length);
                       return (
                         <div key={a.id} className="absolute px-0.5" style={{ top: haut, height: hauteur, left: `${rang * largeur}%`, width: `${largeur}%`, zIndex: 1 + k }}>
-                          <Pastille a={a} compacte={hauteur < 36} />
+                          <Pastille a={a} compacte={hauteur < 36} large={vue === "jour"} />
                         </div>
                       );
                     })}
                   {memeJour(j, aujourdhui) && aujourdhui.getHours() >= HEURE_DEBUT && aujourdhui.getHours() < HEURE_FIN && (
                     <div
                       className="pointer-events-none absolute left-0 right-0 z-20 border-t-2 border-red-500"
-                      style={{ top: (aujourdhui.getHours() - HEURE_DEBUT + aujourdhui.getMinutes() / 60) * HAUTEUR_HEURE }}
+                      style={{ top: (aujourdhui.getHours() - HEURE_DEBUT + aujourdhui.getMinutes() / 60) * hh }}
                       aria-hidden
                     />
                   )}
@@ -431,7 +460,7 @@ export default function AgendaPage() {
                         className="w-full text-left text-[11px] font-medium text-primary hover:underline"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setVue("semaine");
+                          setVue("jour");
                           setRef(j);
                         }}
                       >
@@ -448,7 +477,7 @@ export default function AgendaPage() {
 
       {/* Détail d'une activité */}
       <Dialog open={!!ouverte} onOpenChange={(o) => !o && setOuverte(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="flex max-h-[90dvh] flex-col sm:max-w-lg">
           {ouverte && (
             <>
               <DialogHeader>
@@ -495,16 +524,16 @@ export default function AgendaPage() {
                 {ouverte.resultat && <p>Résultat : {LIBELLES_RESULTAT[ouverte.resultat]}</p>}
                 {ouverte.compteRendu && <p className="whitespace-pre-line rounded bg-slate-50 p-2 text-slate-700">{ouverte.compteRendu}</p>}
               </DialogBody>
-              <DialogFooter className="gap-2">
-                <Button asChild variant="ghost" size="sm">
+              <DialogFooter className="flex-wrap gap-2">
+                <Button asChild variant="ghost">
                   <Link href={`/client/${ouverte.client.id}`}>Ouvrir la fiche</Link>
                 </Button>
                 {ouverte.statut === "PLANIFIEE" && peutAgir && (
                   <>
-                    <Button variant="outline" size="sm" onClick={() => setFenetre({ clientId: ouverte.client.id, clientNom: ouverte.client.nom, mode: { mode: "decaler", activite: ouverte } })}>
+                    <Button variant="outline" onClick={() => setFenetre({ clientId: ouverte.client.id, clientNom: ouverte.client.nom, mode: { mode: "decaler", activite: ouverte } })}>
                       Décaler / confier
                     </Button>
-                    <Button size="sm" onClick={() => setFenetre({ clientId: ouverte.client.id, clientNom: ouverte.client.nom, mode: { mode: "terminer", activite: ouverte } })}>
+                    <Button onClick={() => setFenetre({ clientId: ouverte.client.id, clientNom: ouverte.client.nom, mode: { mode: "terminer", activite: ouverte } })}>
                       <Check className="mr-1 h-4 w-4" /> Fait
                     </Button>
                   </>
@@ -537,7 +566,11 @@ export default function AgendaPage() {
   );
 }
 
-/** Première étape d'une activité prévue depuis l'agenda : pour quel client ? */
+/**
+ * Première étape d'une activité prévue depuis l'agenda : pour quel client ? Grande liste à toucher ;
+ * toucher un client passe directement à la suite. Client absent : « Nouveau prospect » le crée sur place
+ * (avec le nom tapé), puis on continue avec lui.
+ */
 function NouvelleActivite({
   quand,
   onFermer,
@@ -549,44 +582,65 @@ function NouvelleActivite({
 }) {
   const [client, setClient] = useState<ClientTrouve | null>(null);
   const [lecture, setLecture] = useState(false);
+  const [creation, setCreation] = useState<string | null>(null);
   useEffect(() => {
     if (quand) setClient(null);
   }, [quand]);
-  const suivant = async () => {
-    if (!client || !quand) return;
+
+  const continuer = async (c: ClientTrouve) => {
+    if (!quand) return;
     setLecture(true);
     try {
-      const res = await fetch(`/api/clients/${client.id}`);
+      const res = await fetch(`/api/clients/${c.id}`);
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof d.error === "string" ? d.error : "Client illisible.");
-      onChoisi(client, Array.isArray(d.contacts) ? d.contacts : [], quand);
+      onChoisi(c, Array.isArray(d.contacts) ? d.contacts : [], quand);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Erreur réseau.");
     } finally {
       setLecture(false);
     }
   };
+  const choisir = (c: ClientTrouve | null) => {
+    setClient(c);
+    if (c) void continuer(c);
+  };
+
   return (
-    <Dialog open={!!quand} onOpenChange={(o) => !o && onFermer()}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Prévoir une activité</DialogTitle>
-          <DialogDescription>
-            {quand && `Le ${quand.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })} à ${heure(quand)}. `}Avec quel client ou prospect ?
-          </DialogDescription>
-        </DialogHeader>
-        <DialogBody>
-          <ChoixClient id="agenda-client" value={client} onChange={setClient} />
-        </DialogBody>
-        <DialogFooter className="gap-2">
-          <Button variant="outline" onClick={onFermer}>
-            Annuler
-          </Button>
-          <Button onClick={suivant} disabled={!client || lecture} loading={lecture}>
-            Continuer
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <>
+      <Dialog open={!!quand && creation === null} onOpenChange={(o) => !o && onFermer()}>
+        <DialogContent className="flex max-h-[92dvh] flex-col sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-xl">Prévoir une activité</DialogTitle>
+            <DialogDescription className="text-sm">
+              {quand && `Le ${quand.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })} à ${heure(quand)}. `}Avec quel client ou prospect ?
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody className="py-1">
+            <ChoixClient id="agenda-client" value={client} onChange={choisir} onCreer={(nom) => setCreation(nom)} />
+          </DialogBody>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" size="lg" onClick={onFermer}>
+              Annuler
+            </Button>
+            {client && (
+              <Button size="lg" onClick={() => void continuer(client)} disabled={lecture} loading={lecture}>
+                Continuer
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <ProspectRapideDialog
+        ouvert={!!quand && creation !== null}
+        nomInitial={creation ?? ""}
+        sansAction
+        onFermer={() => setCreation(null)}
+        onCree={(id, nom) => {
+          setCreation(null);
+          choisir({ id, nom, type: null, ville: null, statut: "PROSPECT" });
+        }}
+      />
+    </>
   );
 }

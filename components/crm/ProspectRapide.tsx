@@ -31,8 +31,22 @@ const demain9h = () => {
  * Nouveau prospect en 30 secondes : nom, téléphone, d'où il vient, ce qu'il cherche, la personne à
  * contacter, et la première action à prévoir (cochée par défaut : un prospect a toujours une suite).
  * Le reste de la fiche se complète plus tard. Le commercial attitré est celui qui le crée.
+ * Depuis l'agenda : `nomInitial` reprend le nom tapé dans la recherche, et `sansAction` retire la
+ * première action (le rendez-vous se prévoit juste après).
  */
-export function ProspectRapideDialog({ ouvert, onFermer, onCree }: { ouvert: boolean; onFermer: () => void; onCree?: (id: string) => void }) {
+export function ProspectRapideDialog({
+  ouvert,
+  onFermer,
+  onCree,
+  nomInitial = '',
+  sansAction = false,
+}: {
+  ouvert: boolean;
+  onFermer: () => void;
+  onCree?: (id: string, nom: string) => void;
+  nomInitial?: string;
+  sansAction?: boolean;
+}) {
   const router = useRouter();
   const [nom, setNom] = useState('');
   const [type, setType] = useState<TypeClient>('ENTREPRISE');
@@ -51,7 +65,7 @@ export function ProspectRapideDialog({ ouvert, onFermer, onCree }: { ouvert: boo
 
   useEffect(() => {
     if (!ouvert) return;
-    setNom('');
+    setNom(nomInitial);
     setType('ENTREPRISE');
     setTelephone('');
     setEmail('');
@@ -60,11 +74,11 @@ export function ProspectRapideDialog({ ouvert, onFermer, onCree }: { ouvert: boo
     setContactNom('');
     setContactFonction('');
     setContactTel('');
-    setAvecAction(true);
+    setAvecAction(!sansAction);
     setActionType('APPEL');
     setActionDate(versChampDate(demain9h()));
     setErreur(null);
-  }, [ouvert]);
+  }, [ouvert, nomInitial, sansAction]);
 
   const doublons = useDoublonsClient(ouvert, { nom, telephone: telephone || contactTel, email });
   const particulier = type === 'PARTICULIER';
@@ -105,7 +119,7 @@ export function ProspectRapideDialog({ ouvert, onFermer, onCree }: { ouvert: boo
         }
       }
       toast.success(`Prospect « ${fiche.nom} » créé.`);
-      onCree?.(id);
+      onCree?.(id, fiche.nom);
       onFermer();
       if (ouvrirFiche) router.push(`/client/${id}`);
     } catch (e) {
@@ -131,7 +145,7 @@ export function ProspectRapideDialog({ ouvert, onFermer, onCree }: { ouvert: boo
                 role="radio"
                 aria-checked={type === t.value}
                 onClick={() => setType(t.value)}
-                className={cn('rounded-full border px-3 py-1 text-xs', type === t.value ? 'border-primary bg-primary text-primary-foreground' : 'hover:bg-muted')}
+                className={cn('min-h-9 rounded-full border px-4 py-1.5 text-sm', type === t.value ? 'border-primary bg-primary text-primary-foreground' : 'hover:bg-muted')}
               >
                 {t.label}
               </button>
@@ -189,9 +203,10 @@ export function ProspectRapideDialog({ ouvert, onFermer, onCree }: { ouvert: boo
               <Textarea id="prospect-besoin" rows={1} value={besoin} maxLength={2000} onChange={(e) => setBesoin(e.target.value)} placeholder="Affichage 4x3 à Cotonou en mars…" />
             </div>
           </div>
+          {!sansAction && (
           <div className="space-y-2 rounded-lg border bg-slate-50/60 p-3">
             <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
-              <input type="checkbox" className="h-4 w-4" checked={avecAction} onChange={(e) => setAvecAction(e.target.checked)} />
+              <input type="checkbox" className="h-5 w-5" checked={avecAction} onChange={(e) => setAvecAction(e.target.checked)} />
               <CalendarPlus className="h-4 w-4 text-primary" /> Prévoir la première action
             </label>
             {avecAction && (
@@ -212,6 +227,7 @@ export function ProspectRapideDialog({ ouvert, onFermer, onCree }: { ouvert: boo
               </div>
             )}
           </div>
+          )}
           <AlerteDoublons doublons={doublons} conseil="Vérifiez avant de créer : ouvrez la fiche existante plutôt que d'en faire une deuxième." />
           {erreur && (
             <div className="flex items-center gap-2 rounded-md border border-red-100 bg-red-50 p-3 text-xs font-medium text-red-600">
@@ -223,11 +239,13 @@ export function ProspectRapideDialog({ ouvert, onFermer, onCree }: { ouvert: boo
           <Button variant="outline" onClick={onFermer} disabled={envoi}>
             Annuler
           </Button>
-          <Button variant="secondary" onClick={() => creer(true)} disabled={envoi}>
-            Créer et ouvrir la fiche
-          </Button>
+          {!sansAction && (
+            <Button variant="secondary" onClick={() => creer(true)} disabled={envoi}>
+              Créer et ouvrir la fiche
+            </Button>
+          )}
           <Button onClick={() => creer(false)} loading={envoi} disabled={envoi}>
-            Créer
+            {sansAction ? 'Créer et continuer' : 'Créer'}
           </Button>
         </DialogFooter>
       </DialogContent>

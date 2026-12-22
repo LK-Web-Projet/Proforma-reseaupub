@@ -483,7 +483,7 @@ export function ActiviteDialog({
                       { l: 'Dans 3 jours', d: dansJours(3) },
                       { l: 'Dans 1 semaine', d: dansJours(7) },
                     ].map((r) => (
-                      <button key={r.l} type="button" className="rounded border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted" onClick={() => setDate(versChampDate(r.d))}>
+                      <button key={r.l} type="button" className="rounded border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted pointer-coarse:min-h-10 pointer-coarse:rounded-md pointer-coarse:px-3 pointer-coarse:text-sm" onClick={() => setDate(versChampDate(r.d))}>
                         {r.l}
                       </button>
                     ))}
@@ -652,22 +652,25 @@ export function ActiviteDialog({
 export function LiensContact({ telephone, email, compact }: { telephone?: string | null; email?: string | null; compact?: boolean }) {
   const wa = numeroWhatsApp(telephone);
   if (!telephone && !email) return null;
-  const cls = 'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground';
+  // Au doigt (tablette, téléphone) : vrais boutons, faciles à toucher sur le terrain.
+  const cls =
+    'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:justify-center pointer-coarse:gap-1.5 pointer-coarse:rounded-md pointer-coarse:px-3 pointer-coarse:text-sm pointer-coarse:text-foreground';
+  const ico = 'h-3 w-3 pointer-coarse:h-4 pointer-coarse:w-4';
   return (
     <span className="inline-flex flex-wrap gap-1">
       {telephone && (
         <a href={`tel:${telephone.replace(/\s/g, '')}`} className={cls} title={`Appeler le ${telephone}`}>
-          <Phone className="h-3 w-3" /> {compact ? '' : telephone}
+          <Phone className={ico} /> {compact ? '' : telephone}
         </a>
       )}
       {wa && (
         <a href={`https://wa.me/${wa}`} target="_blank" rel="noreferrer" className={cls} title="Écrire sur WhatsApp">
-          <MessageCircle className="h-3 w-3" /> {compact ? '' : 'WhatsApp'}
+          <MessageCircle className={cn(ico, 'text-emerald-600')} /> {compact ? '' : 'WhatsApp'}
         </a>
       )}
       {email && !compact && (
         <a href={`mailto:${email}`} className={cls} title={`Écrire à ${email}`}>
-          <Mail className="h-3 w-3" />
+          <Mail className={ico} />
         </a>
       )}
     </span>

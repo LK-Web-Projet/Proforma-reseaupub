@@ -601,7 +601,7 @@ export default function ClientDetailPage() {
                                 {formatMoney(facture.resteAPayer, facture.devise)}
                             </TableCell>
                             <TableCell className="text-center pr-6">
-                                <Button asChild variant="ghost" size="sm" className="opacity-0 group-hover:opacity-100 transition-opacity">
+                                <Button asChild variant="ghost" size="sm" className="opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100 transition-opacity">
                                     <Link href={`/facture/${facture.id}`}>
                                         Voir plus
                                     </Link>
