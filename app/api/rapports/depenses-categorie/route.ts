@@ -1,3 +1,4 @@
+import { refusSansMontants } from "@/lib/authz";
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { requireBudgetUser, isImpliqueBudget } from "@/lib/budgetAuth";
@@ -13,6 +14,9 @@ import { chargerRapportDepensesCategorie } from "@/lib/depensesCategorieServeur"
 export async function GET(request: NextRequest) {
   const caps = await requireBudgetUser();
   if (caps instanceof NextResponse) return caps;
+  // Rapport fait de montants : refusé sans « Voir les montants des statistiques ».
+  const refusMontants = await refusSansMontants();
+  if (refusMontants) return refusMontants;
   if (!isImpliqueBudget(caps) && !caps.canSaisirCaisse) {
     return NextResponse.json({ error: "Rapport réservé au circuit budget et au journal de caisse." }, { status: 403 });
   }

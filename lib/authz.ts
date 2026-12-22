@@ -5,6 +5,7 @@ import prisma from "@/lib/prisma";
 import {
   isPageKey,
   aLeDroit,
+  DROIT_MONTANTS_STATS,
   libelleDroit,
   pageDeCle,
   PAGE_LABELS as LIBELLES_PAGES,
@@ -213,6 +214,16 @@ export function refusDroit(key: string): NextResponse {
     { error: `Votre rôle n'a pas le droit : « ${libelleDroit(key)} »${detail}. Voyez avec l'administrateur (Paramètres → Rôles).` },
     { status: 403 }
   );
+}
+
+/**
+ * Rapports faits uniquement de montants (trésorerie, dépenses, ce qui est dû…) : refus sans
+ * « Voir les montants des statistiques ». Renvoie null si autorisé.
+ */
+export async function refusSansMontants(): Promise<NextResponse | null> {
+  const droits = await getDroits();
+  if (droits instanceof NextResponse) return droits;
+  return peut(droits, DROIT_MONTANTS_STATS) ? null : refusDroit(DROIT_MONTANTS_STATS);
 }
 
 /**

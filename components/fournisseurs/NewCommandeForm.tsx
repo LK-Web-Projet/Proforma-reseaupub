@@ -11,16 +11,15 @@ import {
     TableHeader,
     TableRow,
 } from "@/components/ui/table";
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from "@/components/ui/select";
 import { toast } from "sonner";
-import { Plus, Trash2 } from "lucide-react";
-import { ProduitFournisseur } from "@prisma/client";
+import { PackagePlus, Plus, Trash2 } from "lucide-react";
+import {
+    ChoixProduitCommande,
+    NouveauProduitDialog,
+    libelleUnite,
+    usePeutAjouterProduit,
+    type ProduitCatalogue,
+} from "@/components/fournisseurs/ChoixProduitCommande";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import type { InvoiceOption } from "@/components/InvoiceCombobox";
@@ -59,7 +58,9 @@ interface LigneCommande {
 }
 
 export default function NewCommandeForm({ fournisseurId, onSuccess, onCancel }: NewCommandeFormProps) {
-    const [produits, setProduits] = useState<ProduitFournisseur[]>([]);
+    const [produits, setProduits] = useState<ProduitCatalogue[]>([]);
+    const peutAjouterProduit = usePeutAjouterProduit();
+    const [nouveauProduit, setNouveauProduit] = useState(false);
     const [lignes, setLignes] = useState<LigneCommande[]>([]);
     const [submitting, setSubmitting] = useState(false);
     const [dateCommande, setDateCommande] = useState(new Date().toISOString().split('T')[0]);
@@ -113,6 +114,16 @@ export default function NewCommandeForm({ fournisseurId, onSuccess, onCancel }: 
                 typeUnite: "UNITE",
             },
         ]);
+    };
+
+    // Produit créé depuis le bon : ajouté au catalogue chargé et posé sur la ligne `index`
+    // (nouvelle ligne si `index` est absent).
+    const produitCree = (p: ProduitCatalogue, index?: number) => {
+        setProduits((prev) => [...prev, p].sort((a, b) => a.designation.localeCompare(b.designation, "fr")));
+        const champs = { produitFournisseurId: p.id, designation: p.designation, prixUnitaire: Number(p.prixUnitaire), typeUnite: p.typeUnite };
+        setLignes((prev) =>
+            index === undefined ? [...prev, { quantite: 1, ...champs }] : prev.map((l, i) => (i === index ? { ...l, ...champs } : l))
+        );
     };
 
     const removeLigne = (index: number) => {
@@ -274,24 +285,17 @@ export default function NewCommandeForm({ fournisseurId, onSuccess, onCancel }: 
                         {lignes.map((ligne, index) => (
                             <TableRow key={index}>
                                 <TableCell>
-                                    <Select
-                                        value={ligne.produitFournisseurId}
-                                        onValueChange={(val) => updateLigne(index, "produitFournisseurId", val)}
-                                    >
-                                        <SelectTrigger>
-                                            <SelectValue placeholder="Sélectionner un produit" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {produits.map((p) => (
-                                                <SelectItem key={p.id} value={p.id}>
-                                                    {p.designation}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
+                                    <ChoixProduitCommande
+                                        fournisseurId={fournisseurId}
+                                        produits={produits}
+                                        valeur={ligne.produitFournisseurId}
+                                        designation={ligne.designation}
+                                        onChoix={(val) => updateLigne(index, "produitFournisseurId", val)}
+                                        onProduitCree={(p) => produitCree(p, index)}
+                                    />
                                     {ligne.produitFournisseurId && (
                                         <div className="text-xs text-muted-foreground mt-1">
-                                            Unité: {ligne.typeUnite}
+                                            Unité : {libelleUnite(ligne.typeUnite)}
                                         </div>
                                     )}
                                 </TableCell>
@@ -372,11 +376,27 @@ export default function NewCommandeForm({ fournisseurId, onSuccess, onCancel }: 
                 </Table>
             </div>
 
-            <div className="flex justify-between items-center">
+            <div className="flex flex-wrap items-center gap-2">
                 <Button variant="outline" onClick={addLigne} type="button">
                     <Plus className="mr-2 h-4 w-4" /> Ajouter une ligne
                 </Button>
+                {peutAjouterProduit && (
+                    <Button variant="ghost" onClick={() => setNouveauProduit(true)} type="button" className="text-primary">
+                        <PackagePlus className="mr-2 h-4 w-4" /> Nouveau produit
+                    </Button>
+                )}
+                {produits.length === 0 && (
+                    <span className="text-xs text-muted-foreground">Ce prestataire n&apos;a encore aucun produit : ajoutez-le ici, sans quitter le bon.</span>
+                )}
             </div>
+            {peutAjouterProduit && (
+                <NouveauProduitDialog
+                    ouvert={nouveauProduit}
+                    onOuvert={setNouveauProduit}
+                    fournisseurId={fournisseurId}
+                    onCree={(p) => produitCree(p)}
+                />
+            )}
 
             <div className="flex flex-col sm:flex-row gap-3">
                 <div className="flex-1 flex items-center justify-between p-3 bg-slate-50 rounded-lg border">

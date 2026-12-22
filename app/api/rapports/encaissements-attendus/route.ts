@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { getDroits } from "@/lib/authz";
+import { getDroits, refusSansMontants } from "@/lib/authz";
 import { filtrePorteeProformas } from "@/lib/proformaPortee";
 import { encaissementsAttendus } from "@/lib/echeancierServeur";
 
@@ -12,6 +12,9 @@ import { encaissementsAttendus } from "@/lib/echeancierServeur";
 export async function GET() {
   const droits = await getDroits();
   if (droits instanceof NextResponse) return droits;
+  // Rapport fait de montants : refusé sans « Voir les montants des statistiques ».
+  const refusMontants = await refusSansMontants();
+  if (refusMontants) return refusMontants;
   if (!droits.pages.includes("dashboard") && !droits.pages.includes("finance")) {
     return NextResponse.json({ error: "Accès refusé pour cette section." }, { status: 403 });
   }

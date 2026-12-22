@@ -19,12 +19,11 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+  ChoixProduitCommande,
+  NouveauProduitDialog,
+  usePeutAjouterProduit,
+  type ProduitCatalogue,
+} from '@/components/fournisseurs/ChoixProduitCommande';
 import { FournisseurCombobox, Fournisseur } from '@/components/FournisseurCombobox';
 import { FournisseurModal } from '@/components/FournisseurModal';
 import type { InvoiceOption } from '@/components/InvoiceCombobox';
@@ -40,9 +39,8 @@ import {
 } from '@/components/fournisseurs/RattachementCommandeField';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
-import { Plus, Trash2 } from 'lucide-react';
+import { PackagePlus, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
-import type { ProduitFournisseur } from '@prisma/client';
 import { TAUX_AIB, TAUX_TVA } from '@/lib/taxes';
 
 // Seules les proformas confirmées côté client peuvent être associées à un BCF.
@@ -81,7 +79,9 @@ export function CommandeFournisseurModal({
 }: CommandeFournisseurModalProps) {
   const [fournisseurId, setFournisseurId] = useState('');
   const [dateCommande, setDateCommande] = useState(new Date().toISOString().split('T')[0]);
-  const [produits, setProduits] = useState<ProduitFournisseur[]>([]);
+  const [produits, setProduits] = useState<ProduitCatalogue[]>([]);
+  const peutAjouterProduit = usePeutAjouterProduit();
+  const [nouveauProduit, setNouveauProduit] = useState(false);
   const [lignes, setLignes] = useState<LigneCommande[]>([]);
   const [appliquerTva, setAppliquerTva] = useState(false);
   const [appliquerAib, setAppliquerAib] = useState(false);
@@ -135,6 +135,16 @@ export function CommandeFournisseurModal({
       ...prev,
       { produitFournisseurId: '', designation: '', quantite: 1, prixUnitaire: 0, typeUnite: 'UNITE' },
     ]);
+  };
+
+  // Produit créé depuis le bon : ajouté au catalogue chargé et posé sur la ligne `index`
+  // (nouvelle ligne si `index` est absent).
+  const produitCree = (p: ProduitCatalogue, index?: number) => {
+    setProduits((prev) => [...prev, p].sort((a, b) => a.designation.localeCompare(b.designation, 'fr')));
+    const champs = { produitFournisseurId: p.id, designation: p.designation, prixUnitaire: Number(p.prixUnitaire), typeUnite: p.typeUnite };
+    setLignes((prev) =>
+      index === undefined ? [...prev, { quantite: 1, ...champs }] : prev.map((l, i) => (i === index ? { ...l, ...champs } : l))
+    );
   };
 
   const removeLigne = (index: number) => {
@@ -298,10 +308,30 @@ export function CommandeFournisseurModal({
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <label>Produits *</label>
-                <Button type="button" variant="outline" size="sm" onClick={addLigne} disabled={!fournisseurId}>
-                  <Plus className="mr-2 h-4 w-4" /> Ajouter une ligne
-                </Button>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {peutAjouterProduit && fournisseurId && (
+                    <Button type="button" variant="ghost" size="sm" className="text-primary" onClick={() => setNouveauProduit(true)}>
+                      <PackagePlus className="mr-2 h-4 w-4" /> Nouveau produit
+                    </Button>
+                  )}
+                  <Button type="button" variant="outline" size="sm" onClick={addLigne} disabled={!fournisseurId}>
+                    <Plus className="mr-2 h-4 w-4" /> Ajouter une ligne
+                  </Button>
+                </div>
               </div>
+              {peutAjouterProduit && fournisseurId && (
+                <NouveauProduitDialog
+                  ouvert={nouveauProduit}
+                  onOuvert={setNouveauProduit}
+                  fournisseurId={fournisseurId}
+                  onCree={(p) => produitCree(p)}
+                />
+              )}
+              {fournisseurId && produits.length === 0 && (
+                <p className="text-xs text-muted-foreground">
+                  Ce prestataire n&apos;a encore aucun produit : « Nouveau produit » l&apos;ajoute à son catalogue sans quitter le bon.
+                </p>
+              )}
 
               {!fournisseurId ? (
                 <p className="text-sm text-muted-foreground py-4 text-center border rounded-md">
@@ -333,21 +363,14 @@ export function CommandeFournisseurModal({
                         lignes.map((ligne, index) => (
                           <TableRow key={index}>
                             <TableCell>
-                              <Select
-                                value={ligne.produitFournisseurId}
-                                onValueChange={(val) => updateLigne(index, 'produitFournisseurId', val)}
-                              >
-                                <SelectTrigger>
-                                  <SelectValue placeholder="Sélectionner un produit" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {produits.map((p) => (
-                                    <SelectItem key={p.id} value={p.id}>
-                                      {p.designation}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
+                              <ChoixProduitCommande
+                                fournisseurId={fournisseurId}
+                                produits={produits}
+                                valeur={ligne.produitFournisseurId}
+                                designation={ligne.designation}
+                                onChoix={(val) => updateLigne(index, 'produitFournisseurId', val)}
+                                onProduitCree={(p) => produitCree(p, index)}
+                              />
                             </TableCell>
                             <TableCell>
                               {ligne.typeUnite === 'METRE_CARRE' ? (

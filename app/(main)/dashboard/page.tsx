@@ -19,6 +19,8 @@ import { DepensesDepartementCard } from '@/components/dashboard/DepensesDepartem
 import { AlertCircle, TrendingUp, TrendingDown, Wallet, ArrowLeftRight } from 'lucide-react';
 import { useDroits } from '@/components/DroitsProvider';
 import { TableauDeBordCommercial } from '@/components/crm/TableauDeBordCommercial';
+import { TableauDeBordQuantites, type DonneesQuantites } from '@/components/dashboard/TableauDeBordQuantites';
+import { DROIT_MONTANTS_STATS } from '@/lib/permissions';
 
 const formatCurrency = (value: number) =>
   new Intl.NumberFormat('fr-FR', {
@@ -60,14 +62,18 @@ function ErrorBlock() {
 }
 
 export default function DashboardPage() {
-  const [globalData, setGlobalData] = useState<GlobalData | null>(null);
+  const [globalData, setGlobalData] = useState<GlobalData | DonneesQuantites | null>(null);
   const [monthData, setMonthData] = useState<MonthData | null>(null);
   const [loadingGlobal, setLoadingGlobal] = useState(true);
   const [loadingMonth, setLoadingMonth] = useState(false);
   const [tab, setTab] = useState<'global' | 'month' | 'commercial'>('global');
   // Onglet « Commercial » : pour qui a aussi la page Clients (direction commerciale, administrateurs…).
-  const { droits } = useDroits();
+  const { droits, peut } = useDroits();
   const voitCommercial = !!droits?.pages.includes('client');
+  // Sans « Voir les montants des statistiques » : vue en nombres, et pas d'onglet « Ce mois »
+  // (caisse du mois), dont les chiffres du mois sont repris dans la vue en nombres.
+  const voitMontants = !droits || peut(DROIT_MONTANTS_STATS);
+  const nbOnglets = 1 + (voitMontants ? 1 : 0) + (voitCommercial ? 1 : 0);
 
   const fetchGlobal = useCallback(async () => {
     setLoadingGlobal(true);
@@ -126,9 +132,13 @@ export default function DashboardPage() {
       </div>
 
       <Tabs value={tab} onValueChange={handleTabChange}>
-        <TabsList className={voitCommercial ? 'grid w-full grid-cols-3 lg:w-[450px]' : 'grid w-full grid-cols-2 lg:w-[300px]'}>
+        <TabsList
+          className={
+            nbOnglets === 3 ? 'grid w-full grid-cols-3 lg:w-[450px]' : nbOnglets === 2 ? 'grid w-full grid-cols-2 lg:w-[300px]' : 'grid w-full grid-cols-1 lg:w-[150px]'
+          }
+        >
           <TabsTrigger value="global">Général</TabsTrigger>
-          <TabsTrigger value="month">Ce mois</TabsTrigger>
+          {voitMontants && <TabsTrigger value="month">Ce mois</TabsTrigger>}
           {voitCommercial && <TabsTrigger value="commercial">Commercial</TabsTrigger>}
         </TabsList>
 
@@ -138,6 +148,9 @@ export default function DashboardPage() {
           ) : !globalData ? (
             <ErrorBlock />
           ) : (
+            'montantsMasques' in globalData ? (
+              <TableauDeBordQuantites donnees={globalData} />
+            ) : (
             <>
               <TresorerieSection tresorerie={globalData.tresorerie} formatCurrency={formatCurrency} />
               <CashFlowEvolutionChart data={globalData.cashFlowEvolution} formatCurrency={formatCurrency} />
@@ -156,6 +169,7 @@ export default function DashboardPage() {
                 formatCurrency={formatCurrency}
               />
             </>
+            )
           )}
         </TabsContent>
 

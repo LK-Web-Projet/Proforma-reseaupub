@@ -22,6 +22,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { toast } from 'sonner';
 import * as XLSX from 'xlsx';
 import { useDroits } from '@/components/DroitsProvider';
+import { DROIT_MONTANTS_STATS } from '@/lib/permissions';
 import { etatPiecesProforma, type EtatPiecesProforma } from '@/lib/proformaPieces';
 import { calculerEcheancier, echeancierParDefaut, lireEcheancier } from '@/lib/echeancier';
 import { ActionsProformaMenu, type MajProformaListe } from '@/components/proforma/ActionsProformaMenu';
@@ -51,6 +52,7 @@ function formatMoney(amount: number, currency: string) {
 
 export default function Home() {
   const { peut } = useDroits();
+  const voitMontants = peut(DROIT_MONTANTS_STATS);
   const router = useRouter();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [allFactures, setAllFactures] = useState<any[]>([]);
@@ -69,8 +71,16 @@ export default function Home() {
   // Alertes des pièces : facture normalisée manquante, paiement à réclamer (lien des notifications : ?alerte=reclamer).
   const [alerte, setAlerte] = useState<'' | 'manquante' | 'reclamer' | 'echeance' | 'remise'>('');
   useEffect(() => {
-    const a = new URLSearchParams(window.location.search).get('alerte');
+    const params = new URLSearchParams(window.location.search);
+    const a = params.get('alerte');
     if (a === 'manquante' || a === 'reclamer' || a === 'echeance' || a === 'remise') setAlerte(a);
+    // Carte de statut cliquée ailleurs (tableau de bord en nombres) : ?statut=Valider…
+    const s = params.get('statut');
+    if (s && s in FACTURE_STATUS_META) {
+      setStatut(s);
+      const libelle = { Envoyer: 'Envoyée', Valider: 'Validée', Payer: 'Paiement en cours', Solde: 'Soldée', Annuler: 'Annulée', Archiver: 'Archivée', Brouillon: 'Brouillon' }[s];
+      if (libelle) setVisibleCardLabels((prev) => (prev.includes(libelle) ? prev : [...prev, libelle]));
+    }
   }, []);
   const listePerdues = alerte === '' && (statut === 'Annuler' || statut === 'Archiver');
   const [visibleCardLabels, setVisibleCardLabels] = useState<string[]>([
@@ -422,12 +432,21 @@ export default function Home() {
                   </div>
                   <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide truncate">{card.label}</span>
                 </div>
-                <div className="text-base font-semibold tabular-nums truncate" title={`${card.stats.total.toLocaleString("fr-FR")} FCFA`}>
-                  {card.stats.total.toLocaleString("fr-FR")} FCFA
-                </div>
-                <p className="text-[10px] text-muted-foreground mt-0.5">{count} facture(s)</p>
+                {voitMontants ? (
+                  <>
+                    <div className="text-base font-semibold tabular-nums truncate" title={`${card.stats.total.toLocaleString("fr-FR")} FCFA`}>
+                      {card.stats.total.toLocaleString("fr-FR")} FCFA
+                    </div>
+                    <p className="text-[10px] text-muted-foreground mt-0.5">{count} facture(s)</p>
+                  </>
+                ) : (
+                  // Sans « Voir les montants des statistiques » : le nombre seulement.
+                  <div className="text-base font-semibold tabular-nums truncate">
+                    {count} <span className="text-xs font-normal text-muted-foreground">proforma{count > 1 ? "s" : ""}</span>
+                  </div>
+                )}
 
-                {showBreakdown && (
+                {showBreakdown && voitMontants && (
                   <div className="mt-2 pt-2 border-t border-border/60 flex justify-between text-[10px] font-medium tabular-nums">
                     <span className="text-emerald-600">{card.stats.paid.toLocaleString("fr-FR")}</span>
                     <span className="text-rose-500">{card.stats.remaining.toLocaleString("fr-FR")}</span>

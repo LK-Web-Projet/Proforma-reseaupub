@@ -21,6 +21,49 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-22 (suite 6) — Bon de commande : ajout rapide d'un produit ; nouvelle icône ; droit « Voir les montants des statistiques »
+
+**Demande / Contexte**
+- Prestataires : en faisant un bon de commande, si le produit n'existe pas (ou si le prestataire n'en a aucun), pouvoir le créer tout de suite dans un petit dialogue, sans quitter le bon.
+- L'icône de l'application ne convenait pas : garder seulement les ondes du logo, sans la lettre « b », plus lisible une fois l'application installée.
+- Nouveau droit pour les statistiques : certains comptes voient les cartes et peuvent les ouvrir pour voir la liste, mais sans montants (seulement les nombres : « validées », « payées »… ; ni chiffre d'affaires, ni totaux), sur toutes les pages concernées.
+
+**Modifications apportées**
+- **Ajout rapide d'un produit dans le bon de commande** :
+  - nouvelle liste de produits avec recherche, `components/fournisseurs/ChoixProduitCommande.tsx` : prix et unité affichés, et en bas « Nouveau produit » (ou « Ajouter « texte tapé » » quand la recherche ne trouve rien) ;
+  - petit dialogue : désignation, unité, prix, description facultative ; le produit est ajouté au catalogue du prestataire et posé sur la ligne ;
+  - bouton « Nouveau produit » à côté de « Ajouter une ligne » (ajoute le produit et une ligne avec lui), et message quand le prestataire n'a encore aucun produit ;
+  - branché dans les trois formulaires : bon depuis la liste (`components/CommandeFournisseurModal.tsx`), depuis la fiche du prestataire (`components/fournisseurs/NewCommandeForm.tsx`), modification d'un brouillon (`components/fournisseurs/EditCommandeFournisseurModal.tsx`) ;
+  - `app/api/fournisseurs/produits/route.ts` : création permise avec « Gérer ses produits », ou depuis un bon avec « Créer » / « Modifier un bon » (sans photos dans ce cas) ; messages d'erreur en français ;
+  - description du droit « Créer un bon de commande » complétée dans la grille des rôles.
+- **Icône** :
+  - nouvelle icône : quatre ondes partant d'un point, blanc sur le rose de la marque, sans la lettre ;
+  - remplacées : `public/icones/` (Android, iPhone / iPad, PC, petite icône des notifications, version vectorielle) et l'icône de l'onglet du navigateur `app/favicon.ico` (c'était un dessin de facture) ;
+  - `public/sw.js` : version passée à `2026-12-22-3` pour que les appareils reprennent la nouvelle icône.
+- **Droit « Voir les montants des statistiques »** (`statistiques.montants`) :
+  - nouvelle carte « Statistiques » dans Paramètres → Rôles (`lib/permissions.ts`, constante `DROIT_MONTANTS_STATS`) ;
+  - migration `20261226100000_droit_montants_statistiques` : donne le droit à **tous les rôles existants** (aucun changement de structure). Rien ne change tant qu'on ne décoche pas la case ;
+  - sans le droit, les montants sont retirés **par le serveur** (pas seulement cachés à l'écran) :
+    - liste des proformas : les cartes montrent le nombre de proformas, sans FCFA ni payé / reste ; la liste s'ouvre toujours au clic ; elle accepte aussi `?statut=` ;
+    - « Statistique proforma » (`/api/statistiques`) : ventes, validées, en paiement, soldées en nombre ; onglet Trésorerie retiré ; top clients par nombre de ventes, top produits par quantité ;
+    - tableau de bord général (`/api/dashboard`) : nouvelle vue en nombres (`components/dashboard/TableauDeBordQuantites.tsx`) avec les proformas de l'année par statut (cartes cliquables vers la liste), ventes du mois, encaissements du mois, taux de conversion, délai moyen de règlement, ventes par mois, clients avec un reste à payer, impayés de plus de 30 jours ; onglet « Ce mois » (caisse) retiré ;
+    - statistiques produits : quantités et nombre de factures, sans chiffre d'affaires ;
+    - CRM : tableau de bord commercial, rapports (et leur export Excel), pipeline, indicateurs de la fiche client : nombres de ventes et de devis, objectifs et avancement en nombre ;
+    - page d'un commercial : nombres sans totaux ;
+    - prestataires : cartes des bons de commande et des factures, fiche et liste des prestataires (retards) en nombres ;
+    - rapports d'argent (trésorerie hebdomadaire, ventes à percevoir, achats prestataires, encaissements attendus, suivi budgétaire, dépenses par département et par catégorie) : retirés de la page Rapports et refusés par le serveur (`refusSansMontants` dans `lib/authz.ts`) ;
+  - une proforma, une facture ou un bon **ouverts** gardent leurs montants, comme les montants ligne par ligne des listes : le droit porte sur les statistiques et les totaux. Le budget et le journal de caisse ne changent pas (leurs accès restent réglés par leurs propres cases) ;
+  - tests : `tests/montantsStatistiques.test.ts`.
+
+**Erreurs rencontrées & solutions**
+- La construction complète bloquait sur la régénération du client de base de données (fichier verrouillé, sans doute par le serveur de développement ouvert) → construction relancée sans cette étape ; le schéma de la base n'a pas changé.
+
+**À tester / points d'attention**
+- Appliquer la migration `20261226100000_droit_montants_statistiques` (avec celle de la PWA si ce n'est pas fait).
+- Décocher « Voir les montants des statistiques » sur un rôle d'essai, puis vérifier avec un compte de ce rôle : liste des proformas, Statistique proforma, tableau de bord, CRM, prestataires.
+- Bon de commande : créer un produit depuis la liste, depuis le bouton « Nouveau produit », et avec un prestataire sans aucun produit.
+- Nouvelle icône : sur un appareil où l'application est déjà installée, l'icône de l'écran d'accueil peut mettre un peu de temps à changer (Android la reprend tout seul ; sur iPhone, réinstaller).
+
 ## REBUILD
 
 ## REBUILD

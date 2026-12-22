@@ -1,4 +1,5 @@
-import { requireAnyPage } from "@/lib/authz";
+import { getDroits, peut } from "@/lib/authz";
+import { DROIT_MONTANTS_STATS } from "@/lib/permissions";
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { StatusFacture, OperationType, PaiementType } from '@prisma/client';
@@ -7,6 +8,7 @@ import {
   eachMonthOfInterval,
   eachDayOfInterval,
   startOfMonth,
+  startOfYear,
   endOfMonth,
   subMonths,
   subDays,
@@ -547,13 +549,88 @@ async function getMonthView(now: Date, visibleIds: number[], visibleIdsSet: Set<
   };
 }
 
+// --- Sans « Voir les montants des statistiques » : les nombres seulement ------------------
+// Aucune somme d'argent : ni caisse, ni chiffre d'affaires, ni marge, ni reste à payer.
+async function getVueQuantites(now: Date) {
+  const debutAnnee = startOfYear(now);
+  const debutMois = startOfMonth(now);
+  const finMois = endOfMonth(now);
+  const debut12Mois = startOfMonth(subMonths(now, 11));
+
+  const [statutsAnnee, statutsTous, ventes12Mois, soldees, impayesAnciens, encaissementsMois, clientsDebiteurs] = await Promise.all([
+    prisma.invoice.groupBy({ by: ['statut'], where: { dateCreation: { gte: debutAnnee, lte: now } }, _count: { _all: true } }),
+    prisma.invoice.groupBy({ by: ['statut'], _count: { _all: true } }),
+    prisma.invoice.findMany({ where: ventesDeLaPeriode({ gte: debut12Mois, lte: now }), select: { dateValidation: true, dateCreation: true } }),
+    prisma.invoice.findMany({
+      where: { statut: StatusFacture.Solde, dateCreation: { gte: subMonths(now, 12) } },
+      select: {
+        dateCreation: true,
+        paiements: { where: { type: PaiementType.PAIEMENT }, orderBy: { datePaiement: 'desc' }, take: 1, select: { datePaiement: true } },
+      },
+    }),
+    prisma.invoice.findMany({
+      where: { statut: { in: IMPAYE_STATUSES }, resteAPayer: { gt: 0 }, dateCreation: { lte: subDays(now, 30) } },
+      select: { id: true, numero: true, dateCreation: true, client: { select: { nom: true } } },
+      orderBy: { dateCreation: 'asc' },
+    }),
+    prisma.paiement.count({ where: { type: PaiementType.PAIEMENT, datePaiement: { gte: debutMois, lte: finMois } } }),
+    prisma.invoice.groupBy({ by: ['clientId'], where: { resteAPayer: { gt: 0 }, statut: { in: IMPAYE_STATUSES } } }),
+  ]);
+
+  const compte = (lignes: { statut: StatusFacture; _count: { _all: number } }[]) =>
+    Object.fromEntries(Object.values(StatusFacture).map((s) => [s, lignes.find((l) => l.statut === s)?._count._all ?? 0])) as Record<StatusFacture, number>;
+  const parStatut = compte(statutsAnnee);
+  const tous = compte(statutsTous);
+  const emises = Object.entries(tous).filter(([s]) => s !== StatusFacture.Brouillon).reduce((a, [, n]) => a + n, 0);
+  const tauxConversion = emises > 0 ? Math.round(((tous.Payer + tous.Solde) / emises) * 1000) / 10 : 0;
+
+  const mois = eachMonthOfInterval({ start: debut12Mois, end: now });
+  const ventesParMois = mois.map((m) => ({ month: format(m, 'MMM yy', { locale: fr }), ventes: 0, cle: format(m, 'yyyy-MM') }));
+  for (const v of ventes12Mois) {
+    const p = ventesParMois.find((x) => x.cle === format(v.dateValidation ?? v.dateCreation, 'yyyy-MM'));
+    if (p) p.ventes++;
+  }
+  const ventesDuMois = ventesParMois[ventesParMois.length - 1]?.ventes ?? 0;
+
+  const delais = soldees
+    .map((inv) => (inv.paiements[0]?.datePaiement ? differenceInDays(inv.paiements[0].datePaiement, inv.dateCreation) : null))
+    .filter((d): d is number => d !== null && d >= 0);
+
+  return {
+    montantsMasques: true as const,
+    parStatut,
+    ventesParMois: ventesParMois.map(({ month, ventes }) => ({ month, ventes })),
+    ventesDuMois,
+    encaissementsMois,
+    clientsDebiteurs: clientsDebiteurs.length,
+    tauxConversion,
+    delaiMoyenReglement: delais.length ? Math.round(delais.reduce((a, b) => a + b, 0) / delais.length) : null,
+    impayesAnciens: {
+      count: impayesAnciens.length,
+      liste: impayesAnciens.slice(0, 10).map((inv) => ({
+        id: inv.id,
+        numero: inv.numero,
+        client: inv.client.nom,
+        anciennete: differenceInDays(now, inv.dateCreation),
+      })),
+    },
+  };
+}
+
 export async function GET(request: Request) {
-  const refusAcces = await requireAnyPage(["dashboard"]);
-  if (refusAcces) return refusAcces;
+  const droits = await getDroits();
+  if (droits instanceof NextResponse) return droits;
+  if (!droits.pages.includes("dashboard")) {
+    return NextResponse.json({ error: "Accès refusé pour cette section." }, { status: 403 });
+  }
   try {
     const { searchParams } = new URL(request.url);
     const view = searchParams.get('view') === 'month' ? 'month' : 'global';
     const now = new Date();
+
+    if (!peut(droits, DROIT_MONTANTS_STATS)) {
+      return NextResponse.json({ view, ...(await getVueQuantites(now)) });
+    }
 
     const snapshot = await getTresorerieSnapshot(now);
     const tresorerie = {

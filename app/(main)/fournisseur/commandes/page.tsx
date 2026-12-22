@@ -22,6 +22,7 @@ import { Input } from '@/components/ui/input';
 import { ProformaEtCampagne, type ProformaCourte } from '@/components/proforma/NomCampagne';
 import { correspondRecherche, libelleCampagneProforma, texteRecherche } from '@/lib/campagneProforma';
 import Link from 'next/link';
+import { DROIT_MONTANTS_STATS } from '@/lib/permissions';
 
 interface LigneCommande {
   id: string;
@@ -73,6 +74,8 @@ const defaultFilters = {
 
 export default function CommandesFournisseursListPage() {
   const { peut } = useDroits();
+  // Sans « Voir les montants des statistiques » : les cartes donnent le nombre de bons.
+  const voitMontants = peut(DROIT_MONTANTS_STATS);
   const [commandes, setCommandes] = useState<CommandeFournisseur[]>([]);
   const [fournisseurs, setFournisseurs] = useState<Fournisseur[]>([]);
   const [filters, setFilters] = useState(defaultFilters);
@@ -186,7 +189,8 @@ export default function CommandesFournisseursListPage() {
     const validees = commandes.filter((c) => c.statut === 'VALIDEE' || c.statut === 'LIVREE' || c.statut === 'PAYEE');
     const totalValidees = validees.reduce((sum, c) => sum + Number(c.montantNet), 0);
     const enBrouillon = commandes.filter((c) => c.statut === 'BROUILLON').reduce((sum, c) => sum + Number(c.montantNet), 0);
-    return { total, totalValidees, enBrouillon, count: commandes.length };
+    const nbBrouillons = commandes.filter((c) => c.statut === 'BROUILLON').length;
+    return { total, totalValidees, enBrouillon, count: commandes.length, nbValidees: validees.length, nbBrouillons };
   }, [commandes]);
 
   return (
@@ -223,7 +227,7 @@ export default function CommandesFournisseursListPage() {
           <CardContent className="pt-6 flex items-center justify-between">
             <div>
               <p className="text-sm text-muted-foreground">Total commandé</p>
-              <p className="text-xl font-bold">{formatMontant(summary.total)}</p>
+              <p className="text-xl font-bold">{voitMontants ? formatMontant(summary.total) : `${summary.count} bon(s)`}</p>
             </div>
             <div className="p-3 rounded-xl bg-blue-100 text-blue-700"><Wallet className="w-5 h-5" /></div>
           </CardContent>
@@ -232,7 +236,7 @@ export default function CommandesFournisseursListPage() {
           <CardContent className="pt-6 flex items-center justify-between">
             <div>
               <p className="text-sm text-muted-foreground">Validées / Livrées</p>
-              <p className="text-xl font-bold">{formatMontant(summary.totalValidees)}</p>
+              <p className="text-xl font-bold">{voitMontants ? formatMontant(summary.totalValidees) : `${summary.nbValidees} bon(s)`}</p>
             </div>
             <div className="p-3 rounded-xl bg-green-100 text-green-700"><PackageCheck className="w-5 h-5" /></div>
           </CardContent>
@@ -241,7 +245,7 @@ export default function CommandesFournisseursListPage() {
           <CardContent className="pt-6 flex items-center justify-between">
             <div>
               <p className="text-sm text-muted-foreground">En brouillon</p>
-              <p className="text-xl font-bold">{formatMontant(summary.enBrouillon)}</p>
+              <p className="text-xl font-bold">{voitMontants ? formatMontant(summary.enBrouillon) : `${summary.nbBrouillons} bon(s)`}</p>
             </div>
             <div className="p-3 rounded-xl bg-amber-100 text-amber-700"><Clock className="w-5 h-5" /></div>
           </CardContent>

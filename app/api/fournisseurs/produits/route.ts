@@ -1,4 +1,4 @@
-import { requireAnyPage, requirePermission } from "@/lib/authz";
+import { getDroits, peut, refusDroit, requireAnyPage } from "@/lib/authz";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma"; // Assuming prisma client is exported from here
 import { z } from "zod";
@@ -61,10 +61,19 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const droitsAcces = await requirePermission("fournisseurs.produits");
+  // « Gérer ses produits » ; ou, depuis un bon de commande (ajout rapide d'un produit manquant),
+  // le droit de créer ou de modifier un bon — sans photos dans ce cas.
+  const droitsAcces = await getDroits();
   if (droitsAcces instanceof NextResponse) return droitsAcces;
+  const gereProduits = peut(droitsAcces, "fournisseurs.produits");
+  if (!gereProduits && !peut(droitsAcces, "fournisseurs.commandeCreer") && !peut(droitsAcces, "fournisseurs.commandeModifier")) {
+    return refusDroit("fournisseurs.produits");
+  }
     try {
         const formData = await request.formData();
+        if (!gereProduits && (formData.getAll("photos") as File[]).some((f) => f && f.size > 0)) {
+            return refusDroit("fournisseurs.produits");
+        }
 
         const validatedData = productSchema.parse({
             designation: formData.get("designation"),
@@ -102,13 +111,13 @@ export async function POST(request: Request) {
         return NextResponse.json(productWithPhotos, { status: 201 });
     } catch (error) {
         if (error instanceof z.ZodError) {
-            return NextResponse.json({ error: error.issues }, { status: 400 });
+            return NextResponse.json({ error: error.issues[0]?.message ?? "Produit incomplet.", issues: error.issues }, { status: 400 });
         }
         const fsMessage = describeFsError(error);
         const errorMessage = fsMessage || (error instanceof Error ? error.message : "Unknown error");
         console.error("Error creating supplier product:", error);
         return NextResponse.json(
-            { error: "Error creating product", details: errorMessage },
+            { error: "Le produit n'a pas pu être enregistré.", details: errorMessage },
             { status: 500 }
         );
     }

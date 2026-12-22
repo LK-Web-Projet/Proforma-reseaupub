@@ -9,7 +9,8 @@
  *
  * Changer VERSION à chaque modification de ce fichier.
  */
-const VERSION = "2026-12-22-2";
+// -3 : nouvelle icône (ondes sans la lettre) ; le changement renouvelle l'icône gardée sur l'appareil.
+const VERSION = "2026-12-22-3";
 const CACHE_STATIQUE = `reseaupub-statique-${VERSION}`;
 const PAGE_HORS_LIGNE = "/hors-ligne.html";
 const A_GARDER = [PAGE_HORS_LIGNE, "/icones/icone-192.png", "/icones/badge-96.png"];

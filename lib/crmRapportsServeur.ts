@@ -266,3 +266,33 @@ export type RapportCrm = Awaited<ReturnType<typeof construireRapport>>;
 function compterParType(types: TypeActivite[]): Record<TypeActivite, number> {
   return Object.fromEntries(TYPES_ACTIVITE.map((t) => [t, types.filter((x) => x === t).length])) as Record<TypeActivite, number>;
 }
+
+/**
+ * Rapport sans montants (rôle sans « Voir les montants des statistiques ») : les nombres restent,
+ * les montants passent à zéro et les objectifs en FCFA disparaissent.
+ */
+export function sansMontantsRapport(r: RapportCrm) {
+  const z = <T extends { montant: number }>(t: T): T => ({ ...t, montant: 0 });
+  return {
+    ...r,
+    montantsMasques: true as const,
+    synthese: {
+      ...r.synthese,
+      devisEmis: z(r.synthese.devisEmis),
+      ventes: z(r.synthese.ventes),
+      devisEnCours: z(r.synthese.devisEnCours),
+      prevision: { montant: 0, devis: 0, potentiels: 0 },
+    },
+    parCommercial: r.parCommercial.map((l) => ({
+      ...l,
+      devisEmis: z(l.devisEmis),
+      ventes: z(l.ventes),
+      prevision: 0,
+      objectifs: l.objectifs ? { ...l.objectifs, montantVentes: null } : null,
+      avancement: l.avancement ? { ...l.avancement, montantVentes: null } : null,
+    })),
+    motifsPerte: r.motifsPerte.map((m) => ({ ...m, montantProformas: 0 })),
+    origines: r.origines.map((o) => ({ ...o, ventes: z(o.ventes) })),
+    evolution: r.evolution.map((m) => ({ ...m, ventes: z(m.ventes) })),
+  };
+}

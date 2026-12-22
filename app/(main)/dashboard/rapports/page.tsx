@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
+import { useDroits } from '@/components/DroitsProvider';
+import { DROIT_MONTANTS_STATS } from '@/lib/permissions';
 import {
   Receipt,
   Landmark,
@@ -26,6 +28,8 @@ interface RapportCardDef {
   icon: LucideIcon;
   color: 'green' | 'blue' | 'orange' | 'slate';
   href?: string; // absent = pas encore disponible
+  /** Rapport qui garde un sens sans montants (affiché aussi sans « Voir les montants des statistiques »). */
+  sansMontants?: boolean;
 }
 
 const COLOR_CLASSES: Record<RapportCardDef['color'], string> = {
@@ -56,6 +60,7 @@ const CARDS: RapportCardDef[] = [
     icon: PieChart,
     color: 'green',
     href: '/statistiques',
+    sansMontants: true,
   },
   {
     title: 'Ventes à percevoir',
@@ -154,6 +159,10 @@ function RapportTile({ card }: { card: RapportCardDef }) {
 }
 
 export default function RapportsPage() {
+  // Sans « Voir les montants des statistiques » : seulement les rapports qui ont un sens en nombres.
+  const { droits, peut } = useDroits();
+  const voitMontants = !droits || peut(DROIT_MONTANTS_STATS);
+  const cartes = voitMontants ? CARDS : CARDS.filter((c) => c.sansMontants);
   return (
     <div className="container mx-auto py-10 space-y-6">
       <div className="pb-6 border-b">
@@ -161,10 +170,15 @@ export default function RapportsPage() {
         <p className="text-sm text-muted-foreground mt-1">
           Chaque carte ouvre un rapport filtrable et exportable. D&apos;autres rapports seront ajoutés progressivement.
         </p>
+        {!voitMontants && (
+          <p className="mt-3 rounded-lg border bg-muted/40 px-4 py-2.5 text-sm text-muted-foreground">
+            Votre rôle affiche les statistiques en nombres, sans montants : les rapports de trésorerie, de dépenses et de sommes dues ne sont pas proposés.
+          </p>
+        )}
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {CARDS.map((card) => (
+        {cartes.map((card) => (
           <RapportTile key={card.title} card={card} />
         ))}
       </div>

@@ -193,9 +193,36 @@ export async function construireTableauDeBord(db: Db, perimetre: Perimetre, main
     classement: [...rapport.parCommercial]
       .filter((l) => l.gestionnaire.actif)
       .sort((a, b) => b.ventes.montant - a.ventes.montant || b.ventes.nb - a.ventes.nb)
-      .map((l) => ({ gestionnaire: l.gestionnaire, ventes: l.ventes, devisEmis: l.devisEmis, activites: l.activites.total, avancement: l.avancement?.montantVentes ?? null })),
+      .map((l) => ({ gestionnaire: l.gestionnaire, ventes: l.ventes, devisEmis: l.devisEmis, activites: l.activites.total, avancement: l.avancement?.montantVentes ?? null, avancementNb: l.avancement?.nbVentes ?? null })),
     evolution: rapport.evolution,
   };
 }
 
 export type TableauDeBordCrm = Awaited<ReturnType<typeof construireTableauDeBord>>;
+
+/**
+ * Tableau de bord sans montants (rôle sans « Voir les montants des statistiques ») : nombres de
+ * ventes, de devis, de clients ; montants à zéro, pipeline sans montants, classement par nombre
+ * de ventes et avancement sur l'objectif en nombre.
+ */
+export function sansMontantsTableau(t: TableauDeBordCrm) {
+  return {
+    ...t,
+    montantsMasques: true as const,
+    mois: {
+      ...t.mois,
+      ventes: { ...t.mois.ventes, montant: 0 },
+      objectifs: { ...t.mois.objectifs, montantVentes: null },
+      avancement: { ...t.mois.avancement, montantVentes: null },
+    },
+    devisEnCours: { ...t.devisEnCours, montant: 0 },
+    prevision: { ...t.prevision, montant: 0, devis: 0, potentiels: 0 },
+    devisARelancer: { ...t.devisARelancer, liste: t.devisARelancer.liste.map((d) => ({ ...d, totalTTC: 0 })) },
+    pipeline: t.pipeline.map((p) => ({ ...p, montant: null, pondere: null })),
+    dernieresVentes: t.dernieresVentes.map((v) => ({ ...v, totalTTC: 0 })),
+    classement: [...t.classement]
+      .sort((a, b) => b.ventes.nb - a.ventes.nb || b.activites - a.activites)
+      .map((l) => ({ ...l, ventes: { ...l.ventes, montant: 0 }, avancement: l.avancementNb })),
+    evolution: t.evolution.map((m) => ({ ...m, ventes: { ...m.ventes, montant: 0 } })),
+  };
+}

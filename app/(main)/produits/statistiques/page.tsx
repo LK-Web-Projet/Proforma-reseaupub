@@ -17,6 +17,8 @@ import { StatCard } from "@/components/StatCard";
 import { BarChart3, ArrowUp, ArrowDown, ArrowUpDown, Coins, Package, CheckCircle2, Trophy, Search, EyeOff } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { useDroits } from "@/components/DroitsProvider";
+import { DROIT_MONTANTS_STATS } from "@/lib/permissions";
 
 interface ProduitStat {
   id: string;
@@ -34,11 +36,16 @@ const formatMontant = (value: number) =>
   new Intl.NumberFormat("fr-FR", { style: "currency", currency: "XOF", maximumFractionDigits: 0 }).format(value);
 
 export default function ProduitsStatistiquesPage() {
+  // Sans « Voir les montants des statistiques » : quantités et nombre de factures seulement.
+  const { peut } = useDroits();
+  const voitMontants = peut(DROIT_MONTANTS_STATS);
   const [stats, setStats] = useState<ProduitStat[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [showInactive, setShowInactive] = useState(false);
-  const [sortKey, setSortKey] = useState<SortKey>("montantTotal");
+  const [choixTri, setSortKey] = useState<SortKey>("montantTotal");
+  // Tri par CA impossible sans les montants : par quantité vendue.
+  const sortKey: SortKey = !voitMontants && choixTri === "montantTotal" ? "quantiteVendue" : choixTri;
   const [sortDesc, setSortDesc] = useState(true);
 
   useEffect(() => {
@@ -75,9 +82,9 @@ export default function ProduitsStatistiquesPage() {
     const caTotal = stats.reduce((acc, p) => acc + p.montantTotal, 0);
     const quantiteTotale = stats.reduce((acc, p) => acc + p.quantiteVendue, 0);
     const actifs = stats.filter((p) => p.actif).length;
-    const topProduit = [...stats].sort((a, b) => b.montantTotal - a.montantTotal)[0];
+    const topProduit = [...stats].sort((a, b) => (voitMontants ? b.montantTotal - a.montantTotal : b.quantiteVendue - a.quantiteVendue))[0];
     return { caTotal, quantiteTotale, actifs, topProduit };
-  }, [stats]);
+  }, [stats, voitMontants]);
 
   const handleSort = (key: SortKey) => {
     if (key === sortKey) {
@@ -116,17 +123,19 @@ export default function ProduitsStatistiquesPage() {
           Statistiques Produits
         </h1>
         <p className="text-sm text-muted-foreground mt-1">
-          CA réalisé sur les proformas validées, payées ou soldées.
+          {voitMontants ? "CA réalisé" : "Quantités vendues"} sur les proformas validées, payées ou soldées.
         </p>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+      <div className={cn("grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6", voitMontants ? "lg:grid-cols-4" : "lg:grid-cols-3")}>
+        {voitMontants && (
         <StatCard
           title="CA total réalisé"
           value={formatMontant(summary.caTotal)}
           icon={Coins}
           accent={{ bg: "bg-emerald-50", text: "text-emerald-600", border: "border-t-emerald-500" }}
         />
+        )}
         <StatCard
           title="Quantité totale vendue"
           value={summary.quantiteTotale.toLocaleString("fr-FR")}
@@ -142,7 +151,7 @@ export default function ProduitsStatistiquesPage() {
         <StatCard
           title="Produit le plus vendu"
           value={summary.topProduit?.nom ?? "—"}
-          subValue={summary.topProduit ? formatMontant(summary.topProduit.montantTotal) : undefined}
+          subValue={summary.topProduit ? (voitMontants ? formatMontant(summary.topProduit.montantTotal) : `${summary.topProduit.quantiteVendue.toLocaleString("fr-FR")} vendu(s)`) : undefined}
           icon={Trophy}
           accent={{ bg: "bg-amber-50", text: "text-amber-600", border: "border-t-amber-500" }}
         />
@@ -179,20 +188,20 @@ export default function ProduitsStatistiquesPage() {
               <SortableHead label="Produit" keyName="nom" className="max-w-[220px]" />
               <TableHead>Statut</TableHead>
               <SortableHead label="Quantité vendue" keyName="quantiteVendue" className="text-right" />
-              <SortableHead label="CA réalisé" keyName="montantTotal" className="text-right" />
+              {voitMontants && <SortableHead label="CA réalisé" keyName="montantTotal" className="text-right" />}
               <SortableHead label="Factures" keyName="nombreFactures" className="text-right" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {loading ? (
               <TableRow>
-                <TableCell colSpan={5} className="text-center h-32 text-muted-foreground">
+                <TableCell colSpan={voitMontants ? 5 : 4} className="text-center h-32 text-muted-foreground">
                   Chargement...
                 </TableCell>
               </TableRow>
             ) : sortedStats.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={5} className="text-center h-32">
+                <TableCell colSpan={voitMontants ? 5 : 4} className="text-center h-32">
                   <div className="flex flex-col items-center gap-2 text-muted-foreground">
                     <Package className="h-8 w-8" />
                     <p>Aucun produit trouvé.</p>
@@ -219,7 +228,7 @@ export default function ProduitsStatistiquesPage() {
                     )}
                   </TableCell>
                   <TableCell className="py-3 text-right tabular-nums">{p.quantiteVendue.toLocaleString("fr-FR")}</TableCell>
-                  <TableCell className="py-3 text-right font-semibold tabular-nums">{formatMontant(p.montantTotal)}</TableCell>
+                  {voitMontants && <TableCell className="py-3 text-right font-semibold tabular-nums">{formatMontant(p.montantTotal)}</TableCell>}
                   <TableCell className="py-3 text-right tabular-nums">{p.nombreFactures}</TableCell>
                 </TableRow>
               ))

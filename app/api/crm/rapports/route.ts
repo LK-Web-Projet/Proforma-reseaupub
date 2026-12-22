@@ -3,7 +3,8 @@ import prisma from "@/lib/prisma";
 import { getDroits, peut } from "@/lib/authz";
 import { gestionnaireDuCompte } from "@/lib/crmEtapesServeur";
 import { periodeLibre, periodePredefinie, PERIODES, type ClePeriode } from "@/lib/crmRapports";
-import { construireRapport } from "@/lib/crmRapportsServeur";
+import { construireRapport, sansMontantsRapport } from "@/lib/crmRapportsServeur";
+import { DROIT_MONTANTS_STATS } from "@/lib/permissions";
 import { perimetreCommercial } from "@/lib/crmTableauDeBordServeur";
 
 /**
@@ -38,7 +39,8 @@ export async function GET(request: Request) {
         : Promise.resolve([]),
     ]);
     return NextResponse.json({
-      ...rapport,
+      // Sans « Voir les montants des statistiques » : nombres seulement.
+      ...(peut(droits, DROIT_MONTANTS_STATS) ? rapport : sansMontantsRapport(rapport)),
       vue: { equipe, choix: equipe ? choix : "moi", moi, peutFixerObjectifs: peut(droits, "client.objectifs") },
       commerciaux,
     });

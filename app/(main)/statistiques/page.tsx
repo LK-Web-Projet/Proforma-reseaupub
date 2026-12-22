@@ -53,6 +53,8 @@ type Stats = {
   topProducts: Array<{ name: string; amount: number; quantity: number }>;
   monthlyEvolution: Array<{ month: string; revenue: number; expenses: number }>;
   proformaEvolution: Array<{ month: string; revenue: number; expenses: number }>;
+  /** Rôle sans « Voir les montants des statistiques » : nombres seulement. */
+  montantsMasques?: boolean;
 };
 
 type Client = {
@@ -198,6 +200,7 @@ export default function StatistiquesPage() {
     { name: 'Soldées', value: stats.invoiceStats.soldées.count },
     { name: 'Annulées', value: stats.invoiceStats.annulées.count },
   ].filter(s => s.value > 0) : [];
+  const sansMontants = !!stats?.montantsMasques;
 
   return (
     <div className="container mx-auto py-10 space-y-8">
@@ -287,13 +290,21 @@ export default function StatistiquesPage() {
 
       {stats ? (
         <Tabs defaultValue="overview" className="space-y-6">
-          <TabsList className="grid w-full grid-cols-3 lg:w-[400px]">
+          <TabsList className={cn("grid w-full", sansMontants ? "grid-cols-2 lg:w-[280px]" : "grid-cols-3 lg:w-[400px]")}>
             <TabsTrigger value="overview">Vue d&apos;ensemble</TabsTrigger>
-            <TabsTrigger value="financials">Trésorerie</TabsTrigger>
+            {!sansMontants && <TabsTrigger value="financials">Trésorerie</TabsTrigger>}
             <TabsTrigger value="sales">Ventes</TabsTrigger>
           </TabsList>
 
           <TabsContent value="overview" className="space-y-6">
+            {sansMontants ? (
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <StatCard title="Ventes" value={stats.nbVentes} subValue="Proformas validées, en paiement ou soldées" icon={TrendingUp} colorClass="bg-green-100 text-green-700" />
+              <StatCard title="Validées" value={stats.invoiceStats.validées.count} subValue="En attente du premier paiement" icon={CheckCircle2} colorClass="bg-blue-100 text-blue-700" />
+              <StatCard title="En paiement" value={stats.invoiceStats.payées.count} subValue="Paiement commencé" icon={Wallet} colorClass="bg-indigo-100 text-indigo-700" />
+              <StatCard title="Soldées" value={stats.invoiceStats.soldées.count} subValue="Entièrement payées" icon={FileText} colorClass="bg-emerald-100 text-emerald-700" />
+            </div>
+            ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               <StatCard 
                 title="Chiffre d'affaires HT" 
@@ -324,8 +335,10 @@ export default function StatistiquesPage() {
                 colorClass="bg-red-100 text-red-700"
               />
             </div>
+            )}
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {!sansMontants && (
               <Card>
                 <CardHeader>
                   <CardTitle>Évolution CA vs Dépenses</CardTitle>
@@ -344,6 +357,7 @@ export default function StatistiquesPage() {
                   </ResponsiveContainer>
                 </CardContent>
               </Card>
+              )}
 
               <Card>
                 <CardHeader>
@@ -374,6 +388,7 @@ export default function StatistiquesPage() {
             </div>
           </TabsContent>
 
+          {!sansMontants && (
           <TabsContent value="financials" className="space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                <StatCard 
@@ -414,8 +429,16 @@ export default function StatistiquesPage() {
               </CardContent>
             </Card>
           </TabsContent>
+          )}
 
           <TabsContent value="sales" className="space-y-6">
+            {sansMontants ? (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <StatCard title="Ventes validées" value={stats.invoiceStats.validées.count} subValue="proformas" icon={CheckCircle2} colorClass="bg-blue-100 text-blue-700" />
+              <StatCard title="Ventes en paiement" value={stats.invoiceStats.payées.count} subValue="proformas" icon={Wallet} colorClass="bg-indigo-100 text-indigo-700" />
+              <StatCard title="Ventes soldées" value={stats.invoiceStats.soldées.count} subValue="proformas" icon={TrendingUp} colorClass="bg-green-100 text-green-700" />
+            </div>
+            ) : (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <StatCard 
                 title="Ventes Validées" 
@@ -439,12 +462,13 @@ export default function StatistiquesPage() {
                 colorClass="bg-green-100 text-green-700"
               />
             </div>
+            )}
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <Card>
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
-                    <Users className="w-5 h-5 text-blue-500" /> Top 5 Clients (CA HT)
+                    <Users className="w-5 h-5 text-blue-500" /> {sansMontants ? 'Top 5 clients (nombre de ventes)' : 'Top 5 Clients (CA HT)'}
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
@@ -455,7 +479,7 @@ export default function StatistiquesPage() {
                           <p className="font-semibold">{client.name}</p>
                           <p className="text-xs text-muted-foreground">{client.count} factures</p>
                         </div>
-                        <p className="font-bold text-blue-600">{formatCurrency(client.amount)}</p>
+                        {!sansMontants && <p className="font-bold text-blue-600">{formatCurrency(client.amount)}</p>}
                       </div>
                     ))}
                     {stats.topClients.length === 0 && <p className="text-center text-muted-foreground">Aucun client trouvé</p>}
@@ -466,7 +490,7 @@ export default function StatistiquesPage() {
               <Card>
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
-                    <Package className="w-5 h-5 text-purple-500" /> Top 5 Produits (CA HT)
+                    <Package className="w-5 h-5 text-purple-500" /> {sansMontants ? 'Top 5 produits (quantité vendue)' : 'Top 5 Produits (CA HT)'}
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
@@ -477,7 +501,7 @@ export default function StatistiquesPage() {
                           <p className="font-semibold truncate">{prod.name}</p>
                           <p className="text-xs text-muted-foreground">Qté: {prod.quantity}</p>
                         </div>
-                        <p className="font-bold text-purple-600">{formatCurrency(prod.amount)}</p>
+                        {!sansMontants && <p className="font-bold text-purple-600">{formatCurrency(prod.amount)}</p>}
                       </div>
                     ))}
                     {stats.topProducts.length === 0 && <p className="text-center text-muted-foreground">Aucun produit trouvé</p>}
@@ -486,6 +510,7 @@ export default function StatistiquesPage() {
               </Card>
             </div>
 
+            {!sansMontants && (
             <Card>
               <CardHeader>
                 <CardTitle>Analyse des Paiements et Dépenses (Proforma)</CardTitle>
@@ -504,6 +529,7 @@ export default function StatistiquesPage() {
                 </ResponsiveContainer>
               </CardContent>
             </Card>
+            )}
           </TabsContent>
         </Tabs>
       ) : (

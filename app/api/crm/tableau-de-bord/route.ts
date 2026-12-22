@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getDroits, peut } from "@/lib/authz";
 import { gestionnaireDuCompte } from "@/lib/crmEtapesServeur";
-import { construireTableauDeBord, perimetreCommercial } from "@/lib/crmTableauDeBordServeur";
+import { construireTableauDeBord, perimetreCommercial, sansMontantsTableau } from "@/lib/crmTableauDeBordServeur";
+import { DROIT_MONTANTS_STATS } from "@/lib/permissions";
 
 /**
  * GET /api/crm/tableau-de-bord?commercial=moi|tous|<id> — tableau de bord commercial (page d'accueil
@@ -29,7 +30,8 @@ export async function GET(request: Request) {
         : Promise.resolve([]),
     ]);
     return NextResponse.json({
-      ...tableau,
+      // Sans « Voir les montants des statistiques » : nombres seulement.
+      ...(peut(droits, DROIT_MONTANTS_STATS) ? tableau : sansMontantsTableau(tableau)),
       vue: { equipe, choix: equipe ? choix : "moi", moi, peutAgir: peut(droits, "client.activites") },
       commerciaux,
     });

@@ -98,6 +98,8 @@ export default function PipelinePage() {
   const [etiquette, setEtiquette] = useState(TOUS);
   const [probabilites, setProbabilites] = useState<Probabilites>(PROBABILITES_DEFAUT);
   const [voirPerdus, setVoirPerdus] = useState(false);
+  // Rôle sans « Voir les montants des statistiques » : nombres de devis, sans montants.
+  const [sansMontants, setSansMontants] = useState(false);
   const [glisse, setGlisse] = useState<CarteClient | null>(null);
   const [survol, setSurvol] = useState<EtapeClient | null>(null);
   const [changement, setChangement] = useState<{ client: CarteClient; cible: EtapeClient } | null>(null);
@@ -111,6 +113,7 @@ export default function PipelinePage() {
       if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : "Lecture impossible.");
       setClients(data.clients);
       setPeutChanger(!!data.peutChangerEtape);
+      setSansMontants(!!data.montantsMasques);
       if (data.probabilites) setProbabilites(data.probabilites);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Erreur réseau.");
@@ -282,8 +285,8 @@ export default function PipelinePage() {
                     title={totalPondere > 0 ? "Montant pondéré : devis en attente et potentiels, multipliés par la probabilité de réussite de l'étape (réglable dans Paramètres)." : undefined}
                   >
                     {cartes.length}
-                    {total > 0 ? ` · ${montantCourt(total)}` : ""}
-                    {totalPondere > 0 && <span className="block text-[10px]">pondéré {montantCourt(Math.round(totalPondere))}</span>}
+                    {!sansMontants && total > 0 ? ` · ${montantCourt(total)}` : ""}
+                    {!sansMontants && totalPondere > 0 && <span className="block text-[10px]">pondéré {montantCourt(Math.round(totalPondere))}</span>}
                   </span>
                 </header>
                 <div className="flex max-h-[calc(100vh-280px)] min-h-24 flex-col gap-2 overflow-y-auto p-2">
@@ -359,11 +362,11 @@ export default function PipelinePage() {
                             ))}
                           </p>
                         )}
-                        {(c.devisEnCours.nb > 0 || c.potentiel) && (
+                        {(c.devisEnCours.nb > 0 || (!sansMontants && c.potentiel)) && (
                           <p className="mt-1 text-xs">
                             {c.devisEnCours.nb > 0 ? (
                               <span className="font-medium text-indigo-700">
-                                {c.devisEnCours.nb} devis · {montantCourt(c.devisEnCours.montant)} FCFA
+                                {c.devisEnCours.nb} devis{!sansMontants && <> · {montantCourt(c.devisEnCours.montant)} FCFA</>}
                               </span>
                             ) : (
                               <span className="text-muted-foreground">Potentiel {montantCourt(c.potentiel ?? 0)} FCFA / an</span>

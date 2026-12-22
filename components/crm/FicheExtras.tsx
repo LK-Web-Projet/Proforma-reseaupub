@@ -15,6 +15,8 @@ import { versFcfa } from '@/lib/devises';
 import { COULEURS_ETIQUETTE, MAX_ETIQUETTES_CLIENT, styleEtiquette, type CouleurEtiquette } from '@/lib/crmEtiquettes';
 import { LIBELLES_TYPE_ACTIVITE } from '@/lib/crmActivites';
 import type { Activite } from '@/components/crm/Activites';
+import { useDroits } from '@/components/DroitsProvider';
+import { DROIT_MONTANTS_STATS } from '@/lib/permissions';
 
 export type Etiquette = { id: string; nom: string; couleur: string };
 
@@ -188,6 +190,9 @@ const fcfa = (n: number) => `${Math.round(n).toLocaleString('fr-FR')} FCFA`;
  * transformation de ses devis, délai moyen de signature, échanges des 90 derniers jours, dernier échange.
  */
 export function IndicateursClient({ factures, activites }: { factures: FactureIndicateur[]; activites: Activite[] }) {
+  // Sans « Voir les montants des statistiques » : ni chiffre d'affaires ni reste à encaisser, le nombre de ventes à la place.
+  const { peut } = useDroits();
+  const voitMontants = peut(DROIT_MONTANTS_STATS);
   const ind = useMemo(() => {
     const emises = factures.filter((f) => f.statut !== 'Brouillon');
     const ventes = factures.filter(estVente);
@@ -210,8 +215,12 @@ export function IndicateursClient({ factures, activites }: { factures: FactureIn
   }, [factures, activites]);
 
   const tuiles: { l: string; v: string; d?: string }[] = [
-    { l: "Chiffre d'affaires", v: fcfa(ind.ca), d: ind.panier ? `Panier moyen ${fcfa(ind.panier)}` : undefined },
-    { l: 'Reste à encaisser', v: fcfa(ind.reste) },
+    ...(voitMontants
+      ? [
+          { l: "Chiffre d'affaires", v: fcfa(ind.ca), d: ind.panier ? `Panier moyen ${fcfa(ind.panier)}` : undefined },
+          { l: 'Reste à encaisser', v: fcfa(ind.reste) },
+        ]
+      : [{ l: 'Ventes', v: String(ind.ventes), d: 'Proformas validées, payées ou soldées' }]),
     { l: 'Devis transformés', v: ind.taux === null ? '—' : `${ind.taux} %`, d: `${ind.ventes} vente(s) sur ${ind.emises} proforma(s)` },
     { l: 'Délai de signature', v: ind.delai === null ? '—' : `${ind.delai} j`, d: 'De la proforma à la validation' },
     { l: 'Échanges (90 j)', v: String(ind.echanges90) },

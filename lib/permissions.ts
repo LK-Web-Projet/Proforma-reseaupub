@@ -160,7 +160,29 @@ export interface ModuleDroits {
   actions: ActionDroit[];
 }
 
+/**
+ * Montants des statistiques (chiffre d'affaires, totaux en FCFA des cartes, graphiques, classements
+ * par montant). Sans ce droit, les mêmes cartes et listes s'affichent avec les seuls nombres
+ * (proformas validées, payées…) ; une proforma ou une facture ouverte garde ses montants.
+ * Côté serveur, les routes de statistiques renvoient alors des montants à zéro et `montantsMasques`.
+ */
+export const DROIT_MONTANTS_STATS = "statistiques.montants";
+
 export const MODULES_DROITS: ModuleDroits[] = [
+  {
+    id: "statistiques",
+    label: "Statistiques",
+    page: null,
+    note: "Vaut pour toutes les pages : proformas, tableau de bord, rapports, produits, clients, commerciaux, prestataires.",
+    actions: [
+      {
+        key: DROIT_MONTANTS_STATS,
+        label: "Voir les montants des statistiques",
+        description:
+          "Chiffre d'affaires, totaux en FCFA des cartes, graphiques et rapports. Sans ce droit : seulement les nombres (ex. « 12 validées », « 8 payées ») ; une proforma ou une facture ouverte garde ses montants.",
+      },
+    ],
+  },
   {
     id: "dashboard",
     label: "Tableau de bord & rapports",
@@ -298,7 +320,12 @@ export const MODULES_DROITS: ModuleDroits[] = [
         description: "Payée, annulée ou en attente dans les deux sens, avec historique. Une facture réglée par une dépense reste protégée : annuler d'abord la dépense.",
         groupe: "Factures prestataires",
       },
-      { key: "fournisseurs.commandeCreer", label: "Créer un bon de commande", groupe: "Bons de commande" },
+      {
+        key: "fournisseurs.commandeCreer",
+        label: "Créer un bon de commande",
+        description: "Permet aussi d'ajouter au catalogue du prestataire un produit manquant, depuis le bon (sans photos).",
+        groupe: "Bons de commande",
+      },
       { key: "fournisseurs.commandeModifier", label: "Modifier un bon (brouillon)", groupe: "Bons de commande" },
       { key: "fournisseurs.commandeLivrer", label: "Marquer livré", groupe: "Bons de commande" },
       { key: "fournisseurs.commandeAnnuler", label: "Annuler un bon", description: "Sans paiement uniquement.", groupe: "Bons de commande" },
@@ -508,6 +535,8 @@ export function permissionsAvantGrille(pages: string[], flags: Record<RoleFlag, 
           if (flags.canManageUsers) cles.push(a.key);
           break;
         case "budget.exporter":
+        // Miroir de la reprise de la migration 20261226100000_droit_montants_statistiques.
+        case DROIT_MONTANTS_STATS:
           cles.push(a.key);
           break;
         // Miroir de la reprise de la migration 20261126100000_budget_collectif.

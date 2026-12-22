@@ -19,12 +19,11 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+  ChoixProduitCommande,
+  NouveauProduitDialog,
+  usePeutAjouterProduit,
+  type ProduitCatalogue,
+} from '@/components/fournisseurs/ChoixProduitCommande';
 import type { InvoiceOption } from '@/components/InvoiceCombobox';
 import {
   RattachementCommandeField,
@@ -39,9 +38,8 @@ import {
 } from '@/components/fournisseurs/RattachementCommandeField';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
-import { Plus, Trash2, Building2 } from 'lucide-react';
+import { PackagePlus, Plus, Trash2, Building2 } from 'lucide-react';
 import { toast } from 'sonner';
-import type { ProduitFournisseur } from '@prisma/client';
 import { TAUX_AIB, TAUX_TVA } from '@/lib/taxes';
 
 const STATUTS_PROFORMA_ASSOCIABLES = ['Valider', 'Payer', 'Solde'];
@@ -89,7 +87,9 @@ const formatMontant = (value: number) =>
 
 export function EditCommandeFournisseurModal({ commande, onClose, onSuccess }: EditCommandeFournisseurModalProps) {
   const [dateCommande, setDateCommande] = useState('');
-  const [produits, setProduits] = useState<ProduitFournisseur[]>([]);
+  const [produits, setProduits] = useState<ProduitCatalogue[]>([]);
+  const peutAjouterProduit = usePeutAjouterProduit();
+  const [nouveauProduit, setNouveauProduit] = useState(false);
   const [lignes, setLignes] = useState<LigneCommande[]>([]);
   const [appliquerTva, setAppliquerTva] = useState(false);
   const [appliquerAib, setAppliquerAib] = useState(false);
@@ -142,6 +142,16 @@ export function EditCommandeFournisseurModal({ commande, onClose, onSuccess }: E
       ...prev,
       { produitFournisseurId: '', designation: '', quantite: 1, prixUnitaire: 0, typeUnite: 'UNITE' },
     ]);
+  };
+
+  // Produit créé depuis le bon : ajouté au catalogue chargé et posé sur la ligne `index`
+  // (nouvelle ligne si `index` est absent).
+  const produitCree = (p: ProduitCatalogue, index?: number) => {
+    setProduits((prev) => [...prev, p].sort((a, b) => a.designation.localeCompare(b.designation, 'fr')));
+    const champs = { produitFournisseurId: p.id, designation: p.designation, prixUnitaire: Number(p.prixUnitaire), typeUnite: p.typeUnite };
+    setLignes((prev) =>
+      index === undefined ? [...prev, { quantite: 1, ...champs }] : prev.map((l, i) => (i === index ? { ...l, ...champs } : l))
+    );
   };
 
   const removeLigne = (index: number) => {
@@ -295,10 +305,25 @@ export function EditCommandeFournisseurModal({ commande, onClose, onSuccess }: E
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <label>Produits *</label>
-              <Button type="button" variant="outline" size="sm" onClick={addLigne}>
-                <Plus className="mr-2 h-4 w-4" /> Ajouter une ligne
-              </Button>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {peutAjouterProduit && commande && (
+                  <Button type="button" variant="ghost" size="sm" className="text-primary" onClick={() => setNouveauProduit(true)}>
+                    <PackagePlus className="mr-2 h-4 w-4" /> Nouveau produit
+                  </Button>
+                )}
+                <Button type="button" variant="outline" size="sm" onClick={addLigne}>
+                  <Plus className="mr-2 h-4 w-4" /> Ajouter une ligne
+                </Button>
+              </div>
             </div>
+            {peutAjouterProduit && commande && (
+              <NouveauProduitDialog
+                ouvert={nouveauProduit}
+                onOuvert={setNouveauProduit}
+                fournisseurId={commande.fournisseur.id}
+                onCree={(p) => produitCree(p)}
+              />
+            )}
 
             <div className="rounded-md border overflow-x-auto">
               <Table>
@@ -325,21 +350,16 @@ export function EditCommandeFournisseurModal({ commande, onClose, onSuccess }: E
                     lignes.map((ligne, index) => (
                       <TableRow key={index}>
                         <TableCell>
-                          <Select
-                            value={ligne.produitFournisseurId}
-                            onValueChange={(val) => updateLigne(index, 'produitFournisseurId', val)}
-                          >
-                            <SelectTrigger>
-                              <SelectValue placeholder="Sélectionner un produit" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {produits.map((p) => (
-                                <SelectItem key={p.id} value={p.id}>
-                                  {p.designation}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
+                          {commande && (
+                            <ChoixProduitCommande
+                              fournisseurId={commande.fournisseur.id}
+                              produits={produits}
+                              valeur={ligne.produitFournisseurId}
+                              designation={ligne.designation}
+                              onChoix={(val) => updateLigne(index, 'produitFournisseurId', val)}
+                              onProduitCree={(p) => produitCree(p, index)}
+                            />
+                          )}
                         </TableCell>
                         <TableCell>
                           {ligne.typeUnite === 'METRE_CARRE' ? (

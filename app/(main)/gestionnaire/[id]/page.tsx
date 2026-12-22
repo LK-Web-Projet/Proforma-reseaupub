@@ -56,6 +56,8 @@ interface GestionnaireDetails {
     totalInvoices: number;
     totalAmount: number;
   };
+  /** Rôle sans « Voir les montants des statistiques » : nombres seulement. */
+  montantsMasques?: boolean;
 }
 
 export default function GestionnaireDetailPage() {
@@ -217,31 +219,27 @@ export default function GestionnaireDetailPage() {
           <div className="p-4 border rounded-lg">
             <h3 className="text-lg font-semibold">Factures Émises</h3>
             <p className="text-2xl">{stats.totalInvoices}</p>
-            <p className="text-gray-500">{stats.totalAmount.toFixed(2)} XOF</p>
+            {!gestionnaire.montantsMasques && <p className="text-gray-500">{stats.totalAmount.toFixed(2)} XOF</p>}
           </div>
           <div className="p-4 border rounded-lg">
             <h3 className="text-lg font-semibold">Factures Validées</h3>
             <p className="text-2xl">{stats.validated.count}</p>
-            <p className="text-gray-500">
-              {stats.validated.total.toFixed(2)} XOF
-            </p>
+            {!gestionnaire.montantsMasques && <p className="text-gray-500">{stats.validated.total.toFixed(2)} XOF</p>}
           </div>
           <div className="p-4 border rounded-lg">
             <h3 className="text-lg font-semibold">Factures Envoyées</h3>
             <p className="text-2xl">{stats.sent.count}</p>
-            <p className="text-gray-500">{stats.sent.total.toFixed(2)} XOF</p>
+            {!gestionnaire.montantsMasques && <p className="text-gray-500">{stats.sent.total.toFixed(2)} XOF</p>}
           </div>
           <div className="p-4 border rounded-lg">
             <h3 className="text-lg font-semibold">Factures Annulées</h3>
             <p className="text-2xl">{stats.cancelled.count}</p>
-            <p className="text-gray-500">
-              {stats.cancelled.total.toFixed(2)} XOF
-            </p>
+            {!gestionnaire.montantsMasques && <p className="text-gray-500">{stats.cancelled.total.toFixed(2)} XOF</p>}
           </div>
           <div className="p-4 border rounded-lg">
             <h3 className="text-lg font-semibold">Factures Payées</h3>
             <p className="text-2xl">{stats.payer.count}</p>
-            <p className="text-gray-500">{stats.payer.total.toFixed(2)} XOF</p>
+            {!gestionnaire.montantsMasques && <p className="text-gray-500">{stats.payer.total.toFixed(2)} XOF</p>}
           </div>
         </CardContent>
       </Card>
