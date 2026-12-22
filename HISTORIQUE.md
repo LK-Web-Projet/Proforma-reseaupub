@@ -25,6 +25,71 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-22 (suite 5) — Application installable (PWA), notifications sur l'appareil, coque téléphone et tablette (branche `feature/pwa`)
+
+**Demande / Contexte**
+Faire de l'application une vraie PWA :
+- notifications directement sur le téléphone ou le PC, même application fermée ;
+- tout utilisable sur tablette, et accessible sur téléphone ;
+- garder le menu latéral en l'adaptant ;
+- revoir les pages qui s'affichent mal, y compris sur PC.
+
+Décisions :
+- barre de raccourcis en bas sur téléphone ;
+- sans réseau : une page claire, aucune donnée gardée sur l'appareil ;
+- toutes les sections accessibles au téléphone.
+
+Plan complet : `docs/plan-pwa.md`. Branche `feature/pwa`, créée depuis `review_code`.
+
+**Modifications apportées (étapes 1 à 3 du plan)**
+- **Installable** :
+  - fiche de l'application `app/manifest.ts` (nom, couleurs, raccourcis Ma journée, Agenda, Nouvelle proforma, Notifications) ;
+  - icônes dessinées d'après le logo (« b. » et ondes, blanc sur rose) dans `public/icones/` : Android, iPhone / iPad, PC, petite icône de la barre de notifications ;
+  - réglages iPhone et zones sûres dans `app/layout.tsx` ;
+  - bouton « Installer l'application » dans le menu, avec mode d'emploi iPhone / iPad (`components/pwa/InstallerApplication.tsx`).
+- **Service d'arrière-plan** (`public/sw.js`) :
+  - page « pas de réseau » (`public/hors-ligne.html`) qui revient seule au retour du réseau ;
+  - fichiers de l'application gardés pour démarrer vite ; aucune donnée mise en cache ;
+  - réception et affichage des notifications, ouverture de la bonne page au toucher ;
+  - bandeau « Pas de réseau » dans l'application et annonce d'une nouvelle version (`components/pwa/ServiceArrierePlan.tsx`).
+- **Notifications sur l'appareil** :
+  - nouvelle table `AbonnementPush` (migration `20261225100000_pwa_notifications_appareils`, nouvelle table seulement) ;
+  - envoi par `lib/push.ts` (bibliothèque `web-push`), règles dans `lib/pushContenu.ts`, routes `/api/push/cle`, `/api/push/abonnements`, `/api/push/essai` ;
+  - chaque notification de la cloche part aussi sur les appareils de la personne, depuis `lib/notifications/notifier.ts` : budgets, proformas, rappels du CRM, résumé du matin… ;
+  - l'envoi se fait en arrière-plan et ne bloque jamais la cloche ni l'e-mail ;
+  - gardées 24 h pour un appareil éteint ;
+  - une nouvelle notification pour la même page remplace l'ancienne ;
+  - les abonnements périmés sont retirés tout seuls ;
+  - carte « Notifications sur cet appareil » sur la page Notifications : activer, essai, désactiver, liste de mes appareils avec retrait (`components/pwa/NotificationsAppareil.tsx`, `lib/pwaClient.ts`) ;
+  - pastille du nombre de non lues sur l'icône de l'application.
+- **Coque téléphone et tablette** (`components/pwa/CoqueMobile.tsx`, `lib/navigationMobile.ts`, `app/(main)/layout.tsx`) :
+  - téléphone : barre du haut (titre de la page, recherche, cloche) ;
+  - téléphone : barre de raccourcis en bas, 4 raccourcis selon le rôle (commercial : Accueil, Journée, Agenda, Clients) et « Plus » qui ouvre le menu complet ;
+  - téléphone : marges réduites, zones sûres, messages au-dessus de la barre du bas, bandeau « Point à faire » remonté ;
+  - tablette en hauteur : menu latéral fermé au démarrage ;
+  - la couche tactile (boutons et champs de 44 px au doigt) couvre désormais toute l'application, plus seulement les pages Clients.
+- **Captures d'écran pour la revue des pages** (`playwright.captures.config.ts`, `e2e-captures/`) : chaque page au format téléphone, tablette (hauteur et largeur) et PC, en lecture seule, avec le compte tapé dans le terminal ; dossier `captures/` ignoré par git.
+- `.env` local : clés de notification de test ajoutées (fichier non enregistré dans git).
+
+**Vérifications**
+- Code sans erreur, style sans remarque.
+- 160 tests réussis, dont `tests/push.test.ts` et `tests/navigationMobile.test.ts`.
+- Construction complète réussie.
+- Essai de l'application compilée, dans un navigateur au format téléphone :
+  - fiche de l'application, icônes, service d'arrière-plan et page « pas de réseau » accessibles sans connexion ; pages et données toujours protégées ;
+  - réseau coupé : la page « pas de réseau » s'affiche, avec son icône ; réseau revenu : la page se recharge toute seule.
+- Défaut corrigé pendant l'essai : sans réseau, l'icône de la page « pas de réseau » ne s'affichait pas (le service d'arrière-plan sert maintenant les fichiers de cette page depuis l'appareil).
+
+**À tester / points d'attention**
+- **Base de test** : `pnpm prisma migrate deploy` (nouvelle table `AbonnementPush`).
+- **Revue des pages (étape 4)** : lancer les captures (voir `e2e-captures/README.md`) et indiquer les pages qui s'affichent mal sur PC.
+- **Production (DevOps)** :
+  - HTTPS ;
+  - 3 réglages `VAPID_*` propres à la production dans le `.env` du serveur ;
+  - pas de cache intermédiaire sur `/sw.js`.
+- Sur iPhone / iPad, les notifications ne marchent qu'avec l'application installée sur l'écran d'accueil (iOS 16.4 ou plus).
+- Rien n'est en production.
+
 ## 2026-12-22 (suite 4) — Plan du CRM : rapport des échanges par jour mis dans les tâches à venir
 
 **Demande / Contexte**

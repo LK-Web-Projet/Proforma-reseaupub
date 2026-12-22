@@ -9,6 +9,7 @@ import { Bell, CheckCheck, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
+import { majPastille } from '@/lib/pwaClient';
 
 export interface NotificationItem {
   id: string;
@@ -41,6 +42,7 @@ export function NotificationBell() {
       const data = await res.json();
       setItems(data.notifications ?? []);
       setNonLues(data.nonLues ?? 0);
+      majPastille(data.nonLues ?? 0); // pastille sur l'icône de l'application installée
     } catch {
       // Hors ligne ou session expirée : la cloche reste en l'état.
     } finally {
@@ -103,7 +105,7 @@ export function NotificationBell() {
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-[340px] p-0">
+      <PopoverContent align="start" collisionPadding={8} className="w-[min(340px,calc(100vw-1rem))] p-0">
         <div className="flex items-center justify-between px-3 py-2 border-b">
           <p className="text-sm font-semibold">Notifications</p>
           {nonLues > 0 && (

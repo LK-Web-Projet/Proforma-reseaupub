@@ -11,6 +11,7 @@ import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { EVENEMENTS_NOTIFICATION, isEvenementNotification } from '@/lib/notifications/evenements';
 import type { NotificationItem } from '@/components/notifications/NotificationBell';
+import { NotificationsAppareil } from '@/components/pwa/NotificationsAppareil';
 
 export default function NotificationsPage() {
   const router = useRouter();
@@ -72,6 +73,8 @@ export default function NotificationsPage() {
           )}
         </div>
       </div>
+
+      <NotificationsAppareil />
 
       <Card>
         <CardContent className="p-0">

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#E3175A"/>
+  <g transform="translate(-24 6)"><g fill="none" stroke="#fff" stroke-linecap="butt">
+    <!-- b : jambage et panse -->
+    <rect x="118" y="128" width="50" height="262" fill="#fff" stroke="none"/>
+    <circle cx="226" cy="312" r="54" stroke-width="50"/>
+    <!-- ondes -->
+    <path d="M286 222 A34 34 0 0 1 320 256" stroke-width="20"/>
+    <path d="M286 180 A76 76 0 0 1 362 256" stroke-width="15"/>
+    <path d="M286 138 A118 118 0 0 1 404 256" stroke-width="11"/>
+    <path d="M286 96 A160 160 0 0 1 446 256" stroke-width="7"/>
+  </g>
+  <circle cx="330" cy="372" r="22" fill="#fff"/></g>
+</svg>

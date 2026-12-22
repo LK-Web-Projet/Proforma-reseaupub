@@ -6,10 +6,8 @@ import { cn } from "@/lib/utils";
 export function PositionedSidebarTrigger() {
   const { state, isMobile } = useSidebar();
 
-  // On mobile, the sidebar is a sheet/overlay, so the button can stay fixed at top-left.
-  if (isMobile) {
-    return <SidebarTrigger className="fixed top-4 left-4 z-20" />;
-  }
+  // Téléphone : le menu s'ouvre par « Plus » dans la barre du bas (components/pwa/CoqueMobile.tsx).
+  if (isMobile) return null;
 
   return (
     <SidebarTrigger
