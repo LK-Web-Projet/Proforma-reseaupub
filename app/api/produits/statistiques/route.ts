@@ -1,4 +1,5 @@
-import { requireAnyPage } from "@/lib/authz";
+import { getDroits, peut } from "@/lib/authz";
+import { DROIT_MONTANTS_STATS } from "@/lib/permissions";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { EST_VENTE } from "@/lib/comptesTiersServeur";
@@ -8,8 +9,13 @@ import { versFcfa } from "@/lib/devises";
 
 // GET /api/produits/statistiques - Agrégat par produit : quantité vendue, CA réalisé (XOF), nombre de factures
 export async function GET() {
-  const refusAcces = await requireAnyPage(["produits"]);
-  if (refusAcces) return refusAcces;
+  const droits = await getDroits();
+  if (droits instanceof NextResponse) return droits;
+  if (!droits.pages.includes("produits")) {
+    return NextResponse.json({ error: "Accès refusé pour cette section." }, { status: 403 });
+  }
+  // Sans « Voir les montants des statistiques » : CA à zéro (quantités et nombre de factures seulement).
+  const voitMontants = peut(droits, DROIT_MONTANTS_STATS);
   try {
     const [produits, lignes] = await Promise.all([
       prisma.produit.findMany({ orderBy: { nom: "asc" } }),
@@ -48,7 +54,7 @@ export async function GET() {
         actif: produit.actif,
         prixUnitaire: Number(produit.prixUnitaire),
         quantiteVendue: agg?.quantiteVendue ?? 0,
-        montantTotal: Math.round(agg?.montantTotal ?? 0),
+        montantTotal: voitMontants ? Math.round(agg?.montantTotal ?? 0) : 0,
         nombreFactures: agg?.factureIds.size ?? 0,
       };
     });

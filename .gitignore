@@ -53,3 +53,6 @@ next-env.d.ts
 
 # Fichiers privés (captures des échanges CRM) : jamais dans git
 /stockage-prive/
+
+# Captures d'écran de revue (e2e-captures/)
+/captures/

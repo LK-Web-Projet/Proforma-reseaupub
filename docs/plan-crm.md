@@ -168,6 +168,18 @@ migration `20261223100000_crm_etape3` à appliquer sur la base de test :
   prévenir la direction commerciale ; réglable dans Paramètres → Rôles) ;
 - tableau de bord commercial : page d'accueil des commerciaux, onglet « Commercial » du tableau de bord.
 
+Ajouts du 22/12/2026 (branche `review_code`, détail dans `HISTORIQUE.md`, migration
+`20261224100000_crm_preuves_echanges`) : écrans commerciaux adaptés à la tablette ; WhatsApp ouvert
+directement ; traces des appels et WhatsApp lancés depuis l'application ; captures jointes aux échanges ;
+niveau de preuve (capture jointe, lancé depuis l'application, déclaré) ; compte rendu obligatoire pour tout
+échange fait (sauf « Pas de réponse »), et point sur l'échange au retour de WhatsApp ou d'un appel.
+
+**À faire ensuite (demandé le 22/12/2026, mis de côté pour l'instant)** :
+- **Rapport des échanges par jour** : nombre d'échanges faits chaque jour, par commercial et pour
+  l'équipe, avec la part prouvée et la part non prouvée (capture jointe / lancé depuis l'application /
+  déclaré seulement). Les données existent déjà : il reste à les afficher, dans les rapports et sur le
+  tableau de bord commercial.
+
 Reportés à plus tard (décision du 21/12/2026) : e-mails rattachés à la fiche, envoi groupé, modèles de
 devis par type de client.
 À décider : rappels sur WhatsApp (API officielle WhatsApp Business : compte Meta, numéro dédié, modèles de

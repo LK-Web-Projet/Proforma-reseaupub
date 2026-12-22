@@ -21,6 +21,8 @@ import type { RapportCrm } from "@/lib/crmRapportsServeur";
 
 type Commercial = { id: string; nom: string; prenom: string; actif: boolean };
 type Reponse = RapportCrm & {
+  /** Rôle sans « Voir les montants des statistiques » : nombres seulement. */
+  montantsMasques?: boolean;
   vue: { equipe: boolean; choix: string; moi: string | null; peutFixerObjectifs: boolean };
   commerciaux: Commercial[];
 };
@@ -101,7 +103,11 @@ export default function RapportsCrmPage() {
 
   const s = donnees?.synthese;
   const maxEntonnoir = Math.max(1, ...(donnees?.entonnoir.map((m) => m.nb) ?? [1]));
-  const evolution = useMemo(() => (donnees?.evolution ?? []).map((m) => ({ ...m, libelle: libelleMois(m.mois), montant: m.ventes.montant })), [donnees]);
+  const sm = !!donnees?.montantsMasques;
+  const evolution = useMemo(
+    () => (donnees?.evolution ?? []).map((m) => ({ ...m, libelle: libelleMois(m.mois), montant: donnees?.montantsMasques ? m.ventes.nb : m.ventes.montant })),
+    [donnees]
+  );
   const libellePeriode = donnees
     ? `du ${new Date(donnees.periode.debut).toLocaleDateString("fr-FR")} au ${new Date(new Date(donnees.periode.fin).getTime() - 1).toLocaleDateString("fr-FR")}`
     : "";
@@ -115,7 +121,7 @@ export default function RapportsCrmPage() {
       XLSX.utils.aoa_to_sheet([
         ["Période", libellePeriode],
         ["Ventes (nombre)", synth.ventes.nb],
-        ["Ventes (FCFA)", synth.ventes.montant],
+        ...(sm ? [] : [["Ventes (FCFA)", synth.ventes.montant]]),
         ["Proformas émises", synth.devisEmis.nb],
         ["Taux de transformation (%)", synth.tauxTransformation ?? ""],
         ["Délai moyen de signature (jours)", synth.delaiSignature ?? ""],
@@ -123,8 +129,8 @@ export default function RapportsCrmPage() {
         ["Nouveaux contacts", synth.nouveauxClients],
         ["Activités faites", synth.activitesFaites],
         ["Clients perdus", synth.clientsPerdus],
-        ["Devis en attente (FCFA)", synth.devisEnCours.montant],
-        ["Prévision pondérée (FCFA)", synth.prevision.montant],
+        ["Devis en attente (nombre)", synth.devisEnCours.nb],
+        ...(sm ? [] : [["Devis en attente (FCFA)", synth.devisEnCours.montant], ["Prévision pondérée (FCFA)", synth.prevision.montant]]),
       ]),
       "Synthèse"
     );
@@ -138,18 +144,17 @@ export default function RapportsCrmPage() {
           "Activités en retard": l.enRetard,
           "Proformas émises": l.devisEmis.nb,
           Ventes: l.ventes.nb,
-          "Ventes (FCFA)": l.ventes.montant,
-          "Objectif ventes (FCFA)": l.objectifs?.montantVentes ?? "",
+          ...(sm ? {} : { "Ventes (FCFA)": l.ventes.montant, "Objectif ventes (FCFA)": l.objectifs?.montantVentes ?? "" }),
           "Taux de transformation (%)": l.tauxTransformation ?? "",
           "Délai de signature (j)": l.delaiSignature ?? "",
-          "Prévision pondérée (FCFA)": l.prevision,
+          ...(sm ? {} : { "Prévision pondérée (FCFA)": l.prevision }),
         }))
       ),
       "Par commercial"
     );
     XLSX.utils.book_append_sheet(
       wb,
-      XLSX.utils.json_to_sheet(donnees.evolution.map((m) => ({ Mois: libelleMois(m.mois), "Proformas émises": m.devisEmis, Ventes: m.ventes.nb, "Ventes (FCFA)": m.ventes.montant }))),
+      XLSX.utils.json_to_sheet(donnees.evolution.map((m) => ({ Mois: libelleMois(m.mois), "Proformas émises": m.devisEmis, Ventes: m.ventes.nb, ...(sm ? {} : { "Ventes (FCFA)": m.ventes.montant }) }))),
       "12 mois"
     );
     XLSX.writeFile(wb, `rapport-commercial-${isoJour(new Date())}.xlsx`);
@@ -235,19 +240,21 @@ export default function RapportsCrmPage() {
         <div className={cn("space-y-6 transition-opacity", chargement && "opacity-60")}>
           {/* Chiffres clés */}
           <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-5">
-            <Tuile titre="Ventes" valeur={fcfa(s.ventes.montant)} detail={`${s.ventes.nb} proforma(s) validée(s)`} icone={TrendingUp} />
-            <Tuile titre="Proformas émises" valeur={String(s.devisEmis.nb)} detail={fcfa(s.devisEmis.montant)} icone={BarChart3} />
+            <Tuile titre="Ventes" valeur={sm ? String(s.ventes.nb) : fcfa(s.ventes.montant)} detail={sm ? "proforma(s) validée(s)" : `${s.ventes.nb} proforma(s) validée(s)`} icone={TrendingUp} />
+            <Tuile titre="Proformas émises" valeur={String(s.devisEmis.nb)} detail={sm ? undefined : fcfa(s.devisEmis.montant)} icone={BarChart3} />
             <Tuile titre="Transformation" valeur={pct(s.tauxTransformation)} detail="Proformas émises devenues ventes" icone={Target} />
             <Tuile titre="Délai de signature" valeur={jours(s.delaiSignature)} detail={`Prospect → client : ${jours(s.cycleProspectClient)}`} icone={Hourglass} />
+            {!sm && (
             <Tuile
               titre="Prévision pondérée"
               valeur={fcfa(s.prevision.montant)}
               detail={`Devis ${court(s.prevision.devis)} + potentiels ${court(s.prevision.potentiels)}`}
               icone={TrendingUp}
             />
+            )}
             <Tuile titre="Nouveaux contacts" valeur={String(s.nouveauxClients)} detail="Fiches créées dans la période" icone={UserPlus} />
             <Tuile titre="Activités faites" valeur={String(s.activitesFaites)} icone={Users} />
-            <Tuile titre="Devis en attente" valeur={fcfa(s.devisEnCours.montant)} detail={`${s.devisEnCours.nb} proforma(s) envoyée(s)`} icone={Hourglass} />
+            <Tuile titre="Devis en attente" valeur={sm ? String(s.devisEnCours.nb) : fcfa(s.devisEnCours.montant)} detail={sm ? "proforma(s) envoyée(s)" : `${s.devisEnCours.nb} proforma(s) envoyée(s)`} icone={Hourglass} />
             <Tuile titre="Clients perdus" valeur={String(s.clientsPerdus)} icone={XCircle} alerte={s.clientsPerdus > 0} />
             <Tuile titre="Activités en retard" valeur={String(s.enRetard)} detail="À rattraper aujourd'hui" icone={AlertTriangle} alerte={s.enRetard > 0} />
           </div>
@@ -274,9 +281,9 @@ export default function RapportsCrmPage() {
                     </div>
                   </div>
                 ))}
-                <p className="pt-1 text-[11px] text-muted-foreground">
+                {!sm && <p className="pt-1 text-[11px] text-muted-foreground">
                   Prévision : {donnees.probabilites.PROSPECT} % du potentiel d&apos;un prospect, {donnees.probabilites.DISCUSSION} % en discussion, {donnees.probabilites.DEVIS} % des devis en attente.
-                </p>
+                </p>}
               </CardContent>
             </Card>
 
@@ -285,7 +292,7 @@ export default function RapportsCrmPage() {
               <CardHeader className="flex flex-row items-start justify-between gap-2 pb-2">
                 <div>
                   <CardTitle className="text-base">Ventes des 12 derniers mois</CardTitle>
-                  <CardDescription>Montant des proformas validées, par mois de validation (FCFA).</CardDescription>
+                  <CardDescription>{sm ? "Nombre de proformas validées, par mois de validation." : "Montant des proformas validées, par mois de validation (FCFA)."}</CardDescription>
                 </div>
                 <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={() => setVueTableau((v) => !v)}>
                   {vueTableau ? <BarChart3 className="mr-1 h-3.5 w-3.5" /> : <Table2 className="mr-1 h-3.5 w-3.5" />}
@@ -301,7 +308,7 @@ export default function RapportsCrmPage() {
                           <TableHead>Mois</TableHead>
                           <TableHead className="text-right">Proformas émises</TableHead>
                           <TableHead className="text-right">Ventes</TableHead>
-                          <TableHead className="text-right">Montant</TableHead>
+                          {!sm && <TableHead className="text-right">Montant</TableHead>}
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -310,19 +317,19 @@ export default function RapportsCrmPage() {
                             <TableCell className="text-xs">{libelleMois(m.mois)}</TableCell>
                             <TableCell className="text-right text-xs tabular-nums">{m.devisEmis}</TableCell>
                             <TableCell className="text-right text-xs tabular-nums">{m.ventes.nb}</TableCell>
-                            <TableCell className="text-right text-xs tabular-nums">{fcfa(m.ventes.montant)}</TableCell>
+                            {!sm && <TableCell className="text-right text-xs tabular-nums">{fcfa(m.ventes.montant)}</TableCell>}
                           </TableRow>
                         ))}
                       </TableBody>
                     </Table>
                   </div>
                 ) : (
-                  <div className="h-64" role="img" aria-label="Montant des ventes par mois sur douze mois">
+                  <div className="h-64" role="img" aria-label={sm ? "Nombre de ventes par mois sur douze mois" : "Montant des ventes par mois sur douze mois"}>
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={evolution} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
                         <CartesianGrid vertical={false} stroke="#e2e8f0" />
                         <XAxis dataKey="libelle" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: "#64748b" }} />
-                        <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: "#64748b" }} tickFormatter={court} width={44} />
+                        <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: "#64748b" }} tickFormatter={court} width={44} allowDecimals={false} />
                         <Tooltip
                           cursor={{ fill: "#f1f5f9" }}
                           content={({ active, payload }) => {
@@ -331,7 +338,7 @@ export default function RapportsCrmPage() {
                             return (
                               <div className="rounded-md border bg-white px-3 py-2 text-xs shadow-md">
                                 <p className="font-semibold text-slate-900">{p.libelle}</p>
-                                <p className="text-slate-700">{fcfa(p.montant)}</p>
+                                {!sm && <p className="text-slate-700">{fcfa(p.montant)}</p>}
                                 <p className="text-muted-foreground">
                                   {p.ventes.nb} vente(s) · {p.devisEmis} proforma(s) émise(s)
                                 </p>
@@ -352,7 +359,7 @@ export default function RapportsCrmPage() {
           <Card className="shadow-sm">
             <CardHeader className="pb-2">
               <CardTitle className="text-base">Par commercial</CardTitle>
-              <CardDescription>Chiffres de la période ; portefeuille et prévision à ce jour. Les barres comparent aux objectifs fixés.</CardDescription>
+              <CardDescription>{sm ? "Chiffres de la période ; portefeuille à ce jour. Les barres comparent aux objectifs fixés." : "Chiffres de la période ; portefeuille et prévision à ce jour. Les barres comparent aux objectifs fixés."}</CardDescription>
             </CardHeader>
             <CardContent className="overflow-x-auto p-0">
               <Table>
@@ -366,13 +373,13 @@ export default function RapportsCrmPage() {
                     <TableHead className="text-right">Nouveaux</TableHead>
                     <TableHead className="text-right">Activités</TableHead>
                     <TableHead>Portefeuille</TableHead>
-                    <TableHead className="pr-6 text-right">Prévision</TableHead>
+                    {!sm && <TableHead className="pr-6 text-right">Prévision</TableHead>}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {donnees.parCommercial.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={9} className="h-20 text-center text-sm italic text-muted-foreground">
+                      <TableCell colSpan={sm ? 8 : 9} className="h-20 text-center text-sm italic text-muted-foreground">
                         Aucun commercial sur ce périmètre.
                       </TableCell>
                     </TableRow>
@@ -389,6 +396,18 @@ export default function RapportsCrmPage() {
                         </p>
                       </TableCell>
                       <TableCell className="text-right">
+                        {sm ? (
+                          <>
+                            <p className="text-sm font-semibold tabular-nums">
+                              {l.ventes.nb}
+                              {l.objectifs?.nbVentes ? <span className="text-[11px] font-normal text-muted-foreground"> / {l.objectifs.nbVentes}</span> : null}
+                            </p>
+                            <div className="flex justify-end">
+                              <Avancement valeur={l.avancement?.nbVentes ?? null} />
+                            </div>
+                          </>
+                        ) : (
+                          <>
                         <p className="text-sm font-semibold tabular-nums">{fcfa(l.ventes.montant)}</p>
                         <p className="text-[11px] text-muted-foreground">
                           {l.ventes.nb} vente(s)
@@ -397,6 +416,8 @@ export default function RapportsCrmPage() {
                         <div className="flex justify-end">
                           <Avancement valeur={l.avancement?.montantVentes ?? null} />
                         </div>
+                          </>
+                        )}
                       </TableCell>
                       <TableCell className="text-right text-sm tabular-nums">
                         {l.devisEmis.nb}
@@ -430,7 +451,7 @@ export default function RapportsCrmPage() {
                           )}
                         </div>
                       </TableCell>
-                      <TableCell className="pr-6 text-right text-sm tabular-nums">{fcfa(l.prevision)}</TableCell>
+                      {!sm && <TableCell className="pr-6 text-right text-sm tabular-nums">{fcfa(l.prevision)}</TableCell>}
                     </TableRow>
                   ))}
                 </TableBody>
@@ -517,7 +538,7 @@ export default function RapportsCrmPage() {
                           <TableCell className="pl-6 text-xs">{o.libelle}</TableCell>
                           <TableCell className="text-right text-xs tabular-nums">{o.nbClients}</TableCell>
                           <TableCell className="text-right text-xs tabular-nums">{o.devenusClients}</TableCell>
-                          <TableCell className="pr-6 text-right text-xs tabular-nums">{court(o.ventes.montant)}</TableCell>
+                          <TableCell className="pr-6 text-right text-xs tabular-nums">{sm ? o.ventes.nb : court(o.ventes.montant)}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>

@@ -21,9 +21,134 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-22 (suite 6) — Bon de commande : ajout rapide d'un produit ; nouvelle icône ; droit « Voir les montants des statistiques »
+
+**Demande / Contexte**
+- Prestataires : en faisant un bon de commande, si le produit n'existe pas (ou si le prestataire n'en a aucun), pouvoir le créer tout de suite dans un petit dialogue, sans quitter le bon.
+- L'icône de l'application ne convenait pas : garder seulement les ondes du logo, sans la lettre « b », plus lisible une fois l'application installée.
+- Nouveau droit pour les statistiques : certains comptes voient les cartes et peuvent les ouvrir pour voir la liste, mais sans montants (seulement les nombres : « validées », « payées »… ; ni chiffre d'affaires, ni totaux), sur toutes les pages concernées.
+
+**Modifications apportées**
+- **Ajout rapide d'un produit dans le bon de commande** :
+  - nouvelle liste de produits avec recherche, `components/fournisseurs/ChoixProduitCommande.tsx` : prix et unité affichés, et en bas « Nouveau produit » (ou « Ajouter « texte tapé » » quand la recherche ne trouve rien) ;
+  - petit dialogue : désignation, unité, prix, description facultative ; le produit est ajouté au catalogue du prestataire et posé sur la ligne ;
+  - bouton « Nouveau produit » à côté de « Ajouter une ligne » (ajoute le produit et une ligne avec lui), et message quand le prestataire n'a encore aucun produit ;
+  - branché dans les trois formulaires : bon depuis la liste (`components/CommandeFournisseurModal.tsx`), depuis la fiche du prestataire (`components/fournisseurs/NewCommandeForm.tsx`), modification d'un brouillon (`components/fournisseurs/EditCommandeFournisseurModal.tsx`) ;
+  - `app/api/fournisseurs/produits/route.ts` : création permise avec « Gérer ses produits », ou depuis un bon avec « Créer » / « Modifier un bon » (sans photos dans ce cas) ; messages d'erreur en français ;
+  - description du droit « Créer un bon de commande » complétée dans la grille des rôles.
+- **Icône** :
+  - nouvelle icône : quatre ondes partant d'un point, blanc sur le rose de la marque, sans la lettre ;
+  - remplacées : `public/icones/` (Android, iPhone / iPad, PC, petite icône des notifications, version vectorielle) et l'icône de l'onglet du navigateur `app/favicon.ico` (c'était un dessin de facture) ;
+  - `public/sw.js` : version passée à `2026-12-22-3` pour que les appareils reprennent la nouvelle icône.
+- **Droit « Voir les montants des statistiques »** (`statistiques.montants`) :
+  - nouvelle carte « Statistiques » dans Paramètres → Rôles (`lib/permissions.ts`, constante `DROIT_MONTANTS_STATS`) ;
+  - migration `20261226100000_droit_montants_statistiques` : donne le droit à **tous les rôles existants** (aucun changement de structure). Rien ne change tant qu'on ne décoche pas la case ;
+  - sans le droit, les montants sont retirés **par le serveur** (pas seulement cachés à l'écran) :
+    - liste des proformas : les cartes montrent le nombre de proformas, sans FCFA ni payé / reste ; la liste s'ouvre toujours au clic ; elle accepte aussi `?statut=` ;
+    - « Statistique proforma » (`/api/statistiques`) : ventes, validées, en paiement, soldées en nombre ; onglet Trésorerie retiré ; top clients par nombre de ventes, top produits par quantité ;
+    - tableau de bord général (`/api/dashboard`) : nouvelle vue en nombres (`components/dashboard/TableauDeBordQuantites.tsx`) avec les proformas de l'année par statut (cartes cliquables vers la liste), ventes du mois, encaissements du mois, taux de conversion, délai moyen de règlement, ventes par mois, clients avec un reste à payer, impayés de plus de 30 jours ; onglet « Ce mois » (caisse) retiré ;
+    - statistiques produits : quantités et nombre de factures, sans chiffre d'affaires ;
+    - CRM : tableau de bord commercial, rapports (et leur export Excel), pipeline, indicateurs de la fiche client : nombres de ventes et de devis, objectifs et avancement en nombre ;
+    - page d'un commercial : nombres sans totaux ;
+    - prestataires : cartes des bons de commande et des factures, fiche et liste des prestataires (retards) en nombres ;
+    - rapports d'argent (trésorerie hebdomadaire, ventes à percevoir, achats prestataires, encaissements attendus, suivi budgétaire, dépenses par département et par catégorie) : retirés de la page Rapports et refusés par le serveur (`refusSansMontants` dans `lib/authz.ts`) ;
+  - une proforma, une facture ou un bon **ouverts** gardent leurs montants, comme les montants ligne par ligne des listes : le droit porte sur les statistiques et les totaux. Le budget et le journal de caisse ne changent pas (leurs accès restent réglés par leurs propres cases) ;
+  - tests : `tests/montantsStatistiques.test.ts`.
+
+**Erreurs rencontrées & solutions**
+- La construction complète bloquait sur la régénération du client de base de données (fichier verrouillé, sans doute par le serveur de développement ouvert) → construction relancée sans cette étape ; le schéma de la base n'a pas changé.
+
+**À tester / points d'attention**
+- Appliquer la migration `20261226100000_droit_montants_statistiques` (avec celle de la PWA si ce n'est pas fait).
+- Décocher « Voir les montants des statistiques » sur un rôle d'essai, puis vérifier avec un compte de ce rôle : liste des proformas, Statistique proforma, tableau de bord, CRM, prestataires.
+- Bon de commande : créer un produit depuis la liste, depuis le bouton « Nouveau produit », et avec un prestataire sans aucun produit.
+- Nouvelle icône : sur un appareil où l'application est déjà installée, l'icône de l'écran d'accueil peut mettre un peu de temps à changer (Android la reprend tout seul ; sur iPhone, réinstaller).
+
 ## REBUILD
 
 ## REBUILD
+
+## 2026-12-22 (suite 5) — Application installable (PWA), notifications sur l'appareil, coque téléphone et tablette (branche `feature/pwa`)
+
+**Demande / Contexte**
+Faire de l'application une vraie PWA :
+- notifications directement sur le téléphone ou le PC, même application fermée ;
+- tout utilisable sur tablette, et accessible sur téléphone ;
+- garder le menu latéral en l'adaptant ;
+- revoir les pages qui s'affichent mal, y compris sur PC.
+
+Décisions :
+- barre de raccourcis en bas sur téléphone ;
+- sans réseau : une page claire, aucune donnée gardée sur l'appareil ;
+- toutes les sections accessibles au téléphone.
+
+Plan complet : `docs/plan-pwa.md`. Branche `feature/pwa`, créée depuis `review_code`.
+
+**Modifications apportées (étapes 1 à 3 du plan)**
+- **Installable** :
+  - fiche de l'application `app/manifest.ts` (nom, couleurs, raccourcis Ma journée, Agenda, Nouvelle proforma, Notifications) ;
+  - icônes dessinées d'après le logo (« b. » et ondes, blanc sur rose) dans `public/icones/` : Android, iPhone / iPad, PC, petite icône de la barre de notifications ;
+  - réglages iPhone et zones sûres dans `app/layout.tsx` ;
+  - bouton « Installer l'application » dans le menu, avec mode d'emploi iPhone / iPad (`components/pwa/InstallerApplication.tsx`).
+- **Service d'arrière-plan** (`public/sw.js`) :
+  - page « pas de réseau » (`public/hors-ligne.html`) qui revient seule au retour du réseau ;
+  - fichiers de l'application gardés pour démarrer vite ; aucune donnée mise en cache ;
+  - réception et affichage des notifications, ouverture de la bonne page au toucher ;
+  - bandeau « Pas de réseau » dans l'application et annonce d'une nouvelle version (`components/pwa/ServiceArrierePlan.tsx`).
+- **Notifications sur l'appareil** :
+  - nouvelle table `AbonnementPush` (migration `20261225100000_pwa_notifications_appareils`, nouvelle table seulement) ;
+  - envoi par `lib/push.ts` (bibliothèque `web-push`), règles dans `lib/pushContenu.ts`, routes `/api/push/cle`, `/api/push/abonnements`, `/api/push/essai` ;
+  - chaque notification de la cloche part aussi sur les appareils de la personne, depuis `lib/notifications/notifier.ts` : budgets, proformas, rappels du CRM, résumé du matin… ;
+  - l'envoi se fait en arrière-plan et ne bloque jamais la cloche ni l'e-mail ;
+  - gardées 24 h pour un appareil éteint ;
+  - une nouvelle notification pour la même page remplace l'ancienne ;
+  - les abonnements périmés sont retirés tout seuls ;
+  - carte « Notifications sur cet appareil » sur la page Notifications : activer, essai, désactiver, liste de mes appareils avec retrait (`components/pwa/NotificationsAppareil.tsx`, `lib/pwaClient.ts`) ;
+  - pastille du nombre de non lues sur l'icône de l'application.
+- **Coque téléphone et tablette** (`components/pwa/CoqueMobile.tsx`, `lib/navigationMobile.ts`, `app/(main)/layout.tsx`) :
+  - téléphone : barre du haut (titre de la page, recherche, cloche) ;
+  - téléphone : barre de raccourcis en bas, 4 raccourcis selon le rôle (commercial : Accueil, Journée, Agenda, Clients) et « Plus » qui ouvre le menu complet ;
+  - téléphone : marges réduites, zones sûres, messages au-dessus de la barre du bas, bandeau « Point à faire » remonté ;
+  - tablette en hauteur : menu latéral fermé au démarrage ;
+  - la couche tactile (boutons et champs de 44 px au doigt) couvre désormais toute l'application, plus seulement les pages Clients.
+- **Captures d'écran pour la revue des pages** (`playwright.captures.config.ts`, `e2e-captures/`) : chaque page au format téléphone, tablette (hauteur et largeur) et PC, en lecture seule, avec le compte tapé dans le terminal ; dossier `captures/` ignoré par git.
+- `.env` local : clés de notification de test ajoutées (fichier non enregistré dans git).
+
+**Vérifications**
+- Code sans erreur, style sans remarque.
+- 160 tests réussis, dont `tests/push.test.ts` et `tests/navigationMobile.test.ts`.
+- Construction complète réussie.
+- Essai de l'application compilée, dans un navigateur au format téléphone :
+  - fiche de l'application, icônes, service d'arrière-plan et page « pas de réseau » accessibles sans connexion ; pages et données toujours protégées ;
+  - réseau coupé : la page « pas de réseau » s'affiche, avec son icône ; réseau revenu : la page se recharge toute seule.
+- Défaut corrigé pendant l'essai : sans réseau, l'icône de la page « pas de réseau » ne s'affichait pas (le service d'arrière-plan sert maintenant les fichiers de cette page depuis l'appareil).
+
+**À tester / points d'attention**
+- **Base de test** : `pnpm prisma migrate deploy` (nouvelle table `AbonnementPush`).
+- **Revue des pages (étape 4)** : lancer les captures (voir `e2e-captures/README.md`) et indiquer les pages qui s'affichent mal sur PC.
+- **Production (DevOps)** :
+  - HTTPS ;
+  - 3 réglages `VAPID_*` propres à la production dans le `.env` du serveur ;
+  - pas de cache intermédiaire sur `/sw.js`.
+- Sur iPhone / iPad, les notifications ne marchent qu'avec l'application installée sur l'écran d'accueil (iOS 16.4 ou plus).
+- Rien n'est en production.
+
+## 2026-12-22 (suite 4) — Plan du CRM : rapport des échanges par jour mis dans les tâches à venir
+
+**Demande / Contexte**
+Ajouter la part des échanges par jour, avec et sans preuve. À garder pour plus tard : la suite du travail porte sur autre chose.
+
+**Modifications apportées**
+- `docs/plan-crm.md` :
+  - récapitulatif des ajouts du 22/12 (tablette, WhatsApp, traces, captures, compte rendu obligatoire) ;
+  - nouvelle rubrique « À faire ensuite » avec le rapport des échanges par jour (par commercial et pour l'équipe, part prouvée et non prouvée, dans les rapports et sur le tableau de bord commercial).
+- Aucun code modifié.
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Rien à tester. Les données nécessaires (traces et captures) existent déjà : il ne restera qu'à les afficher.
 
 ## 2026-12-22 (suite 3) — CRM : compte rendu obligatoire pour tout échange marqué fait
 

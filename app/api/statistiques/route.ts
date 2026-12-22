@@ -1,4 +1,5 @@
-import { getDroits } from "@/lib/authz";
+import { getDroits, peut } from "@/lib/authz";
+import { DROIT_MONTANTS_STATS } from "@/lib/permissions";
 import { filtrePorteeProformas } from "@/lib/proformaPortee";
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
@@ -302,6 +303,23 @@ export async function GET(request: Request) {
 
     stats.monthlyEvolution = Array.from(monthlyData.values());
     stats.proformaEvolution = Array.from(proformaMonthlyData.values());
+
+    // Sans « Voir les montants des statistiques » : les nombres seulement (classements par nombre
+    // de ventes et par quantité).
+    if (!peut(droits, DROIT_MONTANTS_STATS)) {
+      for (const s of Object.values(stats.invoiceStats)) s.sum = 0;
+      return NextResponse.json({
+        ...stats,
+        montantsMasques: true,
+        cashStats: { recettes: 0, depenses: 0, balance: 0 },
+        outstandingPayments: 0,
+        revenueRealized: 0,
+        topClients: Array.from(clientsMap.values()).sort((a, b) => b.count - a.count).slice(0, 5).map((c) => ({ ...c, amount: 0 })),
+        topProducts: Array.from(productsMap.values()).sort((a, b) => b.quantity - a.quantity).slice(0, 5).map((p) => ({ ...p, amount: 0 })),
+        monthlyEvolution: [],
+        proformaEvolution: [],
+      });
+    }
 
     return NextResponse.json(stats);
   } catch (error) {

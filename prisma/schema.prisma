@@ -64,6 +64,7 @@ model User {
   activitesCreees                  ActiviteCommerciale[]         @relation("ActiviteCreatedBy")
   ouverturesContact                OuvertureContact[]
   preuvesActivite                  PreuveActivite[]
+  abonnementsPush                  AbonnementPush[]
   paiementsCrees                   Paiement[]                    @relation("PaiementCreatedBy")
   cashJournalEntriesCrees          CashJournal[]                 @relation("CashJournalCreatedBy")
   facturesFournisseurCrees         FactureFournisseur[]          @relation("FactureFournisseurCreatedBy")
@@ -1692,6 +1693,24 @@ model Notification {
 
   @@index([destinataireEmail, luAt])
   @@index([destinataireEmail, createdAt])
+}
+
+// Appareils (téléphone, tablette, PC) d'une personne qui reçoivent les notifications même application
+// fermée (PWA, lib/push.ts). Un abonnement par navigateur et par appareil ; supprimé quand le service
+// de notifications du navigateur le dit périmé.
+model AbonnementPush {
+  id        String   @id @default(uuid())
+  userId    String
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  appareil  String?
+  createdAt DateTime @default(now())
+  utiliseAt DateTime @default(now())
+  echecs    Int      @default(0)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model NotificationPreference {

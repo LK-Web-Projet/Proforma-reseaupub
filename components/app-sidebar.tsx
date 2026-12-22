@@ -59,6 +59,7 @@ import {
 import type { AppPublicMetadata, PageKey } from "@/lib/permissions";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { useDroits } from "@/components/DroitsProvider";
+import { InstallerApplication } from "@/components/pwa/InstallerApplication";
 
 // Menu facture.
 const dashboard = [
@@ -538,6 +539,7 @@ export function AppSidebar() {
             <NavLink item={{ title: "Paramètres", url: "/parametres", icon: Settings }} />
           </SidebarMenu>
         )}
+        <InstallerApplication className="mx-2 w-auto" />
         <div className="flex facture-center gap-2 pl-4">
           <SignedIn>
             <UserButton />

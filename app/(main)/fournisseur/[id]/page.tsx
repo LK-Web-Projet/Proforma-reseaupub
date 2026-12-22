@@ -35,6 +35,7 @@ import { PrestataireStatutToggle } from "@/components/fournisseurs/PrestataireSt
 import { BoutonRetardPaiement, EcheanceFacture, classeLigneRetard } from "@/components/fournisseurs/RetardPaiement";
 import type { EtatEcheance } from "@/lib/retardPaiement";
 import { useDroits } from "@/components/DroitsProvider";
+import { DROIT_MONTANTS_STATS } from "@/lib/permissions";
 import { PrestataireDepartementCard, type HistoriqueDepartementEntree } from "@/components/fournisseurs/PrestataireDepartementCard";
 import { FicheHistoriqueCard, type FicheHistoriqueEntree } from "@/components/fournisseurs/FicheHistoriqueCard";
 
@@ -60,6 +61,8 @@ interface FournisseurDetails extends Fournisseur {
 export default function FournisseurDetailsPage() {
   // Droits d'action (Paramètres → Rôles) : boutons masqués, vérifiés par le serveur.
   const { peut } = useDroits();
+  // Sans « Voir les montants des statistiques » : cartes en nombre de factures.
+  const voitMontants = peut(DROIT_MONTANTS_STATS);
 
   const [fournisseur, setFournisseur] = useState<FournisseurDetails | null>(null);
   const [loading, setLoading] = useState(true);
@@ -217,7 +220,9 @@ export default function FournisseurDetailsPage() {
                 <CardTitle>Factures Payées</CardTitle>
               </CardHeader>
               <CardContent>
-                <p className="text-3xl font-bold">{new Intl.NumberFormat('fr-FR').format(paidInvoicesAmount)} XOF</p>
+                <p className="text-3xl font-bold">
+                  {voitMontants ? `${new Intl.NumberFormat('fr-FR').format(paidInvoicesAmount)} XOF` : `${fournisseur.factures.filter((f) => f.status === 'PAYEE').length} facture(s)`}
+                </p>
               </CardContent>
             </Card>
             <Card
@@ -228,7 +233,9 @@ export default function FournisseurDetailsPage() {
                 <CardTitle>Factures en Attente</CardTitle>
               </CardHeader>
               <CardContent>
-                <p className="text-3xl font-bold">{new Intl.NumberFormat('fr-FR').format(pendingInvoicesAmount)} XOF</p>
+                <p className="text-3xl font-bold">
+                  {voitMontants ? `${new Intl.NumberFormat('fr-FR').format(pendingInvoicesAmount)} XOF` : `${fournisseur.factures.filter((f) => f.status === 'EN_ATTENTE').length} facture(s)`}
+                </p>
               </CardContent>
             </Card>
           </div>
@@ -239,8 +246,8 @@ export default function FournisseurDetailsPage() {
                 <AlarmClock className="h-4 w-4" />
               </span>
               <span>
-                <strong>{facturesEnRetard.length} facture(s) en retard de paiement</strong> —{" "}
-                {new Intl.NumberFormat("fr-FR").format(facturesEnRetard.reduce((s, f) => s + Number(f.montant), 0))} XOF.
+                <strong>{facturesEnRetard.length} facture(s) en retard de paiement</strong>
+                {voitMontants ? <> — {new Intl.NumberFormat("fr-FR").format(facturesEnRetard.reduce((s, f) => s + Number(f.montant), 0))} XOF.</> : "."}
                 Délai pour un « {type} » : {facturesEnRetard[0].echeance?.delai} jours après la date de la facture.
               </span>
             </div>

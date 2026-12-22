@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>Pas de réseau — Reseaupub</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 24px;
+         font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #f9fafb; color: #0f172a; }
+  .carte { max-width: 420px; width: 100%; background: #fff; border: 1px solid #e5e7eb; border-radius: 20px; padding: 32px 24px; text-align: center;
+           box-shadow: 0 10px 30px -12px rgba(15, 23, 42, .15); }
+  img { width: 72px; height: 72px; border-radius: 18px; }
+  h1 { font-size: 22px; margin: 20px 0 8px; }
+  p { margin: 0 0 8px; color: #475569; line-height: 1.5; font-size: 15px; }
+  button { margin-top: 20px; width: 100%; min-height: 52px; border: 0; border-radius: 12px; background: #E3175A; color: #fff;
+           font-size: 17px; font-weight: 600; cursor: pointer; }
+  button:active { transform: scale(.99); }
+  .etat { margin-top: 14px; font-size: 13px; color: #94a3b8; }
+</style>
+</head>
+<body>
+  <main class="carte">
+    <img src="/icones/icone-192.png" alt="">
+    <h1>Pas de réseau</h1>
+    <p>L'application a besoin d'internet pour afficher vos données.</p>
+    <p>Vérifiez le Wi-Fi ou les données mobiles : la page reviendra toute seule dès que le réseau sera de retour.</p>
+    <button type="button" onclick="location.reload()">Réessayer</button>
+    <div class="etat" id="etat">En attente du réseau…</div>
+  </main>
+  <script>
+    window.addEventListener("online", function () { document.getElementById("etat").textContent = "Réseau retrouvé, chargement…"; location.reload(); });
+    setInterval(function () { if (navigator.onLine) location.reload(); }, 15000);
+  </script>
+</body>
+</html>

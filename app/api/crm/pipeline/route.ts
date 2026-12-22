@@ -6,6 +6,7 @@ import { filtrePorteeClients } from "@/lib/clientPortee";
 import { etapesPermises } from "@/lib/crmEtapes";
 import { momentActivite } from "@/lib/crmActivites";
 import { reglagesCrm, VENTE } from "@/lib/crmEtapesServeur";
+import { DROIT_MONTANTS_STATS } from "@/lib/permissions";
 
 /**
  * GET /api/crm/pipeline — clients et prospects de la portée de l'utilisateur, pour la vue en colonnes
@@ -62,9 +63,12 @@ export async function GET() {
     const peutChanger = peut(droits, "client.changerEtape");
     const peutReculer = peut(droits, "client.reculerEtape");
     const maintenant = new Date();
+    // Sans « Voir les montants des statistiques » : nombres de devis seulement (ni montants, ni potentiels).
+    const voitMontants = peut(droits, DROIT_MONTANTS_STATS);
 
     return NextResponse.json({
       peutChangerEtape: peutChanger,
+      montantsMasques: !voitMontants,
       probabilites: reglages.probabilites,
       clients: clients.map(({ activites, potentiel, ...c }) => {
         const enCours = devisParClient.get(c.id) ?? { nb: 0, montant: 0 };
@@ -72,8 +76,8 @@ export async function GET() {
         const prochaine = activites[0] ?? null;
         return {
           ...c,
-          potentiel: potentiel === null ? null : Number(potentiel),
-          devisEnCours: enCours,
+          potentiel: potentiel === null || !voitMontants ? null : Number(potentiel),
+          devisEnCours: voitMontants ? enCours : { ...enCours, montant: 0 },
           nbVentes: faits.nbVentes,
           prochaineAction: prochaine ? { ...prochaine, moment: momentActivite(prochaine.dateDebut, maintenant) } : null,
           etapesPermises: peutChanger ? etapesPermises(c.statut, { faits, seuilFidelisation: reglages.seuilFidelisation, peutReculer }) : [],

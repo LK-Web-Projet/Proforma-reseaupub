@@ -1,4 +1,5 @@
-import { requireAnyPage, requirePermission } from "@/lib/authz";
+import { getDroits, peut, requirePermission } from "@/lib/authz";
+import { DROIT_MONTANTS_STATS } from "@/lib/permissions";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { Prisma, StatusFacture } from "@prisma/client";
@@ -10,8 +11,11 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const refusAcces = await requireAnyPage(["commercial"]);
-  if (refusAcces) return refusAcces;
+  const droits = await getDroits();
+  if (droits instanceof NextResponse) return droits;
+  if (!droits.pages.includes("commercial")) {
+    return NextResponse.json({ error: "Accès refusé pour cette section." }, { status: 403 });
+  }
   try {
     const { id } = await params;
     const gestionnaire = await prisma.gestionnaire.findUnique({
@@ -75,9 +79,15 @@ export async function GET(
       }
     }
 
+    // Sans « Voir les montants des statistiques » : nombres seulement.
+    if (!peut(droits, DROIT_MONTANTS_STATS)) {
+      stats.totalAmount = 0;
+      for (const s of [stats.validated, stats.sent, stats.cancelled, stats.payer]) s.total = 0;
+    }
     const response = {
       ...gestionnaire,
       stats,
+      montantsMasques: !peut(droits, DROIT_MONTANTS_STATS),
     };
 
     return NextResponse.json(response);

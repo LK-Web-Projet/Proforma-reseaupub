@@ -31,6 +31,7 @@ import { PastilleRetardPrestataire } from "@/components/fournisseurs/RetardPaiem
 import type { RetardPrestataire } from "@/lib/retardPaiement";
 import Link from "next/link";
 import { useDroits } from "@/components/DroitsProvider";
+import { DROIT_MONTANTS_STATS } from "@/lib/permissions";
 import { libellePoste } from "@/lib/departements";
 
 /** Prestataire avec ses factures en retard de paiement (calculées par /api/fournisseurs). */
@@ -40,6 +41,7 @@ const TAB_ALL = "Tout";
 
 export default function FournisseursPage() {
   const { peut } = useDroits();
+  const voitMontants = peut(DROIT_MONTANTS_STATS);
   const [fournisseurs, setFournisseurs] = useState<FournisseurAvecRetard[]>([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -168,8 +170,8 @@ export default function FournisseursPage() {
                 <AlarmClock className="h-4 w-4" />
               </span>
               <span>
-                <strong>{enRetard.factures} facture(s) en retard de paiement</strong> chez {enRetard.prestataires} prestataire(s) —{" "}
-                {new Intl.NumberFormat("fr-FR").format(enRetard.montant)} XOF. Délai dépassé selon le type (Paramètres &gt; Rôles).
+                <strong>{enRetard.factures} facture(s) en retard de paiement</strong> chez {enRetard.prestataires} prestataire(s)
+                {voitMontants ? <> — {new Intl.NumberFormat("fr-FR").format(enRetard.montant)} XOF.</> : "."} Délai dépassé selon le type (Paramètres &gt; Rôles).
               </span>
             </p>
             <Button asChild size="sm" className="bg-red-600 hover:bg-red-700 text-white shrink-0">

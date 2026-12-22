@@ -1,4 +1,4 @@
-import { requireAnyPage } from "@/lib/authz";
+import { requireAnyPage, refusSansMontants } from "@/lib/authz";
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { StatusFacture, OperationType } from '@prisma/client';
@@ -36,6 +36,9 @@ interface WeeklyBucket {
 export async function GET(request: Request) {
   const refusAcces = await requireAnyPage(["dashboard"]);
   if (refusAcces) return refusAcces;
+  // Rapport fait de montants : refusé sans « Voir les montants des statistiques ».
+  const refusMontants = await refusSansMontants();
+  if (refusMontants) return refusMontants;
   try {
     const { searchParams } = new URL(request.url);
     const now = new Date();

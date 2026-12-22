@@ -28,6 +28,7 @@ import { DateRange } from 'react-day-picker';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
+import { DROIT_MONTANTS_STATS } from '@/lib/permissions';
 import { useDroits } from '@/components/DroitsProvider';
 
 // Define the type for a supplier invoice, including the related supplier
@@ -82,6 +83,8 @@ const defaultFilters = {
 export default function FacturesListPage() {
   // Droits d'action (Paramètres → Rôles) : boutons masqués, vérifiés par le serveur.
   const { peut } = useDroits();
+  // Sans « Voir les montants des statistiques » : les cartes donnent le nombre de factures.
+  const voitMontants = peut(DROIT_MONTANTS_STATS);
 
   const [factures, setFactures] = useState<FactureFournisseur[]>([]);
   const [fournisseurs, setFournisseurs] = useState<Fournisseur[]>([]);
@@ -217,7 +220,9 @@ export default function FacturesListPage() {
     const total = factures.reduce((sum, f) => sum + Number(f.montant), 0);
     const paye = factures.filter(f => f.status === 'PAYEE').reduce((sum, f) => sum + Number(f.montant), 0);
     const enAttente = factures.filter(f => f.status === 'EN_ATTENTE').reduce((sum, f) => sum + Number(f.montant), 0);
-    return { total, paye, enAttente, count: factures.length };
+    const nbPayees = factures.filter(f => f.status === 'PAYEE').length;
+    const nbEnAttente = factures.filter(f => f.status === 'EN_ATTENTE').length;
+    return { total, paye, enAttente, count: factures.length, nbPayees, nbEnAttente };
   }, [factures]);
 
   const facturesVisibles = useMemo(() => {
@@ -279,7 +284,7 @@ export default function FacturesListPage() {
           <CardContent className="pt-6 flex items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="text-sm text-muted-foreground">Total facturé</p>
-              <p className="truncate text-lg font-bold tabular-nums xl:text-xl">{formatMontant(summary.total)}</p>
+              <p className="truncate text-lg font-bold tabular-nums xl:text-xl">{voitMontants ? formatMontant(summary.total) : `${summary.count} facture(s)`}</p>
             </div>
             <div className="shrink-0 p-3 rounded-xl bg-blue-100 text-blue-700"><Wallet className="w-5 h-5" /></div>
           </CardContent>
@@ -288,7 +293,7 @@ export default function FacturesListPage() {
           <CardContent className="pt-6 flex items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="text-sm text-muted-foreground">Payé</p>
-              <p className="truncate text-lg font-bold tabular-nums xl:text-xl">{formatMontant(summary.paye)}</p>
+              <p className="truncate text-lg font-bold tabular-nums xl:text-xl">{voitMontants ? formatMontant(summary.paye) : `${summary.nbPayees} facture(s)`}</p>
             </div>
             <div className="shrink-0 p-3 rounded-xl bg-green-100 text-green-700"><CheckCircle2 className="w-5 h-5" /></div>
           </CardContent>
@@ -297,7 +302,7 @@ export default function FacturesListPage() {
           <CardContent className="pt-6 flex items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="text-sm text-muted-foreground">En attente</p>
-              <p className="truncate text-lg font-bold tabular-nums xl:text-xl">{formatMontant(summary.enAttente)}</p>
+              <p className="truncate text-lg font-bold tabular-nums xl:text-xl">{voitMontants ? formatMontant(summary.enAttente) : `${summary.nbEnAttente} facture(s)`}</p>
             </div>
             <div className="shrink-0 p-3 rounded-xl bg-amber-100 text-amber-700"><Clock className="w-5 h-5" /></div>
           </CardContent>
@@ -319,7 +324,7 @@ export default function FacturesListPage() {
                 <p className={cn('text-sm', retards.nombre > 0 ? 'font-semibold text-red-700' : 'text-muted-foreground')}>
                   En retard de paiement{retards.nombre > 0 ? ` (${retards.nombre})` : ''}
                 </p>
-                <p className={cn('truncate text-lg font-bold tabular-nums xl:text-xl', retards.nombre > 0 && 'text-red-700')}>{formatMontant(retards.montant)}</p>
+                <p className={cn('truncate text-lg font-bold tabular-nums xl:text-xl', retards.nombre > 0 && 'text-red-700')}>{voitMontants ? formatMontant(retards.montant) : `${retards.nombre} facture(s)`}</p>
               </div>
               <div className={cn('shrink-0 p-3 rounded-xl', retards.nombre > 0 ? 'bg-red-600 text-white animate-pulse' : 'bg-slate-100 text-slate-500')}>
                 <AlarmClock className="w-5 h-5" />

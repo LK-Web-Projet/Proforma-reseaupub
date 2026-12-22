@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { ClerkProvider } from "@clerk/nextjs";
@@ -22,6 +22,25 @@ export const metadata: Metadata = {
   title: "Facturation Proforma",
   description:
     "Système de facturation proforma avec Next.js, Prisma, Shadcn UI",
+  // Application installable (PWA) : la fiche est app/manifest.ts ; icônes dans public/icones/.
+  applicationName: "Reseaupub",
+  appleWebApp: { capable: true, title: "Reseaupub", statusBarStyle: "default" },
+  icons: {
+    icon: [
+      { url: "/favicon.ico", sizes: "any" },
+      { url: "/icones/icone.svg", type: "image/svg+xml" },
+    ],
+    apple: [{ url: "/icones/apple-touch-icon.png", sizes: "180x180" }],
+  },
+  formatDetection: { telephone: false },
+};
+
+// Téléphone et tablette : largeur de l'écran, zones sûres (encoche, barre de geste) gérées par la page.
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#ffffff",
 };
 
 // L'archivage automatique ne doit JAMAIS bloquer le rendu d'une page : ce layout racine

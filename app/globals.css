@@ -164,8 +164,8 @@
 }
 
 /*
- * Écrans commerciaux sur tablette ou téléphone (au doigt) : la classe `zone-tactile` est posée sur le
- * corps de la page par les pages Clients (components/crm/ZoneTactile.tsx). Cibles d'au moins 44 px,
+ * Tablette ou téléphone (au doigt), dans toute l'application : la classe `zone-tactile` est posée sur le
+ * corps de la page par app/(main)/layout.tsx (components/crm/ZoneTactile.tsx). Cibles d'au moins 44 px,
  * champs en 16 px (pas de zoom automatique à la saisie), menus aérés, fenêtres plus larges qui défilent
  * quand le clavier est ouvert, petits textes agrandis. Rien ne change à la souris.
  */

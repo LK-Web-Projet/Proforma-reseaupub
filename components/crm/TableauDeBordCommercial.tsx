@@ -32,6 +32,8 @@ import type { TableauDeBordCrm } from "@/lib/crmTableauDeBordServeur";
 /** Les dates arrivent en texte (JSON). */
 type EnTexte<T> = T extends Date ? string : T extends (infer U)[] ? EnTexte<U>[] : T extends object ? { [K in keyof T]: EnTexte<T[K]> } : T;
 type Reponse = EnTexte<TableauDeBordCrm> & {
+  /** Rôle sans « Voir les montants des statistiques » : nombres seulement. */
+  montantsMasques?: boolean;
   vue: { equipe: boolean; choix: string; moi: string | null; peutAgir: boolean };
   commerciaux: { id: string; nom: string; prenom: string }[];
 };
@@ -118,8 +120,12 @@ export function TableauDeBordCommercial({ titre = true }: { titre?: boolean }) {
     charger(commercial);
   }, [charger, commercial]);
 
-  const evolution = useMemo(() => (donnees?.evolution ?? []).map((m) => ({ ...m, libelle: libelleMois(m.mois), montant: m.ventes.montant })), [donnees]);
   const d = donnees;
+  const sm = !!d?.montantsMasques;
+  const evolution = useMemo(
+    () => (donnees?.evolution ?? []).map((m) => ({ ...m, libelle: libelleMois(m.mois), montant: donnees?.montantsMasques ? m.ventes.nb : m.ventes.montant })),
+    [donnees]
+  );
   const vueEquipe = d?.vue.equipe && d.vue.choix === "tous";
   const nomMois = d ? new Date(d.periode.debut).toLocaleDateString("fr-FR", { month: "long", year: "numeric", timeZone: "Africa/Porto-Novo" }) : "";
 
@@ -178,22 +184,30 @@ export function TableauDeBordCommercial({ titre = true }: { titre?: boolean }) {
             <Tuile
               titre="Ventes du mois"
               icone={TrendingUp}
-              valeur={fcfa(d.mois.ventes.montant)}
-              detail={`${d.mois.ventes.nb} vente(s)${d.mois.objectifs.montantVentes ? ` · objectif ${court(d.mois.objectifs.montantVentes)}` : ""}`}
-              avancement={d.mois.avancement.montantVentes}
+              valeur={sm ? String(d.mois.ventes.nb) : fcfa(d.mois.ventes.montant)}
+              detail={
+                sm
+                  ? d.mois.objectifs.nbVentes ? `objectif ${d.mois.objectifs.nbVentes} vente(s)` : "proformas validées"
+                  : `${d.mois.ventes.nb} vente(s)${d.mois.objectifs.montantVentes ? ` · objectif ${court(d.mois.objectifs.montantVentes)}` : ""}`
+              }
+              avancement={sm ? d.mois.avancement.nbVentes : d.mois.avancement.montantVentes}
             />
             <Tuile
               titre="Devis en cours"
               icone={Hourglass}
-              valeur={fcfa(d.devisEnCours.montant)}
-              detail={`${d.devisEnCours.nb} proforma(s) envoyée(s)`}
+              valeur={sm ? String(d.devisEnCours.nb) : fcfa(d.devisEnCours.montant)}
+              detail={sm ? "proforma(s) envoyée(s)" : `${d.devisEnCours.nb} proforma(s) envoyée(s)`}
             />
+            {sm ? (
+              <Tuile titre="Devis à relancer" icone={FileClock} valeur={String(d.devisARelancer.nb)} detail={`sans réponse depuis ${d.devisARelancer.delaiJours} j ou plus`} alerte={d.devisARelancer.nb > 0} />
+            ) : (
             <Tuile
               titre="Prévision pondérée"
               icone={Wallet}
               valeur={fcfa(d.prevision.montant)}
               detail={`Devis ${court(d.prevision.devis)} · potentiels ${court(d.prevision.potentiels)}`}
             />
+            )}
             <Tuile
               titre="Nouveaux contacts"
               icone={UserPlus}
@@ -282,8 +296,8 @@ export function TableauDeBordCommercial({ titre = true }: { titre?: boolean }) {
                         <p className="text-xs text-muted-foreground">
                           <Link href={`/facture/${v.id}`} className="font-mono hover:text-primary">
                             {v.numero}
-                          </Link>{" "}
-                          · {montant(v.totalTTC, v.devise)}
+                          </Link>
+                          {!sm && <> · {montant(v.totalTTC, v.devise)}</>}
                         </p>
                       </div>
                       <span className="shrink-0 text-right text-xs">
@@ -303,8 +317,14 @@ export function TableauDeBordCommercial({ titre = true }: { titre?: boolean }) {
                   <BarChart3 className="h-4 w-4 text-primary" /> Pipeline
                 </CardTitle>
                 <CardDescription>
-                  Clients par étape ; montants estimés, et pondérés par les chances de signer ({d.probabilites.PROSPECT} %, {d.probabilites.DISCUSSION} %,{" "}
-                  {d.probabilites.DEVIS} %).
+                  {sm ? (
+                    "Nombre de clients par étape."
+                  ) : (
+                    <>
+                      Clients par étape ; montants estimés, et pondérés par les chances de signer ({d.probabilites.PROSPECT} %, {d.probabilites.DISCUSSION} %,{" "}
+                      {d.probabilites.DEVIS} %).
+                    </>
+                  )}
                 </CardDescription>
               </CardHeader>
               <CardContent className="p-0 pb-2">
@@ -313,8 +333,8 @@ export function TableauDeBordCommercial({ titre = true }: { titre?: boolean }) {
                     <TableRow>
                       <TableHead className="h-8 text-xs">Étape</TableHead>
                       <TableHead className="h-8 text-right text-xs">Clients</TableHead>
-                      <TableHead className="h-8 text-right text-xs">Montant</TableHead>
-                      <TableHead className="h-8 text-right text-xs">Pondéré</TableHead>
+                      {!sm && <TableHead className="h-8 text-right text-xs">Montant</TableHead>}
+                      {!sm && <TableHead className="h-8 text-right text-xs">Pondéré</TableHead>}
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -326,8 +346,8 @@ export function TableauDeBordCommercial({ titre = true }: { titre?: boolean }) {
                           </Link>
                         </TableCell>
                         <TableCell className="py-1.5 text-right text-xs tabular-nums">{p.nbClients}</TableCell>
-                        <TableCell className="py-1.5 text-right text-xs tabular-nums">{p.montant === null ? "—" : court(p.montant)}</TableCell>
-                        <TableCell className="py-1.5 text-right text-xs tabular-nums">{p.pondere === null ? "—" : court(p.pondere)}</TableCell>
+                        {!sm && <TableCell className="py-1.5 text-right text-xs tabular-nums">{p.montant === null ? "—" : court(p.montant)}</TableCell>}
+                        {!sm && <TableCell className="py-1.5 text-right text-xs tabular-nums">{p.pondere === null ? "—" : court(p.pondere)}</TableCell>}
                       </TableRow>
                     ))}
                   </TableBody>
@@ -401,7 +421,7 @@ export function TableauDeBordCommercial({ titre = true }: { titre?: boolean }) {
                           · {dateCourte(v.le)}
                         </p>
                       </div>
-                      <span className="shrink-0 text-xs font-semibold tabular-nums">{montant(v.totalTTC, v.devise)}</span>
+                      {!sm && <span className="shrink-0 text-xs font-semibold tabular-nums">{montant(v.totalTTC, v.devise)}</span>}
                     </div>
                   ))
                 )}
@@ -415,7 +435,7 @@ export function TableauDeBordCommercial({ titre = true }: { titre?: boolean }) {
                   <CardTitle className="flex items-center gap-2 text-base">
                     <Trophy className="h-4 w-4 text-amber-500" /> L&apos;équipe ce mois-ci
                   </CardTitle>
-                  <CardDescription>Ventes du mois par commercial.</CardDescription>
+                  <CardDescription>{sm ? "Nombre de ventes du mois par commercial." : "Ventes du mois par commercial."}</CardDescription>
                 </CardHeader>
                 <CardContent className="p-0 pb-2">
                   <Table>
@@ -442,8 +462,14 @@ export function TableauDeBordCommercial({ titre = true }: { titre?: boolean }) {
                               <Avancement valeur={l.avancement} />
                             </TableCell>
                             <TableCell className="py-1.5 text-right text-xs tabular-nums">
-                              {court(l.ventes.montant)}
-                              <span className="block text-[10px] text-muted-foreground">{l.ventes.nb} vente(s)</span>
+                              {sm ? (
+                                l.ventes.nb
+                              ) : (
+                                <>
+                                  {court(l.ventes.montant)}
+                                  <span className="block text-[10px] text-muted-foreground">{l.ventes.nb} vente(s)</span>
+                                </>
+                              )}
                             </TableCell>
                             <TableCell className="py-1.5 text-right text-xs tabular-nums">{l.activites}</TableCell>
                           </TableRow>
@@ -463,7 +489,7 @@ export function TableauDeBordCommercial({ titre = true }: { titre?: boolean }) {
                 </CardHeader>
                 <CardContent className="space-y-3 text-sm">
                   {[
-                    ["Montant des ventes", fcfa(d.mois.ventes.montant), d.mois.objectifs.montantVentes === null ? null : fcfa(d.mois.objectifs.montantVentes), d.mois.avancement.montantVentes],
+                    ...(sm ? [] : [["Montant des ventes", fcfa(d.mois.ventes.montant), d.mois.objectifs.montantVentes === null ? null : fcfa(d.mois.objectifs.montantVentes), d.mois.avancement.montantVentes]]),
                     ["Nombre de ventes", String(d.mois.ventes.nb), d.mois.objectifs.nbVentes === null ? null : String(d.mois.objectifs.nbVentes), d.mois.avancement.nbVentes],
                     ["Nouveaux contacts", String(d.mois.nouveauxClients), d.mois.objectifs.nbNouveauxClients === null ? null : String(d.mois.objectifs.nbNouveauxClients), d.mois.avancement.nbNouveauxClients],
                     ["Activités faites", String(d.mois.activitesFaites), d.mois.objectifs.nbActivites === null ? null : String(d.mois.objectifs.nbActivites), d.mois.avancement.nbActivites],
@@ -489,7 +515,7 @@ export function TableauDeBordCommercial({ titre = true }: { titre?: boolean }) {
             <CardHeader className="flex flex-row items-start justify-between gap-2 pb-2">
               <div>
                 <CardTitle className="text-base">Ventes des 12 derniers mois</CardTitle>
-                <CardDescription>Montant des proformas validées, par mois de validation (FCFA).</CardDescription>
+                <CardDescription>{sm ? "Nombre de proformas validées, par mois de validation." : "Montant des proformas validées, par mois de validation (FCFA)."}</CardDescription>
               </div>
               <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={() => setVueTableau((v) => !v)}>
                 {vueTableau ? <BarChart3 className="mr-1 h-3.5 w-3.5" /> : <Table2 className="mr-1 h-3.5 w-3.5" />}
@@ -505,7 +531,7 @@ export function TableauDeBordCommercial({ titre = true }: { titre?: boolean }) {
                         <TableHead>Mois</TableHead>
                         <TableHead className="text-right">Proformas émises</TableHead>
                         <TableHead className="text-right">Ventes</TableHead>
-                        <TableHead className="text-right">Montant</TableHead>
+                        {!sm && <TableHead className="text-right">Montant</TableHead>}
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -514,19 +540,19 @@ export function TableauDeBordCommercial({ titre = true }: { titre?: boolean }) {
                           <TableCell className="text-xs">{libelleMois(m.mois)}</TableCell>
                           <TableCell className="text-right text-xs tabular-nums">{m.devisEmis}</TableCell>
                           <TableCell className="text-right text-xs tabular-nums">{m.ventes.nb}</TableCell>
-                          <TableCell className="text-right text-xs tabular-nums">{fcfa(m.ventes.montant)}</TableCell>
+                          {!sm && <TableCell className="text-right text-xs tabular-nums">{fcfa(m.ventes.montant)}</TableCell>}
                         </TableRow>
                       ))}
                     </TableBody>
                   </Table>
                 </div>
               ) : (
-                <div className="h-60" role="img" aria-label="Montant des ventes par mois sur douze mois">
+                <div className="h-60" role="img" aria-label={sm ? "Nombre de ventes par mois sur douze mois" : "Montant des ventes par mois sur douze mois"}>
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={evolution} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
                       <CartesianGrid vertical={false} stroke="#e2e8f0" />
                       <XAxis dataKey="libelle" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: "#64748b" }} />
-                      <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: "#64748b" }} tickFormatter={court} width={44} />
+                      <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: "#64748b" }} tickFormatter={court} width={44} allowDecimals={false} />
                       <Tooltip
                         cursor={{ fill: "#f1f5f9" }}
                         content={({ active, payload }) => {
@@ -535,7 +561,7 @@ export function TableauDeBordCommercial({ titre = true }: { titre?: boolean }) {
                           return (
                             <div className="rounded-md border bg-white px-3 py-2 text-xs shadow-md">
                               <p className="font-semibold text-slate-900">{p.libelle}</p>
-                              <p className="text-slate-700">{fcfa(p.montant)}</p>
+                              {!sm && <p className="text-slate-700">{fcfa(p.montant)}</p>}
                               <p className="text-muted-foreground">
                                 {p.ventes.nb} vente(s) · {p.devisEmis} proforma(s) émise(s)
                               </p>

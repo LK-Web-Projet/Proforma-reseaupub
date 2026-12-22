@@ -119,7 +119,7 @@ export function SuiviEchange() {
   return (
     <>
       {echange.reporte && !mode && (
-        <div className="fixed inset-x-3 bottom-3 z-40 mx-auto flex max-w-xl items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3 shadow-lg">
+        <div className="fixed inset-x-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-40 mx-auto md:bottom-3 flex max-w-xl items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3 shadow-lg">
           {whatsapp ? <MessageCircle className="h-5 w-5 shrink-0 text-emerald-600" /> : <Phone className="h-5 w-5 shrink-0 text-primary" />}
           <p className="min-w-0 flex-1 text-sm text-amber-900">
             <span className="font-semibold">Point à faire</span> : {whatsapp ? 'WhatsApp' : 'appel'} avec {avec} à {heure}

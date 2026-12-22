@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma";
 import { sendEmail } from "@/lib/email/sendEmail";
+import { envoyerPush } from "@/lib/push";
 import { CANAL_PAR_DEFAUT, type CanalNotificationValue, type EvenementNotification } from "./evenements";
 
 /**
@@ -9,6 +10,8 @@ import { CANAL_PAR_DEFAUT, type CanalNotificationValue, type EvenementNotificati
  * - APP      : une notification dans la cloche pour chaque destinataire qui a un compte — une
  *              adresse sans compte (liste de diffusion, externe) reçoit tout de même l'email ;
  * - LES_DEUX : les deux (par défaut).
+ * Chaque notification de la cloche part aussi sur les appareils (téléphone, tablette, PC) où la personne
+ * a activé les notifications, même application fermée (lib/push.ts) — sans jamais retarder ni bloquer.
  * Une erreur sur l'un des canaux n'empêche jamais l'autre.
  */
 export interface NotificationAEnvoyer {
@@ -81,6 +84,11 @@ export async function notifier(evenement: EvenementNotification, n: Notification
             lien: n.lien ?? null,
           })),
         });
+        // Appareils : en arrière-plan (n'attend pas les navigateurs) ; une nouvelle notification pour la même
+        // page remplace la précédente sur l'appareil (même « tag »).
+        void envoyerPush(Array.from(avecCompte), { titre: n.subject, message: n.message, lien: n.lien, tag: n.lien ?? undefined }).catch((error) =>
+          console.error(`[notifications] Échec de l'envoi sur les appareils (${evenement}) :`, error)
+        );
       }
     } catch (error) {
       console.error(`[notifications] Échec de l'enregistrement (${evenement}) :`, error);
