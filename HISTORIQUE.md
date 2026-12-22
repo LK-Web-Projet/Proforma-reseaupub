@@ -25,6 +25,23 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-22 (suite 4) — Plan du CRM : rapport des échanges par jour mis dans les tâches à venir
+
+**Demande / Contexte**
+Ajouter la part des échanges par jour, avec et sans preuve. À garder pour plus tard : la suite du travail porte sur autre chose.
+
+**Modifications apportées**
+- `docs/plan-crm.md` :
+  - récapitulatif des ajouts du 22/12 (tablette, WhatsApp, traces, captures, compte rendu obligatoire) ;
+  - nouvelle rubrique « À faire ensuite » avec le rapport des échanges par jour (par commercial et pour l'équipe, part prouvée et non prouvée, dans les rapports et sur le tableau de bord commercial).
+- Aucun code modifié.
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Rien à tester. Les données nécessaires (traces et captures) existent déjà : il ne restera qu'à les afficher.
+
 ## 2026-12-22 (suite 3) — CRM : compte rendu obligatoire pour tout échange marqué fait
 
 **Demande / Contexte**
