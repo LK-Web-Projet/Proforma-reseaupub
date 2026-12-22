@@ -25,6 +25,32 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-22 (suite 2) — CRM : point sur l'échange obligatoire au retour de WhatsApp ou d'un appel
+
+**Demande / Contexte**
+Au retour de WhatsApp, faire le point sur l'échange est très important : un champ à remplir en plus de la capture.
+
+**Modifications apportées**
+- Le champ « Compte rendu » existait déjà (fenêtre « Fait »), mais il était facultatif. Au retour de WhatsApp ou d'un appel lancé depuis l'application, ce même champ devient « Point sur l'échange » (`components/crm/Activites.tsx`, propriété `pointRequis`) :
+  - il est obligatoire, avec 15 caractères au moins, et un compteur indique ce qui manque ;
+  - il est placé juste après le résultat et mis en valeur, avec un guide : ce qui a été dit, ce que le client attend (prix, quantités, délais), ce qui a été promis, la suite ;
+  - le résultat aussi est obligatoire ;
+  - « Pas de réponse » ne demande pas de point.
+  Ailleurs (bouton « Fait » ordinaire), rien ne change : le compte rendu reste facultatif.
+- La règle est aussi vérifiée par le serveur (`refusPointEchange` dans `lib/crmPreuves.ts`, appliquée par `lib/crmActivites.ts`) dès qu'une trace de lancement accompagne l'échange.
+- Le point ne peut plus être oublié (`components/crm/SuiviEchange.tsx`, `lib/crmEchangeEnCours.ts`) :
+  - « Plus tard », ou la fenêtre fermée sans enregistrer, laisse un bandeau en bas des pages Clients : « Point à faire : WhatsApp avec X à 10:32 », avec le bouton « Faire le point » ;
+  - le bandeau ne s'abandonne qu'après confirmation ;
+  - il disparaît au bout de 12 h.
+
+**Vérifications**
+- Code sans erreur, style sans remarque, 151 tests réussis (dont la règle du point, côté écran et côté serveur).
+- Scénario sur la base de test, dans une transaction annulée : 15/15 (dont le refus d'un retour de WhatsApp sans point), rien n'est resté en base.
+
+**À tester / points d'attention**
+- Sur tablette : retour de WhatsApp → point obligatoire ; « Plus tard » → bandeau ; « Pas de réponse ».
+- Rien n'est en production ; modifications locales sur `review_code`, non enregistrées dans git. La mise à jour de la base (`crm_preuves_echanges`) est déjà appliquée sur la base de test.
+
 ## 2026-12-22 (suite) — CRM : WhatsApp ouvert directement, preuves des échanges (traces et captures)
 
 **Demande / Contexte**

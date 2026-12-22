@@ -10,8 +10,10 @@ import path from "path";
 import {
   lienWhatsApp,
   lienWhatsAppAndroid,
+  MIN_POINT_ECHANGE,
   niveauPreuve,
   ouvertureRattachable,
+  refusPointEchange,
   refusPreuve,
   TAILLE_MAX_PREUVE,
 } from "@/lib/crmPreuves";
@@ -36,6 +38,18 @@ describe("Preuves des échanges — règles", () => {
     assert.equal(ouvertureRattachable({ ...o, activiteId: "a1" }, "WHATSAPP", noteLe), false);
     assert.equal(ouvertureRattachable({ ...o, createdAt: new Date("2026-12-22T02:59:00Z") }, "WHATSAPP", noteLe), false);
     assert.equal(ouvertureRattachable({ ...o, createdAt: new Date("2026-12-22T16:00:00Z") }, "WHATSAPP", noteLe), false, "trace postérieure");
+  });
+
+  it("point sur l'échange : exigé au retour (trace donnée) pour un échange fait, sauf pas de réponse ou note", () => {
+    const base = { type: "APPEL", statut: "FAITE", ouvertureId: "o1" };
+    assert.match(refusPointEchange(base)!, /résultat/);
+    assert.match(refusPointEchange({ ...base, resultat: "JOINT", compteRendu: "x".repeat(MIN_POINT_ECHANGE - 1) })!, /point sur l'échange/);
+    assert.equal(refusPointEchange({ ...base, resultat: "JOINT", compteRendu: "x".repeat(MIN_POINT_ECHANGE) }), null);
+    assert.equal(refusPointEchange({ ...base, resultat: "JOINT", compteRendu: `  ${"x".repeat(MIN_POINT_ECHANGE - 1)}   ` }) !== null, true, "les espaces ne comptent pas");
+    assert.equal(refusPointEchange({ ...base, resultat: "PAS_DE_REPONSE" }), null);
+    assert.equal(refusPointEchange({ ...base, ouvertureId: null }), null);
+    assert.equal(refusPointEchange({ ...base, statut: "PLANIFIEE" }), null);
+    assert.equal(refusPointEchange({ ...base, type: "NOTE" }), null);
   });
 
   it("captures acceptées : images et PDF, 8 Mo au plus, non vides", () => {

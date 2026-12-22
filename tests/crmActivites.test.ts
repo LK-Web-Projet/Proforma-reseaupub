@@ -239,11 +239,27 @@ describe("Activités — trace de WhatsApp ou de l'appel lancé depuis l'applica
   it("une trace donnée par l'écran est rattachée même d'un autre canal (relance faite par WhatsApp), une seule fois", async () => {
     const b = fausseBase({ ouvertures: [ouverture("o1", "WHATSAPP", 2)] });
     const { activite } = await creerActivite(b.db, "c1", schemaNouvelleActivite.parse({ type: "RELANCE", statut: "PLANIFIEE", dateDebut: "2026-12-23T09:00:00Z" }), auteur);
-    await modifierActivite(b.db, activite.id, schemaModifActivite.parse({ statut: "FAITE", ouvertureId: "o1" }), auteur);
+    await modifierActivite(
+      b.db,
+      activite.id,
+      schemaModifActivite.parse({ statut: "FAITE", ouvertureId: "o1", resultat: "INTERESSE", compteRendu: "Veut 20 bâches, prix attendu lundi" }),
+      auteur
+    );
     assert.equal(b.ouvertures[0].activiteId, activite.id);
     // Déjà rattachée : un second échange ne la reprend pas.
-    await creerActivite(b.db, "c1", schemaNouvelleActivite.parse({ type: "WHATSAPP", statut: "FAITE", ouvertureId: "o1" }), auteur);
+    await creerActivite(b.db, "c1", schemaNouvelleActivite.parse({ type: "WHATSAPP", statut: "FAITE", ouvertureId: "o1", resultat: "PAS_DE_REPONSE" }), auteur);
     assert.equal(b.ouvertures[0].activiteId, activite.id);
+  });
+
+  it("au retour de WhatsApp (trace donnée) : résultat et point sur l'échange obligatoires, sauf « Pas de réponse »", () => {
+    const base = { type: "WHATSAPP", statut: "FAITE", ouvertureId: "o1" };
+    assert.equal(schemaNouvelleActivite.safeParse(base).success, false);
+    assert.equal(schemaNouvelleActivite.safeParse({ ...base, resultat: "JOINT", compteRendu: "ok vu" }).success, false);
+    assert.equal(schemaNouvelleActivite.safeParse({ ...base, resultat: "JOINT", compteRendu: "Valide le devis, livraison vendredi" }).success, true);
+    assert.equal(schemaNouvelleActivite.safeParse({ ...base, resultat: "PAS_DE_REPONSE" }).success, true);
+    assert.equal(schemaNouvelleActivite.safeParse({ type: "WHATSAPP", statut: "FAITE" }).success, true, "sans trace, rien n'est imposé");
+    assert.equal(schemaModifActivite.safeParse({ statut: "FAITE", ouvertureId: "o1", resultat: "INTERESSE" }).success, false);
+    assert.equal(schemaModifActivite.safeParse({ statut: "FAITE", ouvertureId: "o1", resultat: "INTERESSE", compteRendu: "Rappeler mardi pour le visuel" }).success, true);
   });
 
   it("une note ne prend jamais de trace", async () => {

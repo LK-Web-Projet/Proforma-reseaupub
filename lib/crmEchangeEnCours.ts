@@ -24,6 +24,8 @@ export type EchangeEnCours = SuiviContact & {
   ouvertureId: string | null;
   /** L'utilisateur a bien quitté l'application (WhatsApp ou le téléphone s'est ouvert). */
   quitte: boolean;
+  /** « Plus tard » : le point reste à faire, rappelé par un bandeau en bas de l'écran. */
+  reporte?: boolean;
 };
 
 const CLE = "crm:echange-en-cours";

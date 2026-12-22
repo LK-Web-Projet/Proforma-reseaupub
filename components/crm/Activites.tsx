@@ -57,6 +57,7 @@ import {
   lienWhatsApp,
   lienWhatsAppAndroid,
   MAX_PREUVES_PAR_ACTIVITE,
+  MIN_POINT_ECHANGE,
   niveauPreuve,
   refusPreuve,
   type CanalOuverture,
@@ -486,6 +487,7 @@ export function ActiviteDialog({
   onEnregistre,
   ouvertureId = null,
   ouvertureCanal = null,
+  pointRequis = false,
 }: {
   ouvert: boolean;
   onFermer: () => void;
@@ -498,6 +500,8 @@ export function ActiviteDialog({
   /** WhatsApp ou appel lancé depuis l'application, dont cette activité rend compte. */
   ouvertureId?: string | null;
   ouvertureCanal?: CanalOuverture | null;
+  /** Retour de WhatsApp ou d'un appel : résultat et point sur l'échange obligatoires (lib/crmPreuves.ts). */
+  pointRequis?: boolean;
 }) {
   const equipe = useEquipe();
   const moi = equipe.find((m) => m.moi)?.id ?? null;
@@ -564,21 +568,30 @@ export function ActiviteDialog({
   const decaler = mode?.mode === 'decaler';
   const titre = useMemo(() => {
     if (!mode) return '';
+    if (pointRequis && !decaler) return ouvertureCanal === 'APPEL' ? "Point sur l'appel" : "Point sur l'échange WhatsApp";
     if (terminer) return `Terminé : ${mode.activite.objet}`;
     if (decaler) return `Décaler ou confier : ${mode.activite.objet}`;
     if (note) return 'Écrire une note';
     return faite ? `Noter : ${LIBELLES_TYPE_ACTIVITE[type].toLowerCase()} fait` : `Prévoir : ${LIBELLES_TYPE_ACTIVITE[type].toLowerCase()}`;
-  }, [mode, terminer, decaler, note, faite, type]);
+  }, [mode, terminer, decaler, note, faite, type, pointRequis, ouvertureCanal]);
 
   if (!mode) return null;
 
   const suite = avecSuite && suiteDate ? { type: suiteType, dateDebut: new Date(suiteDate).toISOString(), objet: null } : null;
+  // Point obligatoire au retour de WhatsApp ou d'un appel (sauf « Pas de réponse »).
+  const pointExige = pointRequis && (faite || terminer) && !note && !decaler;
+  const pointLibre = resultat === 'PAS_DE_REPONSE';
+  const longueurPoint = compteRendu.trim().length;
 
   const enregistrer = async () => {
     setErreur(null);
     if (note && !compteRendu.trim()) return setErreur('Écrivez la note.');
     if (!note && !date) return setErreur('Indiquez la date.');
     if (avecSuite && !suiteDate) return setErreur('Indiquez la date de la prochaine action.');
+    if (pointExige && !resultat) return setErreur("Choisissez le résultat de l'échange.");
+    if (pointExige && !pointLibre && longueurPoint < MIN_POINT_ECHANGE) {
+      return setErreur(`Faites le point sur l'échange : ce qui a été dit, ce que le client attend, la suite (${MIN_POINT_ECHANGE} caractères au moins).`);
+    }
     setEnvoi(true);
     try {
       let r: EnregistrementActivite;
@@ -811,8 +824,32 @@ export function ActiviteDialog({
             <>
               {!note && (
                 <div className="space-y-1.5">
-                  <Label>Résultat</Label>
+                  <Label>Résultat{pointExige ? ' *' : ''}</Label>
                   <Puces valeurs={RESULTATS_ACTIVITE} libelles={LIBELLES_RESULTAT} valeur={resultat} onChange={setResultat} label="Résultat" />
+                </div>
+              )}
+              {pointExige && (
+                <div className="space-y-1.5 rounded-lg border-2 border-primary/30 bg-primary/5 p-3">
+                  <Label htmlFor="point-echange" className="text-base">
+                    Point sur l&apos;échange{pointLibre ? '' : ' *'}
+                  </Label>
+                  <p className="text-xs text-muted-foreground">
+                    Ce qui a été dit, ce que le client attend (prix, quantités, délais), ce qui a été promis, la suite.
+                  </p>
+                  <Textarea
+                    id="point-echange"
+                    rows={5}
+                    maxLength={4000}
+                    value={compteRendu}
+                    onChange={(e) => setCompteRendu(e.target.value)}
+                    placeholder="Ex. : intéressé par 20 bâches 3×2 m, attend le prix lundi ; rappeler mardi pour valider le visuel."
+                    className="bg-white"
+                  />
+                  {!pointLibre && longueurPoint < MIN_POINT_ECHANGE && (
+                    <p className="text-[11px] text-muted-foreground">
+                      Encore {MIN_POINT_ECHANGE - longueurPoint} caractère{MIN_POINT_ECHANGE - longueurPoint > 1 ? 's' : ''} au moins.
+                    </p>
+                  )}
                 </div>
               )}
               {!note && acceptePreuve(type) && (
@@ -828,17 +865,19 @@ export function ActiviteDialog({
                   <ChoixPreuves fichiers={fichiers} onChange={setFichiers} deja={terminer ? mode.activite.preuves?.length ?? 0 : 0} />
                 </div>
               )}
-              <div className="space-y-1.5">
-                <Label htmlFor="cr-activite">{note ? 'Note *' : 'Compte rendu'}</Label>
-                <Textarea
-                  id="cr-activite"
-                  rows={note ? 5 : 3}
-                  maxLength={4000}
-                  value={compteRendu}
-                  onChange={(e) => setCompteRendu(e.target.value)}
-                  placeholder={note ? 'Ce qu’il faut retenir…' : 'Ce qui a été dit, ce qui a été promis…'}
-                />
-              </div>
+              {!pointExige && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="cr-activite">{note ? 'Note *' : 'Compte rendu'}</Label>
+                  <Textarea
+                    id="cr-activite"
+                    rows={note ? 5 : 3}
+                    maxLength={4000}
+                    value={compteRendu}
+                    onChange={(e) => setCompteRendu(e.target.value)}
+                    placeholder={note ? 'Ce qu’il faut retenir…' : 'Ce qui a été dit, ce qui a été promis…'}
+                  />
+                </div>
+              )}
               {!note && (
                 <div className="space-y-2 rounded-lg border bg-slate-50/60 p-3">
                   <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">

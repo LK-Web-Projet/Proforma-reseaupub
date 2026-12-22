@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { MessageCircle, Phone } from 'lucide-react';
+import { MessageCircle, Phone, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ActiviteDialog, type Activite, type ModeActivite } from '@/components/crm/Activites';
@@ -11,9 +11,10 @@ import { ecrireEchange, EVENEMENT_ECHANGE, EVENEMENT_ECHANGE_NOTE, lireEchange, 
 const signalerNote = () => window.dispatchEvent(new Event(EVENEMENT_ECHANGE_NOTE));
 
 /**
- * Retour de WhatsApp ou d'un appel lancé depuis l'application : propose aussitôt de noter l'échange
- * (avec une capture de la discussion), de dire qu'il n'y a pas eu de réponse, ou de le faire plus tard.
- * La trace du lancement (heure, numéro) est rattachée à l'échange noté.
+ * Retour de WhatsApp ou d'un appel lancé depuis l'application : propose aussitôt de faire le point sur
+ * l'échange (résultat et compte rendu obligatoires, capture de la discussion), de dire qu'il n'y a pas eu
+ * de réponse, ou de le faire plus tard : un bandeau rappelle alors le point à faire. La trace du
+ * lancement (heure, numéro) est rattachée à l'échange noté.
  */
 export function SuiviEchange() {
   const [echange, setEchange] = useState<EchangeEnCours | null>(null);
@@ -59,6 +60,16 @@ export function SuiviEchange() {
     setEchange(null);
     setMode(null);
   };
+  // « Plus tard », ou fenêtre du point fermée sans enregistrer : le point reste à faire (bandeau).
+  const reporter = () => {
+    const e = { ...(lireEchange() ?? echange), reporte: true };
+    ecrireEchange(e);
+    setEchange(e);
+    setMode(null);
+  };
+  const abandonner = () => {
+    if (window.confirm(`Abandonner le point sur cet échange avec ${avec} ? Il ne sera pas noté dans l'historique.`)) terminer();
+  };
 
   const noter = async () => {
     setEnvoi(true);
@@ -103,9 +114,25 @@ export function SuiviEchange() {
     }
   };
 
+  const heure = new Date(echange.at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+
   return (
     <>
-      <Dialog open={!mode} onOpenChange={(o) => !o && !envoi && terminer()}>
+      {echange.reporte && !mode && (
+        <div className="fixed inset-x-3 bottom-3 z-40 mx-auto flex max-w-xl items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3 shadow-lg">
+          {whatsapp ? <MessageCircle className="h-5 w-5 shrink-0 text-emerald-600" /> : <Phone className="h-5 w-5 shrink-0 text-primary" />}
+          <p className="min-w-0 flex-1 text-sm text-amber-900">
+            <span className="font-semibold">Point à faire</span> : {whatsapp ? 'WhatsApp' : 'appel'} avec {avec} à {heure}
+          </p>
+          <Button size="sm" className="h-10 shrink-0" onClick={noter} loading={envoi} disabled={envoi}>
+            Faire le point
+          </Button>
+          <button type="button" onClick={abandonner} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-amber-800 hover:bg-amber-100" aria-label="Abandonner">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+      <Dialog open={!mode && !echange.reporte} onOpenChange={(o) => !o && !envoi && reporter()}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
@@ -113,32 +140,33 @@ export function SuiviEchange() {
               {whatsapp ? 'Vous revenez de WhatsApp' : "Vous revenez d'un appel"}
             </DialogTitle>
             <DialogDescription>
-              Avec <span className="font-medium text-foreground">{avec}</span>, à{' '}
-              {new Date(echange.at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}. Notez l&apos;échange maintenant
+              Avec <span className="font-medium text-foreground">{avec}</span>, à {heure}. Faites le point maintenant, tant que c&apos;est
+              frais : ce qui a été dit, ce que le client attend, la suite
               {whatsapp ? ', avec une capture de la discussion pour le prouver.' : '.'}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="flex-col gap-2 sm:flex-col">
             <Button className="h-12 w-full text-base" onClick={noter} loading={envoi} disabled={envoi}>
-              Noter l&apos;échange
+              Faire le point sur l&apos;échange
             </Button>
             <Button variant="outline" className="h-11 w-full" onClick={pasDeReponse} disabled={envoi}>
               Pas de réponse
             </Button>
-            <Button variant="ghost" className="h-11 w-full text-muted-foreground" onClick={terminer} disabled={envoi}>
-              Plus tard
+            <Button variant="ghost" className="h-11 w-full text-muted-foreground" onClick={reporter} disabled={envoi}>
+              Plus tard (un rappel reste affiché)
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
       <ActiviteDialog
         ouvert={!!mode}
-        onFermer={terminer}
+        onFermer={reporter}
         clientId={echange.clientId}
         clientNom={echange.clientNom}
         mode={mode}
         ouvertureId={mode ? trace() : null}
         ouvertureCanal={echange.canal}
+        pointRequis
         onEnregistre={() => {
           signalerNote();
           terminer();
