@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { refusPointEchange } from "@/lib/crmPreuves";
 
 /**
  * Activités commerciales (CRM, étape 1 — docs/plan-crm.md) : appel, rendez-vous, e-mail, WhatsApp,
@@ -87,10 +88,14 @@ export const schemaNouvelleActivite = z
     contactId: texte(100, "Contact"),
     invoiceId: texte(100, "Proforma"),
     suite: schemaSuite.nullish(),
+    /** WhatsApp ou appel lancé depuis l'application, dont cette activité rend compte. */
+    ouvertureId: texte(100, "Ouverture"),
   })
   .superRefine((a, ctx) => {
     if (a.type === "NOTE" && !a.compteRendu) ctx.addIssue({ code: "custom", message: "Écrivez la note." });
     if (a.statut === "PLANIFIEE" && a.type !== "NOTE" && !a.dateDebut) ctx.addIssue({ code: "custom", message: "Indiquez la date prévue." });
+    const point = refusPointEchange(a);
+    if (point) ctx.addIssue({ code: "custom", message: point });
   });
 
 export type NouvelleActivite = z.infer<typeof schemaNouvelleActivite>;
@@ -107,6 +112,10 @@ export const schemaModifActivite = z.object({
   assigneId: texte(100, "Personne assignée").optional(),
   contactId: texte(100, "Contact").optional(),
   suite: schemaSuite.nullish(),
+  ouvertureId: texte(100, "Ouverture").optional(),
+}).superRefine((m, ctx) => {
+  const point = refusPointEchange(m);
+  if (point) ctx.addIssue({ code: "custom", message: point });
 });
 
 export type ModifActivite = z.infer<typeof schemaModifActivite>;

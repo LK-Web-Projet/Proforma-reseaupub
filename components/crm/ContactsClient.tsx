@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { toast } from 'sonner';
-import { AlertCircle, ArrowRightLeft, ChevronDown, History, LogOut, Mail, MoreHorizontal, Phone, RotateCcw, Star, Trash2, Users } from 'lucide-react';
+import { AlertCircle, ArrowRightLeft, ChevronDown, History, LogOut, Mail, MoreHorizontal, RotateCcw, Star, Trash2, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -138,17 +138,14 @@ export function ContactsClient({
                 {menu(c)}
               </div>
               <div className="mt-1 flex flex-col gap-1 text-xs text-muted-foreground">
-                {c.telephone && (
-                  <a href={`tel:${c.telephone.replace(/\s/g, '')}`} className="flex items-center gap-1 hover:text-primary">
-                    <Phone className="h-3 w-3" /> {c.telephone}
-                  </a>
-                )}
                 {c.email && (
                   <a href={`mailto:${c.email}`} className="flex items-center gap-1 hover:text-primary">
                     <Mail className="h-3 w-3" /> {c.email}
                   </a>
                 )}
-                {c.telephone && <LiensContact telephone={c.telephone} compact />}
+                {c.telephone && (
+                  <LiensContact telephone={c.telephone} suivi={{ clientId, clientNom, contactId: c.id, contactNom: c.nom }} />
+                )}
                 {c.precedent && (
                   <span className="flex items-center gap-1 text-[11px]">
                     <History className="h-3 w-3" /> Avant chez{' '}

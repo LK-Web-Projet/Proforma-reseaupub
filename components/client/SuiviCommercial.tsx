@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { AlertCircle, ArrowRight, Check, FileText, History, RotateCcw, TrendingDown, Undo2, UserRound, Zap } from 'lucide-react';
-import { IconeActivite, type Activite } from '@/components/crm/Activites';
+import { IconeActivite, PreuveEchange, type Activite } from '@/components/crm/Activites';
 import { LIBELLES_RESULTAT } from '@/lib/crmActivites';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -447,6 +447,7 @@ export function HistoriqueClient({
                     {ev.a.contact ? ` · avec ${ev.a.contact.nom}` : ''}
                     {ev.a.invoice ? ` · ${ev.a.invoice.numero}` : ''}
                   </p>
+                  <PreuveEchange activite={ev.a} />
                 </li>
               ) : ev.genre === 'proforma' ? (
                 <li key={`p-${ev.p.id}`} className="relative">

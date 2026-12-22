@@ -1,10 +1,26 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { peut, requirePermission } from "@/lib/authz";
+import { getDroits, peut, requirePermission } from "@/lib/authz";
 import { clientDansPortee } from "@/lib/clientPortee";
 import { schemaModifActivite } from "@/lib/crmActivites";
-import { modifierActivite, peutModifierActivite, RefusActivite } from "@/lib/crmActivitesServeur";
+import { modifierActivite, peutModifierActivite, RefusActivite, SELECT_ACTIVITE } from "@/lib/crmActivitesServeur";
 import { notifierActiviteAssignee } from "@/lib/crmTachesServeur";
+
+/** GET /api/activites/[id] — une activité (pour qui a la page Clients et voit ce client). */
+export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const droits = await getDroits();
+  if (droits instanceof NextResponse) return droits;
+  if (!droits.pages.includes("client")) return NextResponse.json({ error: "Accès refusé pour cette section." }, { status: 403 });
+  const { id } = await params;
+  try {
+    const a = await prisma.activiteCommerciale.findUnique({ where: { id }, select: SELECT_ACTIVITE });
+    if (!a || !(await clientDansPortee(prisma, droits, a.clientId))) return NextResponse.json({ error: "Activité introuvable." }, { status: 404 });
+    return NextResponse.json(a);
+  } catch (error) {
+    console.error("Erreur lors de la lecture de l'activité :", error);
+    return NextResponse.json({ error: "Erreur Interne du Serveur" }, { status: 500 });
+  }
+}
 
 /**
  * PATCH /api/activites/[id] — marquer une activité faite (résultat, compte rendu, suite), la décaler, la

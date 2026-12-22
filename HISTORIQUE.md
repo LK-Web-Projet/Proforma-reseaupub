@@ -25,6 +25,49 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-22 (suite) — CRM : WhatsApp ouvert directement, preuves des échanges (traces et captures)
+
+**Demande / Contexte**
+« Contacter via WhatsApp » doit ouvrir directement l'application WhatsApp. Et un « échange WhatsApp » noté dans l'historique ne prouvait rien : il était seulement déclaré à la main.
+
+**Modifications apportées**
+- **Ouverture directe** (`components/crm/Activites.tsx`, `lib/crmPreuves.ts`) : sur Android, le bouton WhatsApp ouvre l'application WhatsApp (ou WhatsApp Business) ; si aucune n'est installée, le navigateur passe tout seul par la page wa.me. Sur iPad / iPhone : l'application directement, avec repli sur wa.me au bout de 2 s si rien ne s'ouvre. À l'ordinateur : la page wa.me dans un nouvel onglet, comme avant.
+- **Trace automatique** (nouvelle table `OuvertureContact`, route `POST /api/clients/[id]/ouvertures`, `lib/crmEchangeEnCours.ts`) : toucher « WhatsApp » ou « Appeler » enregistre qui, quand, vers quel numéro et quel client ou contact. Boutons concernés : cartes d'activités prévues, fiche client (contacts), agenda (détail), Ma journée. Sur la fiche, le numéro d'un contact passe par ces boutons (l'ancien lien d'appel sans trace est retiré).
+- **Rappel au retour** (`components/crm/SuiviEchange.tsx`, monté dans `app/(main)/client/layout.tsx`) : quand le commercial revient dans l'application après WhatsApp ou l'appel, une fenêtre propose :
+  - « Noter l'échange » : termine l'activité prévue d'où il est parti, sinon note un échange avec le contact déjà choisi ;
+  - « Pas de réponse » : en un geste, la relance prévue reste à faire ;
+  - « Plus tard ».
+  Les écrans ouverts se rechargent ensuite.
+- **Rattachement** (`lib/crmActivitesServeur.ts`, champ `ouvertureId` des activités) : la trace va à l'échange noté. Elle est soit donnée par l'écran, soit reprise toute seule si le même commercial note, dans les 12 h, un échange du même canal pour le même client. La trace d'un collègue, une trace de plus de 12 h, ou une trace déjà utilisée n'est jamais reprise.
+- **Captures** (nouvelle table `PreuveActivite`, `lib/stockagePrive.ts`, routes `POST /api/activites/[id]/preuves` et `GET /api/activites/[id]/preuves/[preuveId]`) :
+  - jusqu'à 3 captures d'écran ou photos (images ou PDF, 8 Mo chacune) par échange fait, depuis la fenêtre de compte rendu ou après coup depuis l'historique ;
+  - fichiers rangés HORS du dossier public, dans `stockage-prive/` (ou le dossier `DOSSIER_STOCKAGE_PRIVE`) ;
+  - lisibles seulement par une personne qui a accès à ce client ;
+  - une capture ne peut pas être supprimée.
+- **Niveau de preuve affiché** (historique de la fiche, détail dans l'agenda) :
+  - « Capture jointe » (vert) ;
+  - « Lancé depuis l'application » (bleu, avec l'heure et le numéro) ;
+  - « Déclaré » (orange : noté à la main, sans trace).
+- `GET /api/activites/[id]` ajouté (lecture d'une activité, pour le rappel au retour).
+- Mise à jour de la base : `prisma/migrations/20261224100000_crm_preuves_echanges` (deux nouvelles tables, rien de modifié ni d'effacé). `.gitignore` : `/stockage-prive/`.
+
+**Erreurs rencontrées & solutions**
+- Les tests existants utilisent une fausse base qui ne connaissait pas les traces → fausse base complétée, et 4 tests ajoutés sur le rattachement.
+
+**Vérifications**
+- Code sans erreur, style sans remarque, construction complète de l'application réussie.
+- 149 tests réussis (dont `tests/crmPreuves.test.ts` : niveaux, délai de 12 h, formats acceptés, liens WhatsApp, rangement privé et refus d'un chemin qui sort du dossier).
+- Scénario complet sur la base de test, dans une transaction annulée : 14/14, rien n'est resté en base. La mise à jour de l'étape 3 était déjà appliquée sur la base de test.
+
+**À tester / points d'attention**
+- **Limite** : sans l'interface officielle WhatsApp Business, l'application ne peut pas lire les conversations. La preuve la plus forte reste la capture jointe.
+- **Base de test** : appliquer la mise à jour (`pnpm prisma migrate deploy`, jamais `migrate dev` ni reset).
+- **Production (DevOps)** :
+  - le dossier `stockage-prive` doit être conservé d'un déploiement à l'autre (volume Docker), sinon les captures sont perdues ;
+  - si un serveur intermédiaire (nginx…) limite la taille des envois, prévoir au moins 10 Mo : les captures partent une par une, 8 Mo au plus chacune (l'application elle-même refuse plus de 10 Mo par envoi).
+- **Sur tablette** : ouverture de WhatsApp (Android et iPad), rappel au retour, envoi d'une capture depuis la galerie ou l'appareil photo.
+- Rien n'est en production ; modifications locales sur la branche `review_code`, non enregistrées dans git.
+
 ## 2026-12-22 — CRM : écrans commerciaux adaptés à la tablette, choix du client dans l'agenda
 
 **Demande / Contexte**

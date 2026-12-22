@@ -33,6 +33,7 @@ import { ProchainesActions, useActivitesClient } from "@/components/crm/FicheAct
 import { ContactsClient, type ContactFiche } from "@/components/crm/ContactsClient";
 import { EtiquettesClient, IndicateursClient, SupprimerClient, TypeAPreciser, type Etiquette } from "@/components/crm/FicheExtras";
 import { FusionDepuisFiche } from "@/components/crm/FusionClients";
+import { useApresEchangeNote } from "@/lib/crmEchangeEnCours";
 
 type Client = {
   id: string;
@@ -232,6 +233,14 @@ export default function ClientDetailPage() {
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  // Échange noté au retour de WhatsApp ou d'un appel : historique et actions à jour.
+  useApresEchangeNote(
+    useCallback(() => {
+      void fetchData(true);
+      void rechargerActivites();
+    }, [fetchData, rechargerActivites])
+  );
 
   const handleUpdate = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();

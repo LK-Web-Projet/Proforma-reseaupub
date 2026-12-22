@@ -23,6 +23,7 @@ import {
 } from "@/components/crm/Activites";
 import { LIBELLES_TYPE_ACTIVITE, type TypeActivite } from "@/lib/crmActivites";
 import type { EtapeClient } from "@/lib/crmEtapes";
+import { useApresEchangeNote } from "@/lib/crmEchangeEnCours";
 
 type Devis = {
   id: string;
@@ -112,6 +113,7 @@ export default function MaJourneePage() {
     setChargement(true);
     void charger();
   }, [charger]);
+  useApresEchangeNote(charger);
 
   const groupes = useMemo(() => {
     const a = donnees?.activites ?? [];
@@ -331,7 +333,7 @@ export default function MaJourneePage() {
                           )}
                         </div>
                         <div className="mt-1">
-                          <LiensContact telephone={cl.telephone} compact />
+                          <LiensContact telephone={cl.telephone} compact suivi={{ clientId: cl.id, clientNom: cl.nom }} />
                         </div>
                       </div>
                     ))}

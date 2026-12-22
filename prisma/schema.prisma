@@ -62,6 +62,8 @@ model User {
   commercial                       Gestionnaire?                 @relation("CommercialDuCompte")
   activitesAssignees               ActiviteCommerciale[]         @relation("ActiviteAssignee")
   activitesCreees                  ActiviteCommerciale[]         @relation("ActiviteCreatedBy")
+  ouverturesContact                OuvertureContact[]
+  preuvesActivite                  PreuveActivite[]
   paiementsCrees                   Paiement[]                    @relation("PaiementCreatedBy")
   cashJournalEntriesCrees          CashJournal[]                 @relation("CashJournalCreatedBy")
   facturesFournisseurCrees         FactureFournisseur[]          @relation("FactureFournisseurCreatedBy")
@@ -166,6 +168,7 @@ model Client {
   fusions            ClientFusion[]
   nonDoublonsA       ClientNonDoublon[]      @relation("NonDoublonA")
   nonDoublonsB       ClientNonDoublon[]      @relation("NonDoublonB")
+  ouverturesContact  OuvertureContact[]
 
   @@index([statut])
   @@index([responsableId])
@@ -259,10 +262,10 @@ enum ResultatActivite {
 // Pipedrive. Rattachée au client, éventuellement à un contact et à une proforma. `automatique` : créée
 // par l'application (relance d'un devis sans réponse) ; `rappelNotifieAt` : rappel déjà envoyé.
 model ActiviteCommerciale {
-  id              String            @id @default(uuid())
+  id              String             @id @default(uuid())
   clientId        String
   type            TypeActivite
-  statut          StatutActivite    @default(PLANIFIEE)
+  statut          StatutActivite     @default(PLANIFIEE)
   objet           String
   dateDebut       DateTime
   dureeMinutes    Int?
@@ -273,18 +276,21 @@ model ActiviteCommerciale {
   assigneId       String?
   contactId       String?
   invoiceId       String?
-  automatique     Boolean           @default(false)
+  automatique     Boolean            @default(false)
   // Relance automatique d'un devis : numéro de l'étape de la suite (1, 2, 3…), une seule fois chacune.
   etapeRelance    Int?
   rappelNotifieAt DateTime?
   createdById     String?
-  createdAt       DateTime          @default(now())
-  updatedAt       DateTime          @updatedAt
-  client          Client            @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  assigne         User?             @relation("ActiviteAssignee", fields: [assigneId], references: [id], onDelete: SetNull)
-  contact         ContactClient?    @relation(fields: [contactId], references: [id], onDelete: SetNull)
-  invoice         Invoice?          @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
-  createdBy       User?             @relation("ActiviteCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  client          Client             @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  assigne         User?              @relation("ActiviteAssignee", fields: [assigneId], references: [id], onDelete: SetNull)
+  contact         ContactClient?     @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  invoice         Invoice?           @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  createdBy       User?              @relation("ActiviteCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  // Preuves de l'échange : WhatsApp ou appel lancé depuis l'application, captures jointes.
+  ouvertures      OuvertureContact[]
+  preuves         PreuveActivite[]
 
   @@index([clientId, dateDebut])
   @@index([assigneId, statut, dateDebut])
@@ -314,6 +320,7 @@ model ContactClient {
   precedent   ContactClient?        @relation("ContactParcours", fields: [precedentId], references: [id], onDelete: SetNull)
   suivant     ContactClient?        @relation("ContactParcours")
   activites   ActiviteCommerciale[]
+  ouvertures  OuvertureContact[]
 
   @@index([clientId, ordre])
 }
@@ -340,6 +347,44 @@ model ClientFusion {
 
 // Deux fiches qui se ressemblent mais ne sont pas le même client : la paire n'est plus proposée dans
 // « Doublons probables » (clientAId < clientBId).
+// WhatsApp ou appel lancé depuis l'application (bouton de la fiche, de l'agenda…) : qui, quand, vers
+// quel numéro. Trace automatique, rattachée ensuite à l'activité qui en rend compte (lib/crmPreuves.ts).
+model OuvertureContact {
+  id         String               @id @default(uuid())
+  clientId   String
+  contactId  String?
+  activiteId String?
+  userId     String?
+  canal      TypeActivite
+  numero     String
+  createdAt  DateTime             @default(now())
+  client     Client               @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  contact    ContactClient?       @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  activite   ActiviteCommerciale? @relation(fields: [activiteId], references: [id], onDelete: SetNull)
+  user       User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([clientId, createdAt])
+  @@index([userId, createdAt])
+  @@index([activiteId])
+}
+
+// Capture d'écran ou photo jointe à une activité faite (preuve de l'échange). Le fichier est rangé hors
+// du site public (lib/stockagePrive.ts) et ne s'ouvre que par l'application, pour qui voit le client.
+model PreuveActivite {
+  id          String              @id @default(uuid())
+  activiteId  String
+  chemin      String
+  nomFichier  String
+  typeFichier String
+  taille      Int
+  auteurId    String?
+  createdAt   DateTime            @default(now())
+  activite    ActiviteCommerciale @relation(fields: [activiteId], references: [id], onDelete: Cascade)
+  auteur      User?               @relation(fields: [auteurId], references: [id], onDelete: SetNull)
+
+  @@index([activiteId])
+}
+
 model ClientNonDoublon {
   clientAId   String
   clientBId   String

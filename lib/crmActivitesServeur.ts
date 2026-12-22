@@ -1,5 +1,6 @@
-import { Prisma } from "@prisma/client";
+import { Prisma, type TypeActivite } from "@prisma/client";
 import { estEchange, estNote, objetParDefaut, type ModifActivite, type NouvelleActivite } from "@/lib/crmActivites";
+import { DELAI_RATTACHEMENT_HEURES, estCanalOuverture } from "@/lib/crmPreuves";
 
 /**
  * Activités commerciales côté serveur (règles : lib/crmActivites.ts). Les fonctions reçoivent la base
@@ -33,6 +34,9 @@ export const SELECT_ACTIVITE = {
   createdBy: { select: { id: true, nom: true } },
   contact: { select: { id: true, nom: true, fonction: true, telephone: true, email: true } },
   invoice: { select: { id: true, numero: true, statut: true, totalTTC: true } },
+  // Preuves de l'échange (lib/crmPreuves.ts).
+  ouvertures: { select: { id: true, canal: true, numero: true, createdAt: true }, orderBy: { createdAt: "asc" } },
+  preuves: { select: { id: true, nomFichier: true, typeFichier: true, createdAt: true }, orderBy: { createdAt: "asc" } },
 } satisfies Prisma.ActiviteCommercialeSelect;
 
 export type ActiviteLue = Prisma.ActiviteCommercialeGetPayload<{ select: typeof SELECT_ACTIVITE }>;
@@ -57,6 +61,37 @@ async function verifierLiens(db: Db, clientId: string, liens: { contactId?: stri
     const u = await db.user.findUnique({ where: { id: liens.assigneId }, select: { active: true } });
     if (!u?.active) throw new RefusActivite("La personne choisie n'a pas de compte actif.");
   }
+}
+
+/**
+ * Rattache à une activité faite le WhatsApp ou l'appel lancé depuis l'application dont elle rend compte :
+ * l'ouverture indiquée (celle de l'auteur, même client, pas encore rattachée — par exemple une relance
+ * faite par WhatsApp), sinon, pour un appel ou un WhatsApp noté, la dernière ouverture libre de l'auteur
+ * pour ce client et ce canal, dans les 12 heures (lib/crmPreuves.ts).
+ */
+async function rattacherOuverture(
+  db: Db,
+  a: { id: string; clientId: string; type: string; statut: string },
+  ouvertureId: string | null | undefined,
+  auteur: AuteurActivite,
+  maintenant = new Date()
+) {
+  if (a.statut !== "FAITE" || estNote(a.type as NouvelleActivite["type"])) return false;
+  const libre = { clientId: a.clientId, userId: auteur.userId, activiteId: null };
+  let cible: { id: string } | null = null;
+  if (ouvertureId) {
+    cible = await db.ouvertureContact.findFirst({ where: { id: ouvertureId, ...libre }, select: { id: true } });
+  } else if (estCanalOuverture(a.type)) {
+    const depuis = new Date(maintenant.getTime() - DELAI_RATTACHEMENT_HEURES * 3_600_000);
+    cible = await db.ouvertureContact.findFirst({
+      where: { ...libre, canal: a.type as TypeActivite, createdAt: { gte: depuis, lte: maintenant } },
+      orderBy: { createdAt: "desc" },
+      select: { id: true },
+    });
+  }
+  if (!cible) return false;
+  await db.ouvertureContact.update({ where: { id: cible.id }, data: { activiteId: a.id } });
+  return true;
 }
 
 /** Le client est un prospect et l'activité faite est un vrai échange : proposer « En discussion ». */
@@ -94,7 +129,7 @@ export async function creerActivite(db: Db, clientId: string, a: NouvelleActivit
   const assigneId = a.assigneId ?? auteur.userId;
   await verifierLiens(db, clientId, { contactId: a.contactId, invoiceId: a.invoiceId, assigneId });
   const maintenant = new Date();
-  const activite = await db.activiteCommerciale.create({
+  let activite = await db.activiteCommerciale.create({
     data: {
       clientId,
       type: a.type,
@@ -113,6 +148,9 @@ export async function creerActivite(db: Db, clientId: string, a: NouvelleActivit
     },
     select: SELECT_ACTIVITE,
   });
+  if (await rattacherOuverture(db, { id: activite.id, clientId, type: a.type, statut }, a.ouvertureId, auteur, maintenant)) {
+    activite = await db.activiteCommerciale.findUniqueOrThrow({ where: { id: activite.id }, select: SELECT_ACTIVITE });
+  }
   const suite =
     statut === "FAITE" && a.suite
       ? await creerSuite(db, { clientId, contactId: a.contactId ?? null, invoiceId: a.invoiceId ?? null, assigneId }, a.suite, auteur)
@@ -134,7 +172,7 @@ export async function modifierActivite(db: Db, id: string, m: ModifActivite, aut
   if (m.dateDebut && avant.statut !== "PLANIFIEE" && !devientFaite) throw new RefusActivite("Une activité faite ou annulée ne se décale plus : prévoyez-en une nouvelle.");
   const decalee = !!m.dateDebut && m.dateDebut.getTime() !== avant.dateDebut.getTime();
 
-  const activite = await db.activiteCommerciale.update({
+  let activite = await db.activiteCommerciale.update({
     where: { id },
     data: {
       statut,
@@ -153,6 +191,9 @@ export async function modifierActivite(db: Db, id: string, m: ModifActivite, aut
     },
     select: SELECT_ACTIVITE,
   });
+  if (devientFaite && (await rattacherOuverture(db, { id, clientId: avant.clientId, type: avant.type, statut }, m.ouvertureId, auteur))) {
+    activite = await db.activiteCommerciale.findUniqueOrThrow({ where: { id }, select: SELECT_ACTIVITE });
+  }
   const suite =
     statut === "FAITE" && m.suite
       ? await creerSuite(

@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import {
   AlertCircle,
   Ban,
+  Camera,
   CalendarClock,
   CalendarPlus,
   Check,
@@ -19,6 +20,7 @@ import {
   PhoneCall,
   Repeat,
   StickyNote,
+  Trash2,
   UserRound,
   Users,
   Zap,
@@ -47,6 +49,20 @@ import {
   type TypeActivite,
 } from '@/lib/crmActivites';
 import type { EtapeClient } from '@/lib/crmEtapes';
+import {
+  acceptePreuve,
+  estCanalOuverture,
+  EXPLICATIONS_NIVEAU_PREUVE,
+  LIBELLES_NIVEAU_PREUVE,
+  lienWhatsApp,
+  lienWhatsAppAndroid,
+  MAX_PREUVES_PAR_ACTIVITE,
+  niveauPreuve,
+  refusPreuve,
+  type CanalOuverture,
+  type NiveauPreuve,
+} from '@/lib/crmPreuves';
+import { EVENEMENT_ECHANGE_NOTE, lancerEchange, type SuiviContact } from '@/lib/crmEchangeEnCours';
 
 /** Activité telle que la renvoient les routes (dates en texte). */
 export interface Activite {
@@ -70,6 +86,10 @@ export interface Activite {
   createdBy: { id: string; nom: string } | null;
   contact: { id: string; nom: string; fonction: string | null; telephone: string | null; email: string | null } | null;
   invoice: { id: string; numero: string; statut: string; totalTTC: string | number } | null;
+  /** WhatsApp ou appel lancé depuis l'application pour cet échange (lib/crmPreuves.ts). */
+  ouvertures?: { id: string; canal: TypeActivite; numero: string; createdAt: string }[];
+  /** Captures d'écran ou photos jointes. */
+  preuves?: { id: string; nomFichier: string; typeFichier: string; createdAt: string }[];
   moment?: MomentActivite;
 }
 
@@ -199,6 +219,188 @@ export function dateActivite(iso: string): string {
   return `${d.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', year: d.getFullYear() === auj.getFullYear() ? undefined : 'numeric' })} à ${heure}`;
 }
 
+/**
+ * Joint des captures à une activité faite, une par envoi (l'application refuse les envois de plus de
+ * 10 Mo d'un coup). Renvoie le message d'erreur, ou null.
+ */
+export async function joindrePreuves(activiteId: string, fichiers: File[]): Promise<string | null> {
+  for (const f of fichiers) {
+    const fd = new FormData();
+    fd.append('fichiers', f);
+    try {
+      const res = await fetch(`/api/activites/${activiteId}/preuves`, { method: 'POST', body: fd });
+      if (res.ok) continue;
+      const d = await res.json().catch(() => ({}));
+      return typeof d.error === 'string' ? d.error : `« ${f.name} » n'a pas pu être jointe.`;
+    } catch {
+      return `« ${f.name} » n'a pas pu être jointe (réseau).`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Choix des captures d'écran ou photos d'un échange (3 au plus) : sur tablette, ouvre la galerie ou l'appareil photo.
+ */
+export function ChoixPreuves({ fichiers, onChange, deja = 0 }: { fichiers: File[]; onChange: (f: File[]) => void; deja?: number }) {
+  const champ = useRef<HTMLInputElement>(null);
+  const place = MAX_PREUVES_PAR_ACTIVITE - deja - fichiers.length;
+  const [apercus, setApercus] = useState<string[]>([]);
+  useEffect(() => {
+    const urls = fichiers.map((f) => (f.type.startsWith('image/') ? URL.createObjectURL(f) : ''));
+    setApercus(urls);
+    return () => urls.forEach((u) => u && URL.revokeObjectURL(u));
+  }, [fichiers]);
+  return (
+    <div className="space-y-2">
+      <input
+        ref={champ}
+        type="file"
+        accept="image/*,application/pdf"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          const choisis = Array.from(e.target.files ?? []);
+          e.target.value = '';
+          for (const f of choisis) {
+            const refus = refusPreuve(f);
+            if (refus) return void toast.error(refus);
+          }
+          onChange([...fichiers, ...choisis].slice(0, MAX_PREUVES_PAR_ACTIVITE - deja));
+        }}
+      />
+      {fichiers.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {fichiers.map((f, i) => (
+            <div key={`${f.name}-${i}`} className="relative flex h-20 w-20 items-center justify-center overflow-hidden rounded-md border bg-slate-50 text-[10px] text-muted-foreground">
+              {apercus[i] ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={apercus[i]} alt={f.name} className="h-full w-full object-cover" />
+              ) : (
+                <span className="px-1 text-center">{f.name}</span>
+              )}
+              <button
+                type="button"
+                onClick={() => onChange(fichiers.filter((_, j) => j !== i))}
+                className="absolute right-0.5 top-0.5 flex h-7 w-7 items-center justify-center rounded-full bg-white/90 text-red-600 shadow"
+                aria-label={`Retirer ${f.name}`}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {place > 0 && (
+        <button
+          type="button"
+          onClick={() => champ.current?.click()}
+          className="flex min-h-11 w-full items-center justify-center gap-2 rounded-md border border-dashed px-3 text-sm font-medium text-primary hover:bg-primary/5 active:bg-primary/10"
+        >
+          <Camera className="h-4 w-4" /> {fichiers.length || deja ? 'Ajouter une autre capture' : 'Joindre une capture de la discussion (ou une photo)'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+const STYLE_NIVEAU_PREUVE: Record<NiveauPreuve, string> = {
+  CAPTURE: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  LANCE: 'bg-sky-50 text-sky-700 ring-sky-200',
+  DECLARE: 'bg-amber-50 text-amber-800 ring-amber-200',
+};
+
+const heureCourte = (d: string) => new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+
+/**
+ * Preuve d'un échange fait (historique) : niveau (capture jointe, lancé depuis l'application, déclaré),
+ * trace du lancement, captures jointes. Permet de joindre une capture après coup.
+ */
+export function PreuveEchange({ activite: a }: { activite: Activite }) {
+  const preuves = (a.preuves ?? []).filter((p) => p.id);
+  const ouvertures = a.ouvertures ?? [];
+  const niveau = niveauPreuve({ type: a.type, statut: a.statut, nbPreuves: preuves.length, nbOuvertures: ouvertures.length });
+  const champ = useRef<HTMLInputElement>(null);
+  const [envoi, setEnvoi] = useState(false);
+  if (!niveau) return null;
+  const ajouter = async (fichiers: File[]) => {
+    for (const f of fichiers) {
+      const refus = refusPreuve(f);
+      if (refus) return void toast.error(refus);
+    }
+    setEnvoi(true);
+    const refus = await joindrePreuves(a.id, fichiers.slice(0, MAX_PREUVES_PAR_ACTIVITE - preuves.length));
+    setEnvoi(false);
+    if (refus) return void toast.error(refus);
+    toast.success('Capture jointe.');
+    window.dispatchEvent(new Event(EVENEMENT_ECHANGE_NOTE));
+  };
+  return (
+    <div className="mt-1 space-y-1">
+      <p className="flex flex-wrap items-center gap-1.5 text-[11px]">
+        <span className={cn('rounded px-1.5 py-0.5 font-medium ring-1 ring-inset', STYLE_NIVEAU_PREUVE[niveau])} title={EXPLICATIONS_NIVEAU_PREUVE[niveau]}>
+          {LIBELLES_NIVEAU_PREUVE[niveau]}
+        </span>
+        {ouvertures.map((o) => (
+          <span key={o.id} className="text-muted-foreground">
+            {o.canal === 'APPEL' ? 'Appel lancé' : 'WhatsApp ouvert'} depuis l&apos;application à {heureCourte(o.createdAt)} ({o.numero})
+          </span>
+        ))}
+        {preuves.length < MAX_PREUVES_PAR_ACTIVITE && (
+          <>
+            <input
+              ref={champ}
+              type="file"
+              accept="image/*,application/pdf"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                const f = Array.from(e.target.files ?? []);
+                e.target.value = '';
+                if (f.length) void ajouter(f);
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => champ.current?.click()}
+              disabled={envoi}
+              className="inline-flex items-center gap-1 rounded px-1 font-medium text-primary hover:underline disabled:opacity-50 pointer-coarse:min-h-9 pointer-coarse:px-2"
+            >
+              <Camera className="h-3 w-3" /> {envoi ? 'Envoi…' : preuves.length ? 'Autre capture' : 'Joindre une capture'}
+            </button>
+          </>
+        )}
+      </p>
+      {preuves.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {preuves.map((p) => {
+            const url = `/api/activites/${a.id}/preuves/${p.id}`;
+            return (
+              <a
+                key={p.id}
+                href={url}
+                target="_blank"
+                rel="noreferrer"
+                title={`${p.nomFichier} — jointe le ${new Date(p.createdAt).toLocaleString('fr-FR')}`}
+                className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-md border bg-slate-50 text-[10px] text-muted-foreground hover:ring-2 hover:ring-primary/40 pointer-coarse:h-20 pointer-coarse:w-20"
+              >
+                {p.typeFichier.startsWith('image/') ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={url} alt={p.nomFichier} loading="lazy" className="h-full w-full object-cover" />
+                ) : (
+                  <span className="flex flex-col items-center gap-0.5 px-1 text-center">
+                    <FileText className="h-5 w-5" /> PDF
+                  </span>
+                )}
+              </a>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 async function envoyer(url: string, method: 'POST' | 'PATCH', corps: unknown): Promise<EnregistrementActivite> {
   const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corps) });
   const data = await res.json().catch(() => ({}));
@@ -233,7 +435,17 @@ export function proposerDiscussion(clientId: string, onFait?: () => void) {
 // ─── Fenêtre : noter, prévoir, terminer, décaler ────────────────────────────────────────────
 
 export type ModeActivite =
-  | { mode: 'creer'; type: TypeActivite; statut: 'PLANIFIEE' | 'FAITE'; invoiceId?: string; objet?: string; /** Date proposée (agenda). */ dateDebut?: string }
+  | {
+      mode: 'creer';
+      type: TypeActivite;
+      statut: 'PLANIFIEE' | 'FAITE';
+      invoiceId?: string;
+      objet?: string;
+      /** Date proposée (agenda). */
+      dateDebut?: string;
+      /** Personne choisie d'avance (retour de WhatsApp ou d'un appel). */
+      contactId?: string | null;
+    }
   | { mode: 'terminer'; activite: Activite }
   | { mode: 'decaler'; activite: Activite };
 
@@ -272,6 +484,8 @@ export function ActiviteDialog({
   contacts = [],
   proformas = [],
   onEnregistre,
+  ouvertureId = null,
+  ouvertureCanal = null,
 }: {
   ouvert: boolean;
   onFermer: () => void;
@@ -281,6 +495,9 @@ export function ActiviteDialog({
   contacts?: ContactChoix[];
   proformas?: ProformaChoix[];
   onEnregistre: (r: EnregistrementActivite) => void;
+  /** WhatsApp ou appel lancé depuis l'application, dont cette activité rend compte. */
+  ouvertureId?: string | null;
+  ouvertureCanal?: CanalOuverture | null;
 }) {
   const equipe = useEquipe();
   const moi = equipe.find((m) => m.moi)?.id ?? null;
@@ -301,11 +518,13 @@ export function ActiviteDialog({
   const [suiteDate, setSuiteDate] = useState('');
   const [erreur, setErreur] = useState<string | null>(null);
   const [envoi, setEnvoi] = useState(false);
+  const [fichiers, setFichiers] = useState<File[]>([]);
 
   // Remise à zéro à chaque ouverture.
   useEffect(() => {
     if (!ouvert || !mode) return;
     setErreur(null);
+    setFichiers([]);
     setResultat(null);
     setCompteRendu('');
     setAvecSuite(false);
@@ -318,7 +537,7 @@ export function ActiviteDialog({
       setDate(versChampDate(mode.dateDebut ? new Date(mode.dateDebut) : mode.statut === 'FAITE' ? new Date() : heureProposee()));
       setDuree(aUnLieu(mode.type) ? 60 : null);
       setLieu('');
-      setContactId(contacts.find((c) => c.principal)?.id ?? null);
+      setContactId(mode.contactId ?? contacts.find((c) => c.principal)?.id ?? null);
       setInvoiceId(mode.invoiceId ?? null);
       setAssigneId(null);
     } else {
@@ -377,6 +596,7 @@ export function ActiviteDialog({
           resultat: faite && !note ? resultat : null,
           compteRendu: compteRendu.trim() || null,
           suite: faite ? suite : null,
+          ouvertureId: faite ? ouvertureId : null,
         });
       } else if (terminer) {
         r = await envoyer(`/api/activites/${mode.activite.id}`, 'PATCH', {
@@ -384,6 +604,7 @@ export function ActiviteDialog({
           resultat,
           compteRendu: compteRendu.trim() || null,
           suite,
+          ouvertureId,
         });
       } else {
         r = await envoyer(`/api/activites/${mode.activite.id}`, 'PATCH', {
@@ -393,6 +614,12 @@ export function ActiviteDialog({
           contactId,
           assigneId,
         });
+      }
+      // Captures : jointes une fois l'activité enregistrée.
+      if (fichiers.length && r.activite.statut === 'FAITE') {
+        const refus = await joindrePreuves(r.activite.id, fichiers);
+        if (refus) toast.warning(`Activité enregistrée, mais : ${refus}`);
+        else r = { ...r, activite: { ...r.activite, preuves: [...(r.activite.preuves ?? []), ...fichiers.map((f) => ({ id: '', nomFichier: f.name, typeFichier: f.type, createdAt: new Date().toISOString() }))] } };
       }
       toast.success(
         terminer ? 'Activité marquée faite.' : decaler ? 'Activité mise à jour.' : faite || note ? 'Activité notée.' : 'Activité prévue.',
@@ -588,6 +815,19 @@ export function ActiviteDialog({
                   <Puces valeurs={RESULTATS_ACTIVITE} libelles={LIBELLES_RESULTAT} valeur={resultat} onChange={setResultat} label="Résultat" />
                 </div>
               )}
+              {!note && acceptePreuve(type) && (
+                <div className="space-y-1.5 rounded-lg border p-3">
+                  <Label>Preuve de l&apos;échange</Label>
+                  <p className="text-xs text-muted-foreground">
+                    {ouvertureId
+                      ? `${ouvertureCanal === 'APPEL' ? "L'appel" : 'WhatsApp'} a été lancé depuis l'application : c'est noté. Une capture de la discussion le prouve complètement.`
+                      : estCanalOuverture(type)
+                        ? "Une capture d'écran de la discussion (ou du journal d'appels) prouve l'échange. Sans capture ni appel lancé depuis l'application, il sera noté « déclaré »."
+                        : "Une photo (rencontre, panneau, document remis…) prouve l'échange. Sans photo, il sera noté « déclaré »."}
+                  </p>
+                  <ChoixPreuves fichiers={fichiers} onChange={setFichiers} deja={terminer ? mode.activite.preuves?.length ?? 0 : 0} />
+                </div>
+              )}
               <div className="space-y-1.5">
                 <Label htmlFor="cr-activite">{note ? 'Note *' : 'Compte rendu'}</Label>
                 <Textarea
@@ -648,10 +888,53 @@ export function ActiviteDialog({
 
 // ─── Carte d'une activité prévue ────────────────────────────────────────────────────────────
 
-/** Liens rapides : appeler, WhatsApp, e-mail (contact de l'activité, sinon le client). */
-export function LiensContact({ telephone, email, compact }: { telephone?: string | null; email?: string | null; compact?: boolean }) {
+type Appareil = 'ordinateur' | 'android' | 'tactile';
+
+/** Ordinateur (souris), Android, ou autre appareil tactile (iPad, iPhone). */
+function useAppareil(): Appareil {
+  const [appareil, setAppareil] = useState<Appareil>('ordinateur');
+  useEffect(() => {
+    const tactile = window.matchMedia('(pointer: coarse)').matches;
+    const android = /Android/i.test(navigator.userAgent);
+    setAppareil(android ? 'android' : tactile ? 'tactile' : 'ordinateur');
+  }, []);
+  return appareil;
+}
+
+/**
+ * Liens rapides : appeler, WhatsApp, e-mail (contact de l'activité, sinon le client). Sur tablette ou
+ * téléphone, WhatsApp s'ouvre directement dans l'application. Avec `suivi`, chaque appel ou ouverture de
+ * WhatsApp laisse une trace (qui, quand, quel numéro) et l'application propose de noter l'échange au retour
+ * (lib/crmEchangeEnCours.ts, components/crm/SuiviEchange.tsx).
+ */
+export function LiensContact({
+  telephone,
+  email,
+  compact,
+  suivi,
+}: {
+  telephone?: string | null;
+  email?: string | null;
+  compact?: boolean;
+  suivi?: SuiviContact;
+}) {
   const wa = numeroWhatsApp(telephone);
+  const appareil = useAppareil();
   if (!telephone && !email) return null;
+  const lienWa = wa ? (appareil === 'android' ? lienWhatsAppAndroid(wa) : lienWhatsApp(wa, appareil === 'tactile')) : '';
+  const ouvrirWhatsApp = () => {
+    if (!wa) return;
+    if (suivi) lancerEchange(suivi, 'WHATSAPP', wa);
+    // iPad / iPhone sans WhatsApp : rien ne s'ouvre, on se rabat sur la page wa.me.
+    if (appareil === 'tactile') {
+      window.setTimeout(() => {
+        if (document.visibilityState === 'visible' && document.hasFocus()) window.location.href = lienWhatsApp(wa, false);
+      }, 2000);
+    }
+  };
+  const appeler = () => {
+    if (suivi && telephone) lancerEchange(suivi, 'APPEL', telephone.replace(/\s/g, ''));
+  };
   // Au doigt (tablette, téléphone) : vrais boutons, faciles à toucher sur le terrain.
   const cls =
     'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:justify-center pointer-coarse:gap-1.5 pointer-coarse:rounded-md pointer-coarse:px-3 pointer-coarse:text-sm pointer-coarse:text-foreground';
@@ -659,12 +942,19 @@ export function LiensContact({ telephone, email, compact }: { telephone?: string
   return (
     <span className="inline-flex flex-wrap gap-1">
       {telephone && (
-        <a href={`tel:${telephone.replace(/\s/g, '')}`} className={cls} title={`Appeler le ${telephone}`}>
+        <a href={`tel:${telephone.replace(/\s/g, '')}`} onClick={appeler} className={cls} title={`Appeler le ${telephone}`}>
           <Phone className={ico} /> {compact ? '' : telephone}
         </a>
       )}
       {wa && (
-        <a href={`https://wa.me/${wa}`} target="_blank" rel="noreferrer" className={cls} title="Écrire sur WhatsApp">
+        <a
+          href={lienWa}
+          target={appareil === 'ordinateur' ? '_blank' : undefined}
+          rel="noreferrer"
+          onClick={ouvrirWhatsApp}
+          className={cls}
+          title="Écrire sur WhatsApp"
+        >
           <MessageCircle className={cn(ico, 'text-emerald-600')} /> {compact ? '' : 'WhatsApp'}
         </a>
       )}
@@ -762,7 +1052,12 @@ export function CarteActivite({
                 {a.contact.fonction ? ` (${a.contact.fonction})` : ''}
               </span>
             )}
-            <LiensContact telephone={a.contact?.telephone ?? a.client.telephone} email={a.contact?.email} compact={!a.contact} />
+            <LiensContact
+              telephone={a.contact?.telephone ?? a.client.telephone}
+              email={a.contact?.email}
+              compact={!a.contact}
+              suivi={{ clientId: a.client.id, clientNom: a.client.nom, contactId: a.contact?.id, contactNom: a.contact?.nom, activiteId: a.id }}
+            />
           </div>
         )}
         {a.compteRendu && <p className="line-clamp-2 whitespace-pre-line text-xs text-muted-foreground">{a.compteRendu}</p>}

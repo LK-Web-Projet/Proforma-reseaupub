@@ -16,6 +16,7 @@ import {
   COULEURS_ACTIVITE,
   ICONES_ACTIVITE,
   LiensContact,
+  PreuveEchange,
   proposerDiscussion,
   useEquipe,
   type Activite,
@@ -25,6 +26,7 @@ import {
 } from "@/components/crm/Activites";
 import { ChoixClient, type ClientTrouve } from "@/components/crm/ChoixClient";
 import { ProspectRapideDialog } from "@/components/crm/ProspectRapide";
+import { useApresEchangeNote } from "@/lib/crmEchangeEnCours";
 import { LIBELLES_RESULTAT, LIBELLES_STATUT_ACTIVITE, LIBELLES_TYPE_ACTIVITE, TYPES_ACTIVITE, type TypeActivite } from "@/lib/crmActivites";
 
 type Vue = "jour" | "semaine" | "mois";
@@ -126,6 +128,7 @@ export default function AgendaPage() {
   useEffect(() => {
     void charger();
   }, [charger]);
+  useApresEchangeNote(charger);
 
   const visibles = useMemo(() => activites.filter((a) => types.length === 0 || types.includes(a.type)), [activites, types]);
   const duJour = (j: Date) => visibles.filter((a) => memeJour(new Date(a.dateDebut), j));
@@ -508,10 +511,20 @@ export default function AgendaPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <UserRound className="h-4 w-4 text-muted-foreground" /> {ouverte.contact.nom}
                     {ouverte.contact.fonction && <span className="text-muted-foreground">— {ouverte.contact.fonction}</span>}
-                    <LiensContact telephone={ouverte.contact.telephone} email={ouverte.contact.email} compact />
+                    <LiensContact
+                      telephone={ouverte.contact.telephone}
+                      email={ouverte.contact.email}
+                      compact
+                      suivi={{ clientId: ouverte.client.id, clientNom: ouverte.client.nom, contactId: ouverte.contact.id, contactNom: ouverte.contact.nom, activiteId: ouverte.statut === "PLANIFIEE" ? ouverte.id : null }}
+                    />
                   </div>
                 )}
-                {!ouverte.contact && ouverte.client.telephone && <LiensContact telephone={ouverte.client.telephone} />}
+                {!ouverte.contact && ouverte.client.telephone && (
+                  <LiensContact
+                    telephone={ouverte.client.telephone}
+                    suivi={{ clientId: ouverte.client.id, clientNom: ouverte.client.nom, activiteId: ouverte.statut === "PLANIFIEE" ? ouverte.id : null }}
+                  />
+                )}
                 {ouverte.assigne && <p className="text-muted-foreground">Confiée à {ouverte.assigne.nom}</p>}
                 {ouverte.invoice && (
                   <p>
@@ -523,6 +536,7 @@ export default function AgendaPage() {
                 )}
                 {ouverte.resultat && <p>Résultat : {LIBELLES_RESULTAT[ouverte.resultat]}</p>}
                 {ouverte.compteRendu && <p className="whitespace-pre-line rounded bg-slate-50 p-2 text-slate-700">{ouverte.compteRendu}</p>}
+                <PreuveEchange activite={ouverte} />
               </DialogBody>
               <DialogFooter className="flex-wrap gap-2">
                 <Button asChild variant="ghost">

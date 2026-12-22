@@ -78,8 +78,14 @@ describe("Activités — saisie", () => {
 type Ligne = Record<string, unknown> & { id: string };
 
 /** Fausse base : un client, ses contacts, ses proformas, des comptes, les activités enregistrées. */
-function fausseBase(init: { statutClient?: string; contacts?: { id: string; clientId: string }[]; actifs?: string[] } = {}) {
+type Ouverture = { id: string; clientId: string; userId: string; canal: string; createdAt: Date; activiteId: string | null };
+type FiltreOuverture = { id?: string; clientId: string; userId: string; activiteId: null; canal?: string; createdAt?: { gte: Date; lte: Date } };
+
+function fausseBase(
+  init: { statutClient?: string; contacts?: { id: string; clientId: string }[]; actifs?: string[]; ouvertures?: Ouverture[] } = {}
+) {
   const activites: Ligne[] = [];
+  const ouvertures = init.ouvertures ?? [];
   let n = 0;
   const lire = (a: Ligne) => ({ ...a, contact: a.contactId ? { id: a.contactId } : null, invoice: a.invoiceId ? { id: a.invoiceId } : null });
   const db = {
@@ -89,6 +95,22 @@ function fausseBase(init: { statutClient?: string; contacts?: { id: string; clie
         (init.contacts ?? []).find((c) => c.id === where.id && c.clientId === where.clientId) ?? null,
     },
     invoice: { findFirst: async () => null },
+    ouvertureContact: {
+      findFirst: async ({ where: w }: { where: FiltreOuverture }) =>
+        ouvertures
+          .filter(
+            (o) =>
+              (!w.id || o.id === w.id) &&
+              o.clientId === w.clientId &&
+              o.userId === w.userId &&
+              o.activiteId === null &&
+              (!w.canal || o.canal === w.canal) &&
+              (!w.createdAt || (o.createdAt >= w.createdAt.gte && o.createdAt <= w.createdAt.lte))
+          )
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0] ?? null,
+      update: async ({ where, data }: { where: { id: string }; data: { activiteId: string } }) =>
+        Object.assign(ouvertures.find((o) => o.id === where.id)!, data),
+    },
     user: { findUnique: async ({ where }: { where: { id: string } }) => ({ active: (init.actifs ?? ["u1", "u2"]).includes(where.id) }) },
     activiteCommerciale: {
       create: async ({ data }: { data: Record<string, unknown> }) => {
@@ -97,6 +119,7 @@ function fausseBase(init: { statutClient?: string; contacts?: { id: string; clie
         return lire(a);
       },
       findUnique: async ({ where }: { where: { id: string } }) => activites.find((a) => a.id === where.id) ?? null,
+      findUniqueOrThrow: async ({ where }: { where: { id: string } }) => lire(activites.find((a) => a.id === where.id)!),
       update: async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
         const a = activites.find((x) => x.id === where.id)!;
         Object.assign(a, data);
@@ -104,7 +127,7 @@ function fausseBase(init: { statutClient?: string; contacts?: { id: string; clie
       },
     },
   };
-  return { db: db as unknown as Prisma.TransactionClient, activites };
+  return { db: db as unknown as Prisma.TransactionClient, activites, ouvertures };
 }
 
 describe("Activités — enregistrement (serveur)", () => {
@@ -181,6 +204,52 @@ describe("Activités — enregistrement (serveur)", () => {
 
     // Faite : ne se décale plus.
     await assert.rejects(modifierActivite(b.db, activite.id, schemaModifActivite.parse({ dateDebut: "2026-12-24T09:00:00Z" }), auteur), RefusActivite);
+  });
+});
+
+describe("Activités — trace de WhatsApp ou de l'appel lancé depuis l'application (serveur)", () => {
+  const ilYa = (heures: number) => new Date(Date.now() - heures * 3_600_000);
+  const ouverture = (id: string, canal: string, heures: number, autre: Partial<Ouverture> = {}): Ouverture => ({
+    id,
+    clientId: "c1",
+    userId: "u1",
+    canal,
+    createdAt: ilYa(heures),
+    activiteId: null,
+    ...autre,
+  });
+
+  it("l'échange WhatsApp noté ensuite reprend tout seul la trace la plus récente (même commercial, même client)", async () => {
+    const b = fausseBase({ ouvertures: [ouverture("o1", "WHATSAPP", 3), ouverture("o2", "WHATSAPP", 1), ouverture("o3", "APPEL", 0.5)] });
+    await creerActivite(b.db, "c1", schemaNouvelleActivite.parse({ type: "WHATSAPP", statut: "FAITE" }), auteur);
+    assert.equal(b.ouvertures.find((o) => o.id === "o2")!.activiteId, "a1");
+    assert.equal(b.ouvertures.find((o) => o.id === "o1")!.activiteId, null);
+    assert.equal(b.ouvertures.find((o) => o.id === "o3")!.activiteId, null, "un appel n'est pas un échange WhatsApp");
+  });
+
+  it("pas de rattachement : trace de plus de 12 h, d'un autre commercial, d'un autre client, ou activité seulement prévue", async () => {
+    const b = fausseBase({
+      ouvertures: [ouverture("vieux", "WHATSAPP", 13), ouverture("collegue", "WHATSAPP", 1, { userId: "u2" }), ouverture("ailleurs", "WHATSAPP", 1, { clientId: "c2" })],
+    });
+    await creerActivite(b.db, "c1", schemaNouvelleActivite.parse({ type: "WHATSAPP", statut: "FAITE" }), auteur);
+    await creerActivite(b.db, "c1", schemaNouvelleActivite.parse({ type: "WHATSAPP", statut: "PLANIFIEE", dateDebut: "2026-12-30T09:00:00Z" }), auteur);
+    assert.ok(b.ouvertures.every((o) => o.activiteId === null));
+  });
+
+  it("une trace donnée par l'écran est rattachée même d'un autre canal (relance faite par WhatsApp), une seule fois", async () => {
+    const b = fausseBase({ ouvertures: [ouverture("o1", "WHATSAPP", 2)] });
+    const { activite } = await creerActivite(b.db, "c1", schemaNouvelleActivite.parse({ type: "RELANCE", statut: "PLANIFIEE", dateDebut: "2026-12-23T09:00:00Z" }), auteur);
+    await modifierActivite(b.db, activite.id, schemaModifActivite.parse({ statut: "FAITE", ouvertureId: "o1" }), auteur);
+    assert.equal(b.ouvertures[0].activiteId, activite.id);
+    // Déjà rattachée : un second échange ne la reprend pas.
+    await creerActivite(b.db, "c1", schemaNouvelleActivite.parse({ type: "WHATSAPP", statut: "FAITE", ouvertureId: "o1" }), auteur);
+    assert.equal(b.ouvertures[0].activiteId, activite.id);
+  });
+
+  it("une note ne prend jamais de trace", async () => {
+    const b = fausseBase({ ouvertures: [ouverture("o1", "WHATSAPP", 1)] });
+    await creerActivite(b.db, "c1", schemaNouvelleActivite.parse({ type: "NOTE", compteRendu: "RAS", ouvertureId: "o1" }), auteur);
+    assert.equal(b.ouvertures[0].activiteId, null);
   });
 });
 
