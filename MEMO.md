@@ -101,3 +101,4 @@ Des scripts sont disponibles pour des tâches de maintenance. Ils sont exécutab
 | `resynccashjour.ts` | **(Hypothèse)** Ce script recalcule le champ `solde` pour chaque opération du `CashJournal` en s'assurant que la séquence est correcte. |
 
 Ce mémo doit être maintenu à jour à mesure que le projet évolue.
+#redeploy
