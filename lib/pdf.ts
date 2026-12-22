@@ -1,8 +1,11 @@
 import { PDFDocument, rgb, StandardFonts, PDFFont, PDFPage } from "pdf-lib";
-import { Invoice, InvoiceProduit, Client, Devise } from "@prisma/client";
+import { Invoice, InvoiceProduit, Client, Devise, EcheanceProforma } from "@prisma/client";
+import { calculerEcheancier, echeancierParDefaut, lireEcheancier, texteEcheancierPdf } from "@/lib/echeancier";
 import * as fs from "fs";
 import * as path from "path";
 import writtenNumber from "written-number";
+import { libelleJour, validiteEffective } from "@/lib/validiteProforma";
+import { numeroAvecVersion } from "@/lib/proformaVersion";
 
 // Type local pour éviter les dépendances de cache du client Prisma généré
 type EntrepriseConfig = {
@@ -25,6 +28,8 @@ export type InvoiceWithDetails = Invoice & {
   client: Client | null;
   produits: InvoiceProduit[];
   devise: Devise;
+  // Échéancier de paiement ; à défaut, celui qui découle du pourcentage d'acompte.
+  echeances?: Pick<EcheanceProforma, "libelle" | "pourcentage" | "type" | "jours" | "dateFixe" | "ordre">[];
 };
 
 const colorPrimary = rgb(0.937, 0.043, 0.325); // #ef0b53
@@ -130,7 +135,9 @@ function drawLabeledParagraph(
 
 export async function generateInvoicePdf(
   facture: InvoiceWithDetails,
-  entreprise: EntrepriseConfig
+  entreprise: EntrepriseConfig,
+  // Mention en rouge sous les dates (ex. « Ancienne version, remplacée le … » pour un PDF d'archive).
+  options: { mention?: string } = {}
 ): Promise<Uint8Array> {
   const pdfDoc = await PDFDocument.create();
   let page = pdfDoc.addPage([600, 800]);
@@ -157,7 +164,7 @@ export async function generateInvoicePdf(
   y.value -= 40;
 
   // Infos facture
-  drawText(page, font, `Facture n° ${facture.numero ?? "001"}`, 300, y.value);
+  drawText(page, font, `Facture n° ${numeroAvecVersion(facture.numero ?? "001", facture.version)}`, 300, y.value);
   y.value -= 15;
   const objetText = `Objet : ${facture.objet ?? "Objet"}`;
   const objetFontSize = 10; // Smaller font size
@@ -178,7 +185,13 @@ export async function generateInvoicePdf(
     300,
     y.value
   );
-  y.value -= 50;
+  y.value -= 14;
+  drawText(page, font, `Valable jusqu'au : ${libelleJour(validiteEffective(facture))}`, 300, y.value);
+  if (options.mention) {
+    y.value -= 14;
+    drawText(page, boldFont, options.mention, 300, y.value, 10, 'left', colorPrimary);
+  }
+  y.value -= 36;
 
   // Ligne de séparation
   page.drawLine({
@@ -193,12 +206,21 @@ export async function generateInvoicePdf(
   drawText(page, boldFont, `Facturé à : ${facture.client?.nom ?? "Nom Client"}`, pageMargin, y.value);
   y.value -= 15;
 
-  drawText(page, font, `Adresse : ${facture.client?.adresse ?? "Adresse Client"}`, pageMargin, y.value);
-  y.value -= 15;
-  drawText(page, font, `Email : ${facture.client?.email ?? "destinataire@mail.com"}`, pageMargin, y.value);
-  y.value -= 15;
-  drawText(page, font, `Téléphone : ${facture.client?.telephone ?? "+229 01 XX XX XX XX"}`, pageMargin, y.value);
-  y.value -= 25;
+  // Seules les informations connues du client sont imprimées (la fiche client n'exige que le nom).
+  const c = facture.client;
+  const identifiants = [c?.ifu ? `IFU : ${c.ifu}` : null, c?.rccm ? `RCCM : ${c.rccm}` : null].filter(Boolean).join("   ");
+  const adresse = [c?.adresse, c?.ville && !c.adresse?.toLowerCase().includes(c.ville.toLowerCase()) ? c.ville : null].filter(Boolean).join(", ");
+  for (const ligne of [
+    identifiants || null,
+    adresse ? `Adresse : ${adresse}` : null,
+    c?.email ? `Email : ${c.email}` : null,
+    c?.telephone ? `Téléphone : ${c.telephone}` : null,
+  ]) {
+    if (!ligne) continue;
+    drawText(page, font, ligne, pageMargin, y.value);
+    y.value -= 15;
+  }
+  y.value -= 10;
 
   // Tableau des produits
   const headers = ["Désignation", "Qte", "Durée", "Prix unitaire HT", "Montant HT"];
@@ -296,17 +318,16 @@ export async function generateInvoicePdf(
   }
   y.value -= 25; // space after the block
   
-  if (facture.paymentConditionPercentage && facture.paymentConditionPercentage > 0) {
+  // Conditions de paiement : tirées de l'échéancier (tranches, échéances et montants).
+  const echeancierPdf = facture.echeances?.length ? lireEcheancier(facture.echeances) : echeancierParDefaut(facture.paymentConditionPercentage);
+  const tranchesPdf = calculerEcheancier(echeancierPdf, { totalTTC, resteAPayer: totalTTC, statut: "Brouillon" });
+  {
     y.value -= 20;
 
-    const pct = facture.paymentConditionPercentage;
-    const isFullUpfront = pct >= 100;
-    const acompteAmount = Math.round(totalTTC * pct / 100);
-    const soldeAmount = totalTTC - acompteAmount;
-
+    const isFullUpfront = tranchesPdf.length === 1 && tranchesPdf[0].type === "COMMANDE";
     const paiementRest = isFullUpfront
-      ? `Règlement intégral (100 % à la commande, soit ${formatNumber(acompteAmount)} ${facture.devise}). Aucun démarrage de fabrication, réservation ou déploiement terrain sans encaissement préalable.`
-      : `Acompte de ${pct} % à la commande, soit ${formatNumber(acompteAmount)} ${facture.devise} (condition obligatoire de démarrage) — Solde de ${100 - pct} % sur rapport d'exécution, soit ${formatNumber(soldeAmount)} ${facture.devise} (sauf dispositions spécifiques prévues au contrat cadre historique).`;
+      ? `Règlement intégral (100 % à la commande, soit ${formatNumber(tranchesPdf[0].montant)} ${facture.devise}). Aucun démarrage de fabrication, réservation ou déploiement terrain sans encaissement préalable.`
+      : `${texteEcheancierPdf(tranchesPdf, facture.devise, formatNumber).slice(0, -1)} (sauf dispositions spécifiques prévues au contrat cadre historique).`;
 
     const validationsRest = isFullUpfront
       ? "Éléments techniques et visuels à valider au moins 3 jours ouvrés avant l'opération."

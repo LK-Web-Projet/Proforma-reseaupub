@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { auth } from '@clerk/nextjs/server';
 import prisma from '@/lib/prisma';
+import { normaliserIfu } from '@/lib/ficheClient';
+import { differencesFiche, journaliserFicheFournisseur, SELECT_FICHE_FOURNISSEUR } from '@/lib/ficheFournisseurHistorique';
 import { safeCreatedById, requireAnyPage, requirePermission } from '@/lib/authz';
 import { etatEcheance } from '@/lib/retardPaiement';
 import { getDelaisPaiement } from '@/lib/retardPaiementServeur';
@@ -23,6 +25,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
           include: { createdBy: { select: { nom: true } } },
         },
         departement: { select: { id: true, nom: true, code: true, actif: true } },
+        ficheHistorique: { orderBy: { createdAt: 'desc' }, take: 200 },
         departementHistorique: {
           orderBy: [{ dateEffet: 'desc' }, { createdAt: 'desc' }],
           include: {
@@ -71,12 +74,18 @@ export async function PUT(req: Request,{ params }: { params: Promise<{ id: strin
   try {
     const body = await req.json();
     const { nom, prenom, entreprise, contact, domaineActivite, adresse, email, typeFournisseur, dateDebutContrat, dateFinContrat } = body;
+    // IFU : modifié seulement s'il est envoyé (les autres écrans ne le connaissent pas).
+    const ifuEnvoye = Object.prototype.hasOwnProperty.call(body, 'ifu');
+    const ifu = normaliserIfu(typeof body.ifu === 'string' ? body.ifu : null);
+    if (ifu && !/^[A-Z0-9]{5,20}$/.test(ifu)) {
+      return NextResponse.json({ message: 'IFU : uniquement des chiffres et des lettres (13 chiffres au Bénin).' }, { status: 400 });
+    }
 
     // Passage au type « Fournisseur » : il ne peut plus être rattaché à un département — il en est
     // retiré, avec une ligne d'historique.
-    const avant = await prisma.fournisseur.findUnique({ where: { id }, select: { departementId: true, posteDepartement: true } });
+    const avant = await prisma.fournisseur.findUnique({ where: { id }, select: { departementId: true, posteDepartement: true, ...SELECT_FICHE_FOURNISSEUR } });
     const retirerDepartement = !!avant?.departementId && !peutAvoirDepartement(typeFournisseur?.trim() || null);
-    const auteur = retirerDepartement ? await prisma.user.findUnique({ where: { id: droitsAcces.userId }, select: { nom: true } }) : null;
+    const auteur = await prisma.user.findUnique({ where: { id: droitsAcces.userId }, select: { nom: true } });
 
     const updatedFournisseur = await prisma.fournisseur.update({
       where: { id },
@@ -109,8 +118,18 @@ export async function PUT(req: Request,{ params }: { params: Promise<{ id: strin
         typeFournisseur: typeFournisseur?.trim() || null,
         dateDebutContrat: dateDebutContrat ? new Date(dateDebutContrat) : null,
         dateFinContrat: dateFinContrat ? new Date(dateFinContrat) : null,
+        ...(ifuEnvoye ? { ifu } : {}),
       },
     });
+
+    // Historique de la fiche : un champ modifié par ligne (ancienne → nouvelle valeur).
+    if (avant) {
+      await journaliserFicheFournisseur(prisma, id, differencesFiche(avant, updatedFournisseur), {
+        source: 'SAISIE',
+        auteurEmail: droitsAcces.email,
+        auteurNom: auteur?.nom ?? null,
+      }).catch((e) => console.error('[API] historique de la fiche prestataire :', e));
+    }
 
     console.log(`[API] Successfully updated fournisseur: ${id}`);
     return NextResponse.json(updatedFournisseur);
@@ -121,7 +140,8 @@ export async function PUT(req: Request,{ params }: { params: Promise<{ id: strin
       return NextResponse.json({ message: 'Prestataire non trouvé' }, { status: 404 });
     }
     if (err.code === 'P2002') { // Unique constraint violation
-      return NextResponse.json({ message: `Un prestataire avec cet email ou nom d'entreprise existe déjà.` }, { status: 409 });
+      const champ = JSON.stringify((error as { meta?: unknown }).meta ?? '');
+      return NextResponse.json({ message: champ.includes('ifu') ? `Un prestataire avec cet IFU existe déjà.` : `Un prestataire avec cet email ou nom d'entreprise existe déjà.` }, { status: 409 });
     }
     return NextResponse.json({ message: 'Erreur interne du serveur' }, { status: 500 });
   }

@@ -18,6 +18,7 @@ import { useDroits } from '@/components/DroitsProvider';
 import { CampagneProformaDialog, type ProformaPourCampagne } from '@/components/proforma/CampagneProformaDialog';
 import { enregistrerCampagneProforma } from '@/components/proforma/NomCampagne';
 import type { CampagneDeProforma } from '@/lib/campagneProforma';
+import { verrouProforma } from '@/lib/proformaVerrou';
 
 /** Statuts depuis lesquels une proforma peut être validée depuis la liste. */
 const STATUTS_VALIDABLES = ['Brouillon', 'Envoyer'];
@@ -39,9 +40,9 @@ const STATUTS_CAMPAGNE = ['Valider', 'Payer', 'Solde'];
  */
 export function raisonNonModifiable(f: ProformaPourActions, peut: (cle: string) => boolean): string | null {
   if (!['proforma.modifier', 'proforma.changerStatut', 'proforma.valider', 'proforma.annuler'].some(peut)) return 'droit manquant';
-  if (['Payer', 'Solde'].includes(f.statut)) return 'paiement en cours';
-  if (f.documents?.some((d) => d.type === 'BON_COMMANDE' || d.type === 'FACTURE_NORMALISEE')) return 'bon ou facture joint';
-  return null;
+  if (!verrouProforma(f)) return null;
+  if (['Payer', 'Solde'].includes(f.statut)) return 'paiement reçu';
+  return f.statut === 'Annuler' || f.statut === 'Archiver' ? 'annulée ou archivée' : 'bon ou facture joint';
 }
 
 /**

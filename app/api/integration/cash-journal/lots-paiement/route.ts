@@ -4,9 +4,10 @@ import { Prisma } from "@prisma/client";
 import { codeMoyenSchema } from "@/lib/moyensPaiement";
 import prisma from "@/lib/prisma";
 import { verifyIntegrationKey } from "@/lib/integrationAuth";
-import { isSoldeInsuffisantError } from "@/lib/cashJournal";
+import { isErreurCaisse } from "@/lib/cashJournal";
 import { DepenseError } from "@/lib/depenses/enregistrerDepense";
 import { enregistrerLotPaiement } from "@/lib/depenses/enregistrerLotPaiement";
+import { categorieCampTrackSchema } from "@/lib/depenses/paiementCampTrack";
 
 /**
  * POST /api/integration/cash-journal/lots-paiement — contrat utilisé par CampTrack (branche
@@ -41,6 +42,8 @@ const lotSchema = z.object({
   modePaiement: codeMoyenSchema.default("MOBILE_MONEY"),
   datePaiement: z.string().optional(),
   montantTotal: z.number().positive("Le montant total doit être supérieur à 0."),
+  // Catégorie de la sortie de caisse (« PRESTATION » envoyé par CampTrack) ; absente = Prestation.
+  categorie: categorieCampTrackSchema,
   lignes: z.array(ligneSchema).min(1, "Le lot doit contenir au moins une ligne.").max(1000, "1 000 lignes au maximum par lot."),
 });
 
@@ -111,6 +114,7 @@ export async function POST(request: NextRequest) {
           dateDepense,
           ligneBudgetId: lot.ligneBudgetId,
           comptableEmail: lot.comptableEmail,
+          categorie: lot.categorie,
           // Détail conservé au format affiché par Finance (numéro de ligne + numéro Mobile Money).
           lignes: lot.lignes.map((l, i) => ({
             numero: i + 1,
@@ -146,7 +150,7 @@ export async function POST(request: NextRequest) {
       const deja = await reponseDeja(lot.reference);
       if (deja) return deja;
     }
-    if (error instanceof DepenseError || isSoldeInsuffisantError(error)) {
+    if (error instanceof DepenseError || isErreurCaisse(error)) {
       return NextResponse.json({ error: (error as Error).message }, { status: 400 });
     }
     console.error("Erreur API intégration - lot de paiement CampTrack:", error);

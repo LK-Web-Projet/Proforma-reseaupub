@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { verifyIntegrationKey } from "@/lib/integrationAuth";
-import { isSoldeInsuffisantError, recordCashMovement } from "@/lib/cashJournal";
+import { isErreurCaisse, recordCashMovement } from "@/lib/cashJournal";
 import { budgetsDeLaProforma, DepenseError, enregistrerDepense } from "@/lib/depenses/enregistrerDepense";
 import {
+  categorieCampTrack,
+  categorieCampTrackSchema,
   ConflitPaiementCampTrack,
   memoriserPaiementCampTrack,
   paiementCampTrackExistant,
@@ -30,6 +32,9 @@ const depenseSchema = z.object({
   // CampTrack les envoie toujours ; ils ne servent qu'avec une ligne (l'email y est alors obligatoire).
   comptableEmail: z.string().optional(),
   modePaiement: codeMoyenSchema.default("MOBILE_MONEY"),
+  // Catégorie de la sortie de caisse (« PRESTATION » envoyé par CampTrack) ; absente = Prestation.
+  // Hors de la comparaison anti-doublon : un nouvel essai ne devient pas « données différentes ».
+  categorie: categorieCampTrackSchema,
   // Référence unique du paiement, la même à chaque nouvel essai : protège du double paiement.
   referencePaiement: z
     .string()
@@ -123,7 +128,7 @@ export async function POST(request: NextRequest) {
 /** Refus « métier » (message pour l'utilisateur) ; null pour un conflit de référence ou une panne. */
 function refusDe(error: unknown): { message: string; status: 400 | 404 } | null {
   if (error instanceof RefusPaiementCampTrack) return { message: error.message, status: error.status };
-  if (error instanceof DepenseError || isSoldeInsuffisantError(error)) return { message: (error as Error).message, status: 400 };
+  if (error instanceof DepenseError || isErreurCaisse(error)) return { message: (error as Error).message, status: 400 };
   return null;
 }
 
@@ -144,6 +149,7 @@ function reponseErreur(error: unknown, avecReference: boolean) {
 async function enregistrerPaiement(tx: Prisma.TransactionClient, donnees: z.infer<typeof depenseSchema>) {
   const { cashRegisterId, montant, libelle, date_operation, proformaId, ligneBudgetId, comptableEmail, modePaiement } = donnees;
   const dateOperation = date_operation ? new Date(date_operation) : new Date();
+  const categorie = categorieCampTrack(donnees.categorie);
 
   const cashRegister = await tx.cashRegister.findUnique({ where: { id: cashRegisterId } });
   if (!cashRegister || !cashRegister.view) throw new RefusPaiementCampTrack("Caisse introuvable ou indisponible.", 404);
@@ -163,6 +169,7 @@ async function enregistrerPaiement(tx: Prisma.TransactionClient, donnees: z.infe
       montant,
       libelle,
       date_operation: dateOperation,
+      categorie,
     });
     return { cashJournalEntry, budgetDepenseId: null, aRattacher: false };
   }
@@ -192,6 +199,7 @@ async function enregistrerPaiement(tx: Prisma.TransactionClient, donnees: z.infe
       invoiceId: invoice.id,
       justifieAilleurs: true,
       libelle: enrichedLibelle,
+      categorie,
     });
     return { paiement: d.paiement, cashJournalEntry: d.cashJournalEntry, budgetDepenseId: d.budgetDepense?.id ?? null, aRattacher: false };
   }
@@ -207,6 +215,7 @@ async function enregistrerPaiement(tx: Prisma.TransactionClient, donnees: z.infe
     reference: enrichedLibelle,
     date_operation: dateOperation,
     auteur: { nom: "CampTrack" },
+    categorie,
   });
   const aRattacher = (await budgetsDeLaProforma(tx, invoice.id)).length > 0;
   if (aRattacher) {

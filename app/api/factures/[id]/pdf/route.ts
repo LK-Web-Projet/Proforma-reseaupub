@@ -1,8 +1,10 @@
+import { numeroAvecVersion } from "@/lib/proformaVersion";
 import { refusHorsPortee } from "@/lib/proformaPortee";
 import { requirePermission } from "@/lib/authz";
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma"; // Assurez-vous que le chemin vers votre instance Prisma est correct
-import { generateInvoicePdf } from "@/lib/pdf"; // Importation de la fonction de génération de PDF
+import { generateInvoicePdf } from "@/lib/pdf";
+import { remiseBloquante } from "@/lib/remiseProforma"; // Importation de la fonction de génération de PDF
 
 // GET /api/factures/[id]
 // Cette fonction gère les requêtes GET pour récupérer une facture spécifique par son ID
@@ -21,7 +23,7 @@ export async function GET(
     if (horsPortee) return horsPortee;
     const facture = await prisma.invoice.findUnique({
       where: { id }, // Utilise l'ID extrait des paramètres de la route pour la recherche
-      include: { client: true, produits: true },
+      include: { client: true, produits: true, echeances: { orderBy: { ordre: "asc" } } },
     });
 
     // Si aucune facture n'est trouvée avec l'ID donné
@@ -38,7 +40,10 @@ export async function GET(
     const entreprise = await getEntrepriseConfig();
 
     // Génère le PDF de la facture en utilisant la fonction importée
-    const pdfBytes = await generateInvoicePdf(facture, entreprise);
+    // Remise en attente d'accord (ou refusée) : le PDF est un projet, pas une offre à transmettre.
+    const pdfBytes = await generateInvoicePdf(facture, entreprise, {
+      mention: remiseBloquante(facture.remiseAccord) ? "PROJET — remise en attente d'accord" : undefined,
+    });
 
     // Renvoie le PDF sous forme de réponse avec les en-têtes appropriés
     return new NextResponse(Buffer.from(pdfBytes), {
@@ -46,7 +51,7 @@ export async function GET(
       headers: {
         "Content-Type": "application/pdf", // Indique que le contenu est un PDF
         // Définit le nom du fichier pour le téléchargement ou l'affichage en ligne
-        "Content-Disposition": `inline; filename="facture-${facture.numero}-${facture.objet}-${facture.client.nom}.pdf"`,
+        "Content-Disposition": `inline; filename="facture-${numeroAvecVersion(facture.numero, facture.version)}-${facture.objet}-${facture.client.nom}.pdf"`,
       },
     });
   } catch (error) {

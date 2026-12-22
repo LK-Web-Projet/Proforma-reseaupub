@@ -4,9 +4,10 @@ import { Prisma } from "@prisma/client";
 import { codeMoyenSchema } from "@/lib/moyensPaiement";
 import prisma from "@/lib/prisma";
 import { verifyIntegrationKey } from "@/lib/integrationAuth";
-import { isSoldeInsuffisantError } from "@/lib/cashJournal";
+import { isErreurCaisse } from "@/lib/cashJournal";
 import { DepenseError } from "@/lib/depenses/enregistrerDepense";
 import { enregistrerLotPaiement } from "@/lib/depenses/enregistrerLotPaiement";
+import { categorieCampTrackSchema } from "@/lib/depenses/paiementCampTrack";
 
 /**
  * Contrat défini côté CampTrack (docs/INTEGRATION_FINANCE_PAIEMENTS_GROUPES.md, fonction
@@ -40,6 +41,8 @@ const lotSchema = z.object({
   ligneBudgetId: z.string().optional(),
   comptableEmail: z.string().email("comptableEmail invalide.").optional(),
   modePaiement: codeMoyenSchema.default("MOBILE_MONEY"),
+  // Catégorie de la sortie de caisse ; absente = Prestation.
+  categorie: categorieCampTrackSchema,
   datePaiement: z.string().optional(),
 });
 
@@ -97,6 +100,7 @@ export async function POST(request: NextRequest) {
           dateDepense,
           ligneBudgetId: lot.ligneBudgetId,
           comptableEmail: lot.comptableEmail,
+          categorie: lot.categorie,
           lignes: lot.lignes,
         }),
       { timeout: 30000 }
@@ -116,7 +120,7 @@ export async function POST(request: NextRequest) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
       return NextResponse.json({ error: `Le lot ${lot.reference} est déjà enregistré dans Finance.` }, { status: 409 });
     }
-    if (error instanceof DepenseError || isSoldeInsuffisantError(error)) {
+    if (error instanceof DepenseError || isErreurCaisse(error)) {
       return NextResponse.json({ error: (error as Error).message }, { status: 400 });
     }
     console.error("Erreur API intégration - dépense groupée:", error);

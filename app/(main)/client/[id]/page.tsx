@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, FormEvent, useMemo, useCallback } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,12 +18,22 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { ReleveCompteButton } from "@/components/ReleveCompteButton";
 import { 
     Search, FileText, CheckCircle2, Wallet, 
     CheckSquare, AlertCircle, Archive, 
     Mail, Phone, MapPin, Edit3, X, Save,
-    TrendingUp, Clock, Ban, LucideIcon
+    TrendingUp, Clock, Ban, LucideIcon, CalendarClock, Building2, StickyNote
 } from "lucide-react";
+import { FicheClientFormulaire, ficheDepuisClient } from "@/components/client/FicheClientFormulaire";
+import { libelleTypeClient, lireEcheancierHabituel, resumeEcheancier, type FicheClient } from "@/lib/ficheClient";
+import { libelleOrigine, type EtapeClient } from "@/lib/crmEtapes";
+import { ActionsEtape, FilAriane, HistoriqueClient, type EtapeHistorique, type FicheHistorique } from "@/components/client/SuiviCommercial";
+import { ProchainesActions, useActivitesClient } from "@/components/crm/FicheActivites";
+import { ContactsClient, type ContactFiche } from "@/components/crm/ContactsClient";
+import { EtiquettesClient, IndicateursClient, SupprimerClient, TypeAPreciser, type Etiquette } from "@/components/crm/FicheExtras";
+import { FusionDepuisFiche } from "@/components/crm/FusionClients";
+import { useApresEchangeNote } from "@/lib/crmEchangeEnCours";
 
 type Client = {
   id: string;
@@ -31,7 +41,52 @@ type Client = {
   email: string | null;
   telephone: string | null;
   adresse: string | null;
+  type: string | null;
+  ifu: string | null;
+  rccm: string | null;
+  secteur: string | null;
+  ville: string | null;
+  remarques: string | null;
+  echeancierHabituel: unknown;
+  createdAt: string;
+  contacts: ContactFiche[];
+  anciensContacts: ContactFiche[];
+  etiquettes: Etiquette[];
+  // Suivi commercial (GET /api/clients/[id]).
+  statut: EtapeClient;
+  statutDepuis: string;
+  responsableId: string | null;
+  responsable: { id: string; nom: string; prenom: string; actif: boolean } | null;
+  origine: string | null;
+  potentiel: string | number | null;
+  besoin: string | null;
+  motifPerte: string | null;
+  motifPerteDetail: string | null;
+  createdBy: { nom: string } | null;
+  etapesHistorique: EtapeHistorique[];
+  ficheHistorique: FicheHistorique[];
+  crm: {
+    faits: { nbVentes: number; devisEnCours: boolean };
+    seuilFidelisation: number;
+    etapesPermises: EtapeClient[];
+    peutReattribuer: boolean;
+    nbProformas: number;
+    nbActivites: number;
+    peutSupprimer: boolean;
+    peutSupprimerContact: boolean;
+    peutGererEtiquettes: boolean;
+    peutFusionner: boolean;
+  };
 };
+
+function Info({ label, valeur }: { label: string; valeur: string | null | undefined }) {
+  return (
+    <div>
+      <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+      <p className={cn("text-sm", valeur ? "text-slate-800" : "italic text-muted-foreground")}>{valeur || "Non renseigné"}</p>
+    </div>
+  );
+}
 
 type InvoiceProduct = {
     designation: string;
@@ -46,6 +101,7 @@ type Facture = {
   resteAPayer: number;
   devise: string;
   objet: string;
+  dateValidation?: string | null;
   produits: InvoiceProduct[];
 };
 
@@ -114,28 +170,53 @@ const statusConfig: Record<string, { label: string; color: string; icon: LucideI
 export default function ClientDetailPage() {
   const { peut } = useDroits();
   const { id } = useParams();
+  const router = useRouter();
   const [client, setClient] = useState<Client | null>(null);
   const [factures, setFactures] = useState<Facture[]>([]);
   const [loadingClient, setLoadingClient] = useState(true);
   const [loadingFactures, setLoadingFactures] = useState(true);
   const [isEditing, setIsEditing] = useState(false);
+  const [fiche, setFiche] = useState<FicheClient | null>(null);
+  const [erreurFiche, setErreurFiche] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [activeStatusFilter, setActiveStatusFilter] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
+  const [interdit, setInterdit] = useState<string | null>(null);
+  const { activites, recharger: rechargerActivites } = useActivitesClient(typeof id === "string" ? id : null);
 
-  const fetchData = useCallback(async () => {
+  // `silencieux` : relecture après un changement (pas d'écran de chargement).
+  const fetchData = useCallback(async (silencieux = false) => {
     if (!id) return;
-    setLoadingClient(true);
-    setLoadingFactures(true);
+    if (!silencieux) {
+      setLoadingClient(true);
+      setLoadingFactures(true);
+    }
     try {
       const [clientRes, facturesRes] = await Promise.all([
         fetch(`/api/clients/${id}`),
         fetch(`/api/factures?clientId=${id}`)
       ]);
       
+      if (clientRes.status === 403) {
+        // Hors de la portée du commercial : message clair plutôt qu'« introuvable ».
+        const d = await clientRes.json().catch(() => ({}));
+        setInterdit(typeof d.error === "string" ? d.error : "Ce client n'est pas dans votre portée.");
+        setClient(null);
+        return;
+      }
+      if (clientRes.status === 404) {
+        // Fiche fusionnée dans une autre : on y va directement.
+        const d = await clientRes.json().catch(() => ({}));
+        if (typeof d.fusionneeDans === "string") {
+          toast.info(typeof d.error === "string" ? d.error : "Cette fiche a été fusionnée.");
+          router.replace(`/client/${d.fusionneeDans}`);
+          return;
+        }
+      }
       if (!clientRes.ok) throw new Error("Client non trouvé");
       const clientData = await clientRes.json();
       setClient(clientData);
+      setInterdit(null);
 
       if (!facturesRes.ok) throw new Error("Factures non trouvées");
       const facturesData = await facturesRes.json();
@@ -147,26 +228,41 @@ export default function ClientDetailPage() {
       setLoadingClient(false);
       setLoadingFactures(false);
     }
-  }, [id]);
+  }, [id, router]);
 
   useEffect(() => {
     fetchData();
   }, [fetchData]);
 
+  // Échange noté au retour de WhatsApp ou d'un appel : historique et actions à jour.
+  useApresEchangeNote(
+    useCallback(() => {
+      void fetchData(true);
+      void rechargerActivites();
+    }, [fetchData, rechargerActivites])
+  );
+
   const handleUpdate = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!client) return;
+    if (!client || !fiche) return;
 
     setIsSaving(true);
+    setErreurFiche(null);
     try {
       const res = await fetch(`/api/clients/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(client),
+        body: JSON.stringify(fiche),
       });
-      if (!res.ok) throw new Error("La mise à jour a échoué");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErreurFiche(data.error ?? "La mise à jour a échoué.");
+        return;
+      }
       toast.success("Client mis à jour avec succès!");
       setIsEditing(false);
+      // Relire la fiche complète (commercial, historique du suivi).
+      await fetchData(true);
     } catch (error) {
       console.error(error);
       toast.error("Impossible de mettre à jour le client.");
@@ -223,7 +319,8 @@ export default function ClientDetailPage() {
     return (
       <div className="flex flex-col items-center justify-center min-h-[400px] space-y-4 text-center p-10">
           <AlertCircle className="w-12 h-12 text-red-500" />
-          <h2 className="text-xl font-bold italic">Oups ! Client introuvable</h2>
+          <h2 className="text-xl font-bold italic">{interdit ? "Client hors de votre portée" : "Oups ! Client introuvable"}</h2>
+          {interdit && <p className="max-w-md text-sm text-muted-foreground">{interdit}</p>}
           <Button asChild variant="outline">
               <Link href="/client">Retour à la liste</Link>
           </Button>
@@ -231,14 +328,27 @@ export default function ClientDetailPage() {
     );
   }
 
+  const delaiHabituel = lireEcheancierHabituel(client.echeancierHabituel);
+
   return (
     <div className="container mx-auto py-8 space-y-10">
       {/* Header Section */}
       <div className="bg-white rounded-2xl border shadow-sm p-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 relative overflow-hidden">
         <div className="absolute top-0 right-0 w-32 h-32 bg-primary/5 rounded-full -mr-16 -mt-16" />
         <div className="flex flex-col space-y-2 relative">
-            <Badge variant="outline" className="w-fit mb-2 uppercase tracking-widest text-[10px] font-bold">Fiche Client</Badge>
+            <div className="flex flex-wrap items-center gap-2 mb-2">
+              <Badge variant="outline" className="w-fit uppercase tracking-widest text-[10px] font-bold">Fiche Client</Badge>
+              {libelleTypeClient(client.type) && <Badge variant="secondary" className="text-[10px]">{libelleTypeClient(client.type)}</Badge>}
+              {client.secteur && <Badge variant="secondary" className="text-[10px]">{client.secteur}</Badge>}
+            </div>
             <h1 className="text-4xl font-extrabold tracking-tight text-slate-900">{client.nom}</h1>
+            <EtiquettesClient
+              clientId={client.id}
+              etiquettes={client.etiquettes}
+              peutModifier={peut("client.modifier")}
+              peutCreer={client.crm.peutGererEtiquettes}
+              onChange={(etiquettes) => setClient((c) => (c ? { ...c, etiquettes } : c))}
+            />
             <div className="flex flex-wrap gap-4 pt-2">
                 <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
                     <Mail className="w-4 h-4 text-primary" /> {client.email || "Non renseigné"}
@@ -247,13 +357,22 @@ export default function ClientDetailPage() {
                     <Phone className="w-4 h-4 text-primary" /> {client.telephone || "Non renseigné"}
                 </div>
                 <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                    <MapPin className="w-4 h-4 text-primary" /> {client.adresse || "Non renseigné"}
+                    <MapPin className="w-4 h-4 text-primary" /> {[client.adresse, client.ville].filter(Boolean).join(", ") || "Non renseigné"}
                 </div>
             </div>
         </div>
-        <div className="flex gap-2 relative">
+        <div className="flex flex-wrap gap-2 relative">
+            <ReleveCompteButton url={`/api/clients/${client.id}/releve`} />
             {peut("client.modifier") && (
-            <Button onClick={() => setIsEditing(!isEditing)} variant={isEditing ? "destructive" : "outline"} size="sm">
+            <Button
+              onClick={() => {
+                if (!isEditing) setFiche(ficheDepuisClient({ ...client, echeancierHabituel: delaiHabituel }));
+                setErreurFiche(null);
+                setIsEditing(!isEditing);
+              }}
+              variant={isEditing ? "destructive" : "outline"}
+              size="sm"
+            >
                 {isEditing ? <><X className="w-4 h-4 mr-2" /> Annuler</> : <><Edit3 className="w-4 h-4 mr-2" /> Modifier</>}
             </Button>
             )}
@@ -262,41 +381,129 @@ export default function ClientDetailPage() {
                 <Link href={`/facture/new?clientId=${client.id}`}><FileText className="w-4 h-4 mr-2" /> Créer une facture</Link>
             </Button>
             )}
+            {client.crm.peutFusionner && <FusionDepuisFiche mode="bouton" client={client} onFusionne={(r) => (r.clientId === client.id ? void fetchData(true) : router.push(`/client/${r.clientId}`))} />}
+            {client.crm.peutSupprimer && <SupprimerClient clientId={client.id} nom={client.nom} nbActivites={client.crm.nbActivites} />}
         </div>
       </div>
 
-      {isEditing && (
+      {client.crm.peutFusionner && <FusionDepuisFiche mode="alerte" client={client} onFusionne={(r) => (r.clientId === client.id ? void fetchData(true) : router.push(`/client/${r.clientId}`))} />}
+      {!client.type && peut("client.modifier") && <TypeAPreciser clientId={client.id} onFait={() => fetchData(true)} />}
+
+      {/* Suivi commercial : fil d'Ariane, actions d'étape, commercial attitré */}
+      <Card className="shadow-sm">
+        <CardContent className="space-y-4 pt-6">
+          <FilAriane
+            etape={client.statut}
+            depuis={client.statutDepuis}
+            historique={client.etapesHistorique}
+            motifPerte={client.motifPerte}
+            motifPerteDetail={client.motifPerteDetail}
+          />
+          <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+            <div className="grid flex-1 grid-cols-2 gap-4 md:grid-cols-4">
+              <Info
+                label="Commercial attitré"
+                valeur={client.responsable ? `${client.responsable.nom} ${client.responsable.prenom}${client.responsable.actif ? "" : " (inactif)"}` : null}
+              />
+              <Info label="Origine" valeur={libelleOrigine(client.origine)} />
+              <Info label="Potentiel estimé" valeur={client.potentiel !== null && client.potentiel !== "" ? `${formatMoney(Number(client.potentiel), "XOF")} / an` : null} />
+              <Info
+                label="Proformas validées"
+                valeur={`${client.crm.faits.nbVentes}${client.statut === "CLIENT" ? ` (fidélisé à ${client.crm.seuilFidelisation})` : ""}`}
+              />
+              {client.besoin && (
+                <div className="col-span-2 md:col-span-4">
+                  <Info label="Besoin exprimé" valeur={client.besoin} />
+                </div>
+              )}
+            </div>
+            <ActionsEtape clientId={client.id} etape={client.statut} permises={client.crm.etapesPermises} onChange={() => fetchData(true)} />
+          </div>
+        </CardContent>
+      </Card>
+
+      {isEditing && fiche ? (
         <Card className="border-2 border-primary/20 animate-in slide-in-from-top-4 duration-300">
             <CardHeader>
-                <CardTitle className="text-lg">Édition des informations</CardTitle>
-                <CardDescription>Mettez à jour les coordonnées du client.</CardDescription>
+                <CardTitle className="text-lg">Édition de la fiche client</CardTitle>
+                <CardDescription>Les changements s&apos;appliquent aux prochaines proformas de ce client.</CardDescription>
             </CardHeader>
             <CardContent>
                 <form onSubmit={handleUpdate} className="space-y-6">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        <div className="space-y-2">
-                            <label className="text-xs font-bold uppercase text-muted-foreground">Nom / Raison Sociale</label>
-                            <Input value={client.nom} onChange={(e) => setClient({ ...client, nom: e.target.value })} />
-                        </div>
-                        <div className="space-y-2">
-                            <label className="text-xs font-bold uppercase text-muted-foreground">Email Professionnel</label>
-                            <Input type="email" value={client.email ?? ""} onChange={(e) => setClient({ ...client, email: e.target.value })} />
-                        </div>
-                        <div className="space-y-2">
-                            <label className="text-xs font-bold uppercase text-muted-foreground">Téléphone</label>
-                            <Input value={client.telephone ?? ""} onChange={(e) => setClient({ ...client, telephone: e.target.value })} />
-                        </div>
-                        <div className="space-y-2">
-                            <label className="text-xs font-bold uppercase text-muted-foreground">Adresse complète</label>
-                            <Input value={client.adresse ?? ""} onChange={(e) => setClient({ ...client, adresse: e.target.value })} />
-                        </div>
-                    </div>
+                    <FicheClientFormulaire value={fiche} onChange={setFiche} peutChoisirCommercial={client.crm.peutReattribuer || !client.responsableId} />
+                    {erreurFiche && <p className="rounded-md bg-red-50 p-2 text-sm font-medium text-red-700">{erreurFiche}</p>}
                     <div className="flex justify-end pt-4">
                         <Button type="submit" loading={isSaving}><Save className="w-4 h-4 mr-2" /> {isSaving ? "Enregistrement..." : "Enregistrer les modifications"}</Button>
                     </div>
                 </form>
             </CardContent>
         </Card>
+      ) : (
+        <div className="grid items-start gap-4 lg:grid-cols-3">
+          <div className="space-y-4 lg:col-span-2">
+          <Card className="shadow-sm">
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base"><Building2 className="h-4 w-4 text-primary" /> Informations</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
+                <Info label="IFU" valeur={client.ifu} />
+                <Info label="RCCM" valeur={client.rccm} />
+                <Info label="Ville" valeur={client.ville} />
+                <Info label="Type" valeur={libelleTypeClient(client.type)} />
+                <Info label="Secteur" valeur={client.secteur} />
+                <Info
+                  label="Fiche créée"
+                  valeur={
+                    client.createdAt
+                      ? `${new Date(client.createdAt).toLocaleDateString("fr-FR", { month: "long", year: "numeric" })}${client.createdBy ? ` par ${client.createdBy.nom}` : ""}`
+                      : null
+                  }
+                />
+              </div>
+              <div className="rounded-lg border bg-slate-50/60 p-3">
+                <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground"><CalendarClock className="h-3.5 w-3.5" /> Délai de paiement habituel</p>
+                <p className={cn("text-sm", delaiHabituel ? "text-slate-800" : "italic text-muted-foreground")}>
+                  {delaiHabituel ? resumeEcheancier(delaiHabituel) : "Aucun : les proformas partent du modèle standard."}
+                </p>
+              </div>
+              {client.remarques && (
+                <div>
+                  <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground"><StickyNote className="h-3.5 w-3.5" /> Remarques</p>
+                  <p className="whitespace-pre-line text-sm text-slate-800">{client.remarques}</p>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+          <IndicateursClient factures={factures} activites={activites} />
+          <HistoriqueClient etapes={client.etapesHistorique} fiche={client.ficheHistorique} activites={activites} proformas={factures} />
+          </div>
+          <div className="space-y-4 lg:order-none order-first">
+          <ProchainesActions
+            clientId={client.id}
+            clientNom={client.nom}
+            etape={client.statut}
+            activites={activites}
+            contacts={client.contacts}
+            proformas={factures.filter((f) => f.statut === "Brouillon" || f.statut === "Envoyer" || f.statut === "Valider")}
+            peutAgir={peut("client.activites")}
+            peutChangerEtape={client.crm.etapesPermises.includes("DISCUSSION")}
+            onChange={(etapeChangee) => {
+              void rechargerActivites();
+              if (etapeChangee) void fetchData(true);
+            }}
+          />
+          <ContactsClient
+            clientId={client.id}
+            clientNom={client.nom}
+            contacts={client.contacts}
+            anciens={client.anciensContacts}
+            peutModifier={peut("client.modifier")}
+            peutSupprimer={client.crm.peutSupprimerContact}
+            onChange={() => fetchData(true)}
+          />
+          </div>
+        </div>
       )}
 
       {/* Stats Dashboard */}
@@ -403,7 +610,7 @@ export default function ClientDetailPage() {
                                 {formatMoney(facture.resteAPayer, facture.devise)}
                             </TableCell>
                             <TableCell className="text-center pr-6">
-                                <Button asChild variant="ghost" size="sm" className="opacity-0 group-hover:opacity-100 transition-opacity">
+                                <Button asChild variant="ghost" size="sm" className="opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100 transition-opacity">
                                     <Link href={`/facture/${facture.id}`}>
                                         Voir plus
                                     </Link>

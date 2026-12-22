@@ -26,13 +26,14 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import type { InvoiceOption } from '@/components/InvoiceCombobox';
-import type { LigneBudgetCommandeOption } from '@/components/fournisseurs/LigneBudgetCommandeField';
 import {
   RattachementCommandeField,
   rattachementInitial,
   LigneBudgetProduitCell,
+  LIGNES_BUDGET_VIDES,
   repartitionAEnvoyer,
   repartitionInitiale,
+  type LignesBudgetDuBon,
   type RattachementCommande,
   type RepartitionBudget,
 } from '@/components/fournisseurs/RattachementCommandeField';
@@ -41,6 +42,7 @@ import { Badge } from '@/components/ui/badge';
 import { Plus, Trash2, Building2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ProduitFournisseur } from '@prisma/client';
+import { TAUX_AIB, TAUX_TVA } from '@/lib/taxes';
 
 const STATUTS_PROFORMA_ASSOCIABLES = ['Valider', 'Payer', 'Solde'];
 
@@ -84,8 +86,6 @@ interface EditCommandeFournisseurModalProps {
 const formatMontant = (value: number) =>
   new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'XOF' }).format(value);
 
-const TAUX_TVA = 0.18;
-const TAUX_AIB = 0.03;
 
 export function EditCommandeFournisseurModal({ commande, onClose, onSuccess }: EditCommandeFournisseurModalProps) {
   const [dateCommande, setDateCommande] = useState('');
@@ -99,7 +99,7 @@ export function EditCommandeFournisseurModal({ commande, onClose, onSuccess }: E
   const [rattachement, setRattachement] = useState<RattachementCommande>(rattachementInitial());
   const [erreurRattachement, setErreurRattachement] = useState<string | null>(null);
   // Lignes du budget du bon, proposées pour chaque produit (colonne « Ligne de budget »).
-  const [lignesBudgetBon, setLignesBudgetBon] = useState<{ lignes: LigneBudgetCommandeOption[]; ligneDuBon: string }>({ lignes: [], ligneDuBon: '' });
+  const [lignesBudgetBon, setLignesBudgetBon] = useState<LignesBudgetDuBon>(LIGNES_BUDGET_VIDES);
   const { proformaId, ligneBudgetId } = rattachement;
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -251,7 +251,7 @@ export function EditCommandeFournisseurModal({ commande, onClose, onSuccess }: E
 
   return (
     <Dialog open={!!commande} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-3xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-3xl lg:max-w-6xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Modifier le Bon de Commande {commande?.numero}</DialogTitle>
         </DialogHeader>
@@ -309,7 +309,7 @@ export function EditCommandeFournisseurModal({ commande, onClose, onSuccess }: E
                     <TableHead className="w-[10%]">Surface (m²)</TableHead>
                     <TableHead className="w-[9%]">Qté</TableHead>
                     <TableHead className="w-[13%]">P.U.</TableHead>
-                    {lignesBudgetBon.ligneDuBon && <TableHead className="w-[22%]">Ligne de budget</TableHead>}
+                    <TableHead className="w-[22%]">Ligne de budget *</TableHead>
                     <TableHead className="w-[14%] text-right">Total</TableHead>
                     <TableHead className="w-[5%]"></TableHead>
                   </TableRow>
@@ -317,7 +317,7 @@ export function EditCommandeFournisseurModal({ commande, onClose, onSuccess }: E
                 <TableBody>
                   {lignes.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={lignesBudgetBon.ligneDuBon ? 8 : 7} className="text-center h-16 text-muted-foreground">
+                      <TableCell colSpan={8} className="text-center h-16 text-muted-foreground">
                         Aucune ligne. Cliquez sur &quot;Ajouter une ligne&quot;.
                       </TableCell>
                     </TableRow>
@@ -387,20 +387,18 @@ export function EditCommandeFournisseurModal({ commande, onClose, onSuccess }: E
                             step="0.01"
                             value={ligne.prixUnitaire}
                             onChange={(e) => updateLigne(index, 'prixUnitaire', e.target.value)}
-                            className="h-9"
+                            className="h-9 min-w-[100px]"
                           />
                         </TableCell>
-                        {lignesBudgetBon.ligneDuBon && (
-                          <TableCell>
-                            <LigneBudgetProduitCell
-                              lignes={lignesBudgetBon.lignes}
-                              ligneDuBon={lignesBudgetBon.ligneDuBon}
-                              montantHT={calculateTotalLigne(ligne)}
-                              budgets={ligne.budgets}
-                              onChange={(budgets) => setLignes((prev) => prev.map((l, i) => (i === index ? { ...l, budgets } : l)))}
-                            />
-                          </TableCell>
-                        )}
+                        <TableCell className="align-top">
+                          <LigneBudgetProduitCell
+                            info={lignesBudgetBon}
+                            montantHT={calculateTotalLigne(ligne)}
+                            budgets={ligne.budgets}
+                            onChange={(budgets) => setLignes((prev) => prev.map((l, i) => (i === index ? { ...l, budgets } : l)))}
+                            onLigneDuBon={(id) => setRattachement((prev) => ({ ...prev, ligneBudgetId: id }))}
+                          />
+                        </TableCell>
                         <TableCell className="text-right font-medium whitespace-nowrap">
                           {formatMontant(calculateTotalLigne(ligne))}
                         </TableCell>

@@ -8,6 +8,7 @@ export const ACTIONS_PROFORMA = {
   MODIFICATION: { libelle: "Modification", couleur: "bg-blue-50 text-blue-700" },
   STATUT: { libelle: "Statut", couleur: "bg-indigo-50 text-indigo-700" },
   ENCAISSEMENT: { libelle: "Encaissement", couleur: "bg-green-50 text-green-700" },
+  ENCAISSEMENT_ANNULE: { libelle: "Encaissement annulé", couleur: "bg-orange-50 text-orange-700" },
   DEPENSE: { libelle: "Dépense", couleur: "bg-red-50 text-red-700" },
   DEPENSE_ANNULEE: { libelle: "Dépense annulée", couleur: "bg-orange-50 text-orange-700" },
   DEPENSE_RATTACHEE: { libelle: "Dépense rattachée au budget", couleur: "bg-orange-50 text-orange-700" },
@@ -18,7 +19,11 @@ export const ACTIONS_PROFORMA = {
   EMAIL_ENVOYE: { libelle: "E-mail envoyé", couleur: "bg-violet-50 text-violet-700" },
   BUDGET_LIE: { libelle: "Budget lié", couleur: "bg-purple-50 text-purple-700" },
   CAMPAGNE: { libelle: "Nom de campagne", couleur: "bg-fuchsia-50 text-fuchsia-700" },
+  VALIDITE: { libelle: "Date de validité", couleur: "bg-amber-50 text-amber-700" },
+  FIN_PRESTATION: { libelle: "Fin de prestation", couleur: "bg-teal-50 text-teal-700" },
+  REMISE: { libelle: "Remise", couleur: "bg-amber-50 text-amber-700" },
   RELANCE_NOTIFIEE: { libelle: "Relance de paiement", couleur: "bg-red-50 text-red-700" },
+  FICHE_CLIENT: { libelle: "Fiche client complétée", couleur: "bg-emerald-50 text-emerald-700" },
 } as const;
 
 export type ActionProforma = keyof typeof ACTIONS_PROFORMA;

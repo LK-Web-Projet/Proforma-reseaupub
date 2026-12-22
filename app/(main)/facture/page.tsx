@@ -16,17 +16,22 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Eye, Filter, Wallet, Send, CheckCircle, Banknote, XCircle, Archive, Check, EyeOff, Download, Copy } from 'lucide-react';
 import { FactureTableSkeleton } from '@/components/FactureTableSkeleton';
 import { FactureStatusBadge, FACTURE_STATUS_META } from '@/components/FactureStatusBadge';
+import { numeroAvecVersion } from '@/lib/proformaVersion';
 import { cn } from '@/lib/utils';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { toast } from 'sonner';
 import * as XLSX from 'xlsx';
 import { useDroits } from '@/components/DroitsProvider';
 import { etatPiecesProforma, type EtatPiecesProforma } from '@/lib/proformaPieces';
+import { calculerEcheancier, echeancierParDefaut, lireEcheancier } from '@/lib/echeancier';
 import { ActionsProformaMenu, type MajProformaListe } from '@/components/proforma/ActionsProformaMenu';
 import { NomCampagne } from '@/components/proforma/NomCampagne';
 import { libelleCampagneProforma, texteRechercheCampagne } from '@/lib/campagneProforma';
+import { versFcfa } from '@/lib/devises';
 import { useRouter } from 'next-nprogress-bar';
-import { AlertTriangle, BellRing } from 'lucide-react';
+import { AlertTriangle, BadgePercent, BellRing, CalendarClock } from 'lucide-react';
+import { pourcent } from '@/lib/remiseProforma';
+import { LIBELLES_MOTIF_PERTE, MOTIFS_PERTE, libelleMotifPerte, resumeMotifPerte } from '@/lib/motifPerte';
 
 function formatDateFR(dateStr: string) {
   return new Date(dateStr).toLocaleDateString('fr-FR', {
@@ -44,14 +49,6 @@ function formatMoney(amount: number, currency: string) {
   });
 }
 
-// Taux de conversion pour la synthèse (approximatifs pour USD)
-const CONVERSION_RATES: Record<string, number> = {
-  'EUR': 655.957,
-  'USD': 600,
-  'XAF': 1,
-  'XOF': 1,
-};
-
 export default function Home() {
   const { peut } = useDroits();
   const router = useRouter();
@@ -64,15 +61,18 @@ export default function Home() {
   const [dateMax, setDateMax] = useState('');
   const [objet, setObjet] = useState('');
   const [statut, setStatut] = useState(''); // Utilisé pour filtrer la liste locale
+  // Motif de perte (cartes « Annulée » / « Archivée ») : '' = tous, 'NON_RENSEIGNE' = anciennes sans motif.
+  const [motifFiltre, setMotifFiltre] = useState('');
   const [year, setYear] = useState(new Date().getFullYear().toString());
   const [loading, setLoading] = useState(true);
   const [filtersVisible, setFiltersVisible] = useState(false);
   // Alertes des pièces : facture normalisée manquante, paiement à réclamer (lien des notifications : ?alerte=reclamer).
-  const [alerte, setAlerte] = useState<'' | 'manquante' | 'reclamer'>('');
+  const [alerte, setAlerte] = useState<'' | 'manquante' | 'reclamer' | 'echeance' | 'remise'>('');
   useEffect(() => {
     const a = new URLSearchParams(window.location.search).get('alerte');
-    if (a === 'manquante' || a === 'reclamer') setAlerte(a);
+    if (a === 'manquante' || a === 'reclamer' || a === 'echeance' || a === 'remise') setAlerte(a);
   }, []);
+  const listePerdues = alerte === '' && (statut === 'Annuler' || statut === 'Archiver');
   const [visibleCardLabels, setVisibleCardLabels] = useState<string[]>([
     "Valider & payer", "Brouillon", "Envoyée", "Validée", "Paiement en cours", "Soldée"
   ]);
@@ -117,9 +117,8 @@ export default function Home() {
     };
 
     allFactures.forEach(f => {
-      const rate = CONVERSION_RATES[f.devise] || 1;
-      const totalTTC = Number(f.totalTTC) * rate;
-      const remaining = Number(f.resteAPayer) * rate;
+      const totalTTC = versFcfa(Number(f.totalTTC), f.devise);
+      const remaining = versFcfa(Number(f.resteAPayer), f.devise);
       const paid = totalTTC - remaining;
       
       if (initialStats[f.statut]) {
@@ -151,6 +150,20 @@ export default function Home() {
     setAllFactures((prev) => prev.map((f) => (f.id === id ? { ...f, ...maj } : f)));
   const nbManquantes = Array.from(alertes.values()).filter((a) => a.factureManquante).length;
   const nbAReclamer = Array.from(alertes.values()).filter((a) => a.aReclamer).length;
+  // Échéancier : plus grand retard (jours) des tranches dues, par proforma validée ou en paiement.
+  const retardsEcheance = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const f of allFactures) {
+      if (f.statut !== 'Valider' && f.statut !== 'Payer') continue;
+      const e = f.echeances?.length ? lireEcheancier(f.echeances) : echeancierParDefaut(f.paymentConditionPercentage);
+      const retard = Math.max(0, ...calculerEcheancier(e, f).filter((t) => t.statut === 'EN_RETARD').map((t) => t.joursRetard));
+      if (retard > 0) m.set(f.id, retard);
+    }
+    return m;
+  }, [allFactures]);
+  const nbEcheancesRetard = retardsEcheance.size;
+  // Remises au-dessus du seuil qui attendent un accord (lien des notifications : ?alerte=remise).
+  const nbRemisesAApprouver = allFactures.filter((f) => f.remiseAccord === 'EN_ATTENTE').length;
 
   // Filtrage final pour le tableau (Objet + Statut sélectionné via les cartes)
   const filteredFactures = useMemo(() => {
@@ -160,11 +173,14 @@ export default function Home() {
       // Filtre d'alerte : tous statuts confondus (les alertes ignorent déjà brouillons, annulées, archivées).
       if (alerte === 'manquante' && !alertes.get(f.id)?.factureManquante) return false;
       if (alerte === 'reclamer' && !alertes.get(f.id)?.aReclamer) return false;
+      if (alerte === 'echeance' && !retardsEcheance.has(f.id)) return false;
+      if (alerte === 'remise' && f.remiseAccord !== 'EN_ATTENTE') return false;
       const matchStatut = alerte !== '' || statut === '' 
         ? (f.statut !== 'Brouillon' && f.statut !== 'Annuler' && f.statut !== 'Archiver') 
         : f.statut === statut;
       
       if (!matchStatut) return false;
+      if (listePerdues && motifFiltre !== '' && (f.motifPerte ?? 'NON_RENSEIGNE') !== motifFiltre) return false;
 
       if (searchTerms.length === 0) return true;
 
@@ -182,7 +198,7 @@ export default function Home() {
         campagne.includes(sansAccent(term))
       );
     });
-  }, [allFactures, statut, objet, alerte, alertes]);
+  }, [allFactures, statut, objet, alerte, alertes, retardsEcheance, listePerdues, motifFiltre]);
 
   const cards = [
     { label: "Valider & payer", value: "", stats: stats["Total"], icon: Wallet },
@@ -246,7 +262,7 @@ export default function Home() {
         .join(', ');
 
       return {
-        'Numéro': f.numero,
+        'Numéro': numeroAvecVersion(f.numero, f.version),
         'Date': formatDateFR(f.dateCreation),
         'Client': f.client?.nom || '-',
         'Objet': f.objet,
@@ -261,6 +277,7 @@ export default function Home() {
         'Payé': totalTTC - resteAPayer,
         'Reste à payer': resteAPayer,
         'Statut': FACTURE_STATUS_META[f.statut as keyof typeof FACTURE_STATUS_META]?.label || f.statut,
+        'Motif de perte': f.statut === 'Annuler' || f.statut === 'Archiver' ? (f.motifPerte ? resumeMotifPerte(f.motifPerte, f.motifPerteDetail) : '') : '',
       };
     });
 
@@ -281,6 +298,7 @@ export default function Home() {
       { wch: 14 }, // Payé
       { wch: 14 }, // Reste à payer
       { wch: 14 }, // Statut
+      { wch: 30 }, // Motif de perte
     ];
 
     const workbook = XLSX.utils.book_new();
@@ -340,7 +358,7 @@ export default function Home() {
       </div>
 
       {/* Alertes : facture normalisée manquante, paiement à réclamer */}
-      {(nbManquantes > 0 || nbAReclamer > 0 || alerte !== '') && (
+      {(nbManquantes > 0 || nbAReclamer > 0 || nbEcheancesRetard > 0 || nbRemisesAApprouver > 0 || alerte !== '') && (
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <Button
             size="sm"
@@ -357,6 +375,22 @@ export default function Home() {
             onClick={() => setAlerte(alerte === 'reclamer' ? '' : 'reclamer')}
           >
             <BellRing className={cn('h-3.5 w-3.5', nbAReclamer > 0 && 'animate-pulse')} /> Paiement à réclamer ({nbAReclamer})
+          </Button>
+          <Button
+            size="sm"
+            variant={alerte === 'echeance' ? 'destructive' : 'outline'}
+            className={cn('h-8 gap-1.5', alerte !== 'echeance' && nbEcheancesRetard > 0 && 'border-red-300 text-red-700')}
+            onClick={() => setAlerte(alerte === 'echeance' ? '' : 'echeance')}
+          >
+            <CalendarClock className="h-3.5 w-3.5" /> Échéance en retard ({nbEcheancesRetard})
+          </Button>
+          <Button
+            size="sm"
+            variant={alerte === 'remise' ? 'default' : 'outline'}
+            className={cn('h-8 gap-1.5', alerte !== 'remise' && nbRemisesAApprouver > 0 && 'border-amber-300 text-amber-800')}
+            onClick={() => setAlerte(alerte === 'remise' ? '' : 'remise')}
+          >
+            <BadgePercent className="h-3.5 w-3.5" /> Remise à approuver ({nbRemisesAApprouver})
           </Button>
           {alerte !== '' && (
             <Button size="sm" variant="ghost" className="h-8" onClick={() => setAlerte('')}>Retirer le filtre</Button>
@@ -379,7 +413,7 @@ export default function Home() {
                   ? "border-primary/50 ring-1 ring-primary/30 bg-primary/[0.03]"
                   : "border-border/60 hover:border-border hover:shadow-sm"
               )}
-              onClick={() => setStatut(card.value)}
+              onClick={() => { setStatut(card.value); setMotifFiltre(""); }}
             >
               <CardContent className="p-3.5">
                 <div className="flex items-center gap-2 mb-2">
@@ -404,6 +438,29 @@ export default function Home() {
           );
         })}
       </div>
+
+      {/* Affaires perdues : répartition par motif, cliquable pour filtrer. */}
+      {listePerdues && (() => {
+        const perdues = allFactures.filter((f) => f.statut === statut);
+        const choix = [...MOTIFS_PERTE, 'NON_RENSEIGNE'] as const;
+        return (
+          <div className="mb-6 flex flex-wrap items-center gap-2" aria-label="Filtrer par motif de perte">
+            <span className="text-xs font-medium text-muted-foreground">Motif de perte :</span>
+            <Button size="sm" variant={motifFiltre === '' ? 'default' : 'outline'} className="h-7 text-xs" onClick={() => setMotifFiltre('')}>
+              Tous ({perdues.length})
+            </Button>
+            {choix.map((m) => {
+              const n = perdues.filter((f) => (f.motifPerte ?? 'NON_RENSEIGNE') === m).length;
+              if (n === 0 && motifFiltre !== m) return null;
+              return (
+                <Button key={m} size="sm" variant={motifFiltre === m ? 'default' : 'outline'} className="h-7 text-xs" onClick={() => setMotifFiltre(motifFiltre === m ? '' : m)}>
+                  {m === 'NON_RENSEIGNE' ? 'Non renseigné' : LIBELLES_MOTIF_PERTE[m]} ({n})
+                </Button>
+              );
+            })}
+          </div>
+        );
+      })()}
 
       {/* Filtres de recherche */}
       <div className="w-full">
@@ -547,7 +604,7 @@ export default function Home() {
                   onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && ouvrirProforma(e, facture.id)}
                   className={cn(
                     "group/ligne cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
-                    etat?.alerteRouge ? "bg-red-50/70 hover:bg-red-100" : "hover:bg-blue-50"
+                    etat?.alerteRouge || retardsEcheance.has(facture.id) ? "bg-red-50/70 hover:bg-red-100" : "hover:bg-blue-50"
                   )}
                 >
                   <TableCell>
@@ -557,7 +614,7 @@ export default function Home() {
                       title="Cliquer pour copier le numéro"
                       className="group inline-flex items-center gap-1 whitespace-nowrap rounded px-1 -mx-1 font-mono text-sm group-hover/ligne:text-primary hover:bg-white hover:shadow-sm"
                     >
-                      <span>{facture.numero}</span>
+                      <span>{numeroAvecVersion(facture.numero, facture.version)}</span>
                       <Copy className="h-3 w-3 shrink-0 opacity-0 group-hover:opacity-100" />
                     </button>
                     <NomCampagne proforma={facture} className="max-w-[11rem]" />
@@ -600,13 +657,25 @@ export default function Home() {
                           : undefined
                       }
                     />
-                    {etat?.aReclamer ? (
+                    {(facture.statut === 'Annuler' || facture.statut === 'Archiver') && facture.motifPerte ? (
+                      <span className="mt-1 block text-[10px] font-medium leading-tight text-muted-foreground" title={resumeMotifPerte(facture.motifPerte, facture.motifPerteDetail)}>
+                        {libelleMotifPerte(facture.motifPerte)}
+                      </span>
+                    ) : facture.remiseAccord === 'EN_ATTENTE' || facture.remiseAccord === 'REFUSEE' ? (
+                      <span className="mt-1 flex items-center justify-center gap-1 text-[10px] font-semibold leading-tight text-amber-700" title={facture.remiseMotif ? `Motif : ${facture.remiseMotif}` : undefined}>
+                        <BadgePercent className="h-3 w-3 shrink-0" /> Remise {pourcent(Number(facture.remiseTaux) || 0)} {facture.remiseAccord === 'EN_ATTENTE' ? 'à approuver' : 'refusée'}
+                      </span>
+                    ) : etat?.aReclamer ? (
                       <span className="mt-1 flex items-center justify-center gap-1 text-[10px] font-semibold leading-tight text-red-700">
                         <BellRing className="h-3 w-3 shrink-0 animate-pulse" /> À réclamer
                       </span>
                     ) : etat?.factureManquante ? (
                       <span className="mt-1 flex items-center justify-center gap-1 text-[10px] font-semibold leading-tight text-red-700" title="Facture normalisée manquante">
                         <AlertTriangle className="h-3 w-3 shrink-0 animate-pulse" /> Facture manquante
+                      </span>
+                    ) : retardsEcheance.has(facture.id) ? (
+                      <span className="mt-1 flex items-center justify-center gap-1 text-[10px] font-semibold leading-tight text-red-700" title="Une tranche de l'échéancier n'est pas payée à temps">
+                        <CalendarClock className="h-3 w-3 shrink-0" /> Échéance en retard ({retardsEcheance.get(facture.id)} j)
                       </span>
                     ) : etat?.relanceProche ? (
                       <span className="mt-1 block text-[10px] font-semibold leading-tight text-amber-700">Échéance proche</span>

@@ -16,6 +16,8 @@ export type Fournisseur = {
   nom: string | null;
   prenom: string | null;
   entreprise: string;
+  /** IFU (13 chiffres au Bénin) : sert à reconnaître le prestataire sur ses factures normalisées. */
+  ifu?: string | null;
   email: string | null;
   contact: string;
   domaineActivite: string;
@@ -34,9 +36,11 @@ interface FournisseurModalProps {
   onClose: () => void;
   onSuccess: (fournisseur: Fournisseur) => void; // ✅
   initialData?: Fournisseur | null;
+  /** Création : fiche préremplie (ex. d'après la facture du prestataire). */
+  prefill?: Partial<Pick<Fournisseur, 'entreprise' | 'nom' | 'prenom' | 'email' | 'contact' | 'adresse' | 'ifu'>> | null;
 }
 
-export function FournisseurModal({ isOpen, onClose, onSuccess, initialData }: FournisseurModalProps) {
+export function FournisseurModal({ isOpen, onClose, onSuccess, initialData, prefill }: FournisseurModalProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSubmit = async (data: Omit<Fournisseur, 'id' | 'actif'>) => {
@@ -88,6 +92,7 @@ export function FournisseurModal({ isOpen, onClose, onSuccess, initialData }: Fo
           onSubmit={handleSubmit} 
           initialData={initialData} 
           isSubmitting={isSubmitting} 
+          prefill={prefill}
         />
       </DialogContent>
     </Dialog>

@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { ENCAISSEMENT_ACTIF } from "@/lib/annulationEcriture";
 import { reponseMigrationManquante, requirePermission } from "@/lib/authz";
 import { refusHorsPortee } from "@/lib/proformaPortee";
 import { getEntrepriseConfig } from "@/lib/entreprise";
 import { chargerProforma, descriptionDocument, validerChampsDocument } from "@/lib/documentProformaServeur";
 import { journaliserProforma } from "@/lib/proformaHistoriqueServeur";
+import { factureDejaJointe } from "@/lib/factureNormaliseeServeur";
 import { proformaSoldee, type TypeDocumentProformaValue } from "@/lib/proformaPieces";
 
 type Params = { params: Promise<{ id: string; documentId: string }> };
@@ -33,7 +35,17 @@ export async function PATCH(request: Request, { params }: Params) {
     if (!proforma) return NextResponse.json({ error: "Proforma introuvable." }, { status: 404 });
     const soldee = proformaSoldee(proforma);
     const config = await getEntrepriseConfig();
-    const valides = validerChampsDocument(doc.type as TypeDocumentProformaValue, await request.json(), config.delaiRelanceFactureClient, { soldee });
+    const saisie = (await request.json()) as Record<string, unknown>;
+    // Facture lue automatiquement : numéro, montant et date d'émission viennent du document, ils ne se modifient pas.
+    const brut = doc.lueAutomatiquement
+      ? { ...saisie, numeroFacture: doc.numeroFacture, montant: doc.montant === null ? null : String(doc.montant), dateEmission: doc.dateEmission ? doc.dateEmission.toISOString().slice(0, 10) : null }
+      : saisie;
+    // Numéro corrigé à la main : pas de doublon avec une autre facture déjà jointe.
+    if (!doc.lueAutomatiquement && doc.type === "FACTURE_NORMALISEE" && typeof saisie.numeroFacture === "string" && saisie.numeroFacture.trim()) {
+      const deja = await factureDejaJointe(saisie.numeroFacture, documentId);
+      if (deja) return NextResponse.json({ error: `Cette facture (${saisie.numeroFacture.trim()}) est déjà jointe à la proforma ${deja.numero}.` }, { status: 400 });
+    }
+    const valides = validerChampsDocument(doc.type as TypeDocumentProformaValue, brut, config.delaiRelanceFactureClient, { soldee });
     if ("erreur" in valides) return NextResponse.json({ error: valides.erreur }, { status: 400 });
     // Proforma soldée : plus de relance, la date d'envoi et le délai déjà enregistrés restent tels quels.
     const champs = soldee ? { ...valides, dateEnvoiClient: doc.dateEnvoiClient, delaiRelanceJours: doc.delaiRelanceJours } : valides;
@@ -80,7 +92,7 @@ export async function DELETE(_request: Request, { params }: Params) {
     const doc = await charger(id, documentId);
     if (!doc) return NextResponse.json({ error: "Pièce introuvable." }, { status: 404 });
     // Une facture normalisée liée à un encaissement en est la pièce : elle ne se retire pas.
-    const nbEncaissements = await prisma.paiement.count({ where: { factureDocumentId: documentId } });
+    const nbEncaissements = await prisma.paiement.count({ where: { factureDocumentId: documentId, ...ENCAISSEMENT_ACTIF } });
     if (nbEncaissements > 0) {
       return NextResponse.json(
         { error: `Cette facture est liée à ${nbEncaissements} encaissement(s) : elle ne peut pas être retirée. Modifiez-la si besoin.` },

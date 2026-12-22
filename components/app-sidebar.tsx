@@ -26,12 +26,20 @@ import {
   Settings,
   Loader2,
   ClipboardList,
+  ShieldCheck,
   Package,
   PiggyBank,
   FilePlus,
   Eye,
   Search,
   BookOpen,
+  ListTodo,
+  Columns3,
+  CalendarDays,
+  TrendingUp,
+  FileSpreadsheet,
+  Gauge,
+  Combine,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -83,9 +91,46 @@ const facture = [
 // Menu client.
 const client = [
   {
-    title: "Clients",
+    title: "Tableau de bord commercial",
+    url: "/client/tableau-de-bord",
+    icon: Gauge,
+  },
+  {
+    title: "Clients et prospects",
     url: "/client",
     icon: Calendar,
+  },
+  {
+    title: "Ma journée",
+    url: "/client/journee",
+    icon: ListTodo,
+  },
+  {
+    title: "Pipeline",
+    url: "/client/pipeline",
+    icon: Columns3,
+  },
+  {
+    title: "Agenda",
+    url: "/client/agenda",
+    icon: CalendarDays,
+  },
+  {
+    title: "Rapports commerciaux",
+    url: "/client/rapports",
+    icon: TrendingUp,
+  },
+  {
+    title: "Importer des prospects",
+    url: "/client/import",
+    icon: FileSpreadsheet,
+    droit: "client.importer",
+  },
+  {
+    title: "Doublons",
+    url: "/client/doublons",
+    icon: Combine,
+    droit: "client.fusionner",
   },
 ];
 const Commercial = [
@@ -149,6 +194,11 @@ const finance = [
     url: "/journal-caisse/export",
     icon: FileDown,
     droit: "finance.exporter",
+  },
+  {
+    title: "Contrôle et clôture",
+    url: "/journal-caisse/controle",
+    icon: ShieldCheck,
   },
   {
     title: "Moyens de paiement",

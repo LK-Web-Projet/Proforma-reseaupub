@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useRouter } from "next-nprogress-bar";
 import { useDroits } from "@/components/DroitsProvider";
+import { ChoixCompte } from "@/components/commercial/ChoixCompte";
 
 // Schéma de validation avec Zod
 const schema = z.object({
@@ -23,15 +24,18 @@ type GestionnaireFormType = z.infer<typeof schema>;
 
 export default function NewGestionnairePage() {
   const [loading, setLoading] = useState(false);
+  const [userId, setUserId] = useState<string | null>(null);
   const router = useRouter();
   const { peut, charge } = useDroits();
   const {
     register,
     handleSubmit,
+    watch,
     formState: { errors },
   } = useForm<GestionnaireFormType>({
     resolver: zodResolver(schema),
   });
+  const emailSaisi = watch("email");
 
   const onSubmit: SubmitHandler<GestionnaireFormType> = async (data) => {
     setLoading(true);
@@ -39,7 +43,7 @@ export default function NewGestionnairePage() {
       const res = await fetch("/api/gestionnaires", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
+        body: JSON.stringify({ ...data, userId }),
       });
 
       if (!res.ok) {
@@ -102,6 +106,10 @@ export default function NewGestionnairePage() {
             <div>
               <label htmlFor="telephone">Téléphone (Optionnel)</label>
               <Input id="telephone" {...register("telephone")} />
+            </div>
+            <div>
+              <label htmlFor="compte">Compte utilisateur</label>
+              <ChoixCompte id="compte" value={userId} onChange={setUserId} emailSuggere={emailSaisi} />
             </div>
             <div className="flex justify-end">
               <Button type="submit" loading={loading} disabled={loading}>

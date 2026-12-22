@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { Prisma, StatusFacture } from "@prisma/client";
 import { z } from "zod";
+import { refusLienCompte } from "@/lib/commercialCompteServeur";
 
 // GET /api/gestionnaires/[id] - Récupérer un gestionnaire et ses factures
 export async function GET(
@@ -16,6 +17,7 @@ export async function GET(
     const gestionnaire = await prisma.gestionnaire.findUnique({
       where: { id },
       include: {
+        user: { select: { id: true, nom: true, email: true, active: true } },
         factures: {
           include: {
             invoice: {
@@ -95,6 +97,8 @@ const gestionnaireSchema = z.object({
   prenom: z.string().trim().min(1, "Le prénom est requis."),
   email: z.string().trim().email("Email invalide."),
   telephone: z.string().trim().optional().nullable(),
+  // Compte utilisateur du commercial : absent = inchangé, null = aucun.
+  userId: z.string().trim().nullable().optional(),
 });
 
 // PUT /api/gestionnaires/[id] - Modifier un commercial (droit « Modifier un commercial »)
@@ -111,16 +115,26 @@ export async function PUT(
     return NextResponse.json({ error: validation.error.issues.map((i) => i.message).join(" ") }, { status: 400 });
   }
   const { nom, prenom, email, telephone } = validation.data;
+  const userId = validation.data.userId === undefined ? undefined : validation.data.userId || null;
 
   try {
+    const refusCompte = await refusLienCompte(prisma, userId, id);
+    if (refusCompte) return NextResponse.json({ error: refusCompte }, { status: 409 });
     const misAJour = await prisma.gestionnaire.update({
       where: { id },
-      data: { nom, prenom, email: email.toLowerCase(), telephone: telephone || null },
+      data: { nom, prenom, email: email.toLowerCase(), telephone: telephone || null, ...(userId !== undefined ? { userId } : {}) },
+      include: { user: { select: { id: true, nom: true, email: true, active: true } } },
     });
     return NextResponse.json(misAJour);
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError) {
-      if (error.code === "P2002") return NextResponse.json({ error: "Un commercial avec cet email existe déjà." }, { status: 409 });
+      if (error.code === "P2002") {
+        const cible = String((error.meta as { target?: unknown } | undefined)?.target ?? "");
+        return NextResponse.json(
+          { error: cible.includes("userId") ? "Ce compte est déjà relié à un autre commercial." : "Un commercial avec cet email existe déjà." },
+          { status: 409 }
+        );
+      }
       if (error.code === "P2025") return NextResponse.json({ error: "Commercial introuvable." }, { status: 404 });
     }
     console.error(`Erreur lors de la modification du commercial ${id} :`, error);

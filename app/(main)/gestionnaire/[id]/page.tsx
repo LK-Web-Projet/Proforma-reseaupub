@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Pencil, UserX, UserCheck } from "lucide-react";
 import { useDroits } from "@/components/DroitsProvider";
+import { ChoixCompte } from "@/components/commercial/ChoixCompte";
 
 // Définition des types
 interface Client {
@@ -44,6 +45,8 @@ interface GestionnaireDetails {
   email: string;
   telephone: string | null;
   actif?: boolean;
+  userId: string | null;
+  user: { id: string; nom: string; email: string; active: boolean } | null;
   factures: { invoice: Invoice }[];
   stats: {
     validated: { count: number; total: number };
@@ -63,7 +66,7 @@ export default function GestionnaireDetailPage() {
   );
   const [loading, setLoading] = useState(true);
   const { peut } = useDroits();
-  const [edition, setEdition] = useState<{ nom: string; prenom: string; email: string; telephone: string } | null>(null);
+  const [edition, setEdition] = useState<{ nom: string; prenom: string; email: string; telephone: string; userId: string | null } | null>(null);
   const [enCours, setEnCours] = useState(false);
 
   const enregistrer = async () => {
@@ -164,6 +167,7 @@ export default function GestionnaireDetailPage() {
                     prenom: gestionnaire.prenom,
                     email: gestionnaire.email,
                     telephone: gestionnaire.telephone ?? "",
+                    userId: gestionnaire.userId ?? null,
                   })
                 }
               >
@@ -193,6 +197,16 @@ export default function GestionnaireDetailPage() {
               <strong>Téléphone:</strong> {gestionnaire.telephone}
             </p>
           )}
+          <p>
+            <strong>Compte utilisateur:</strong>{" "}
+            {gestionnaire.user ? (
+              <>
+                {gestionnaire.user.nom} ({gestionnaire.user.email}){!gestionnaire.user.active && <Badge variant="outline" className="ml-2 font-normal">Compte désactivé</Badge>}
+              </>
+            ) : (
+              <span className="text-amber-700">aucun — ce commercial ne voit pas « ses » proformas et clients tant qu&apos;il n&apos;est pas relié à un compte (sauf même e-mail).</span>
+            )}
+          </p>
         </CardContent>
       </Card>
       <Card className="mb-6">
@@ -308,6 +322,16 @@ export default function GestionnaireDetailPage() {
                   />
                 </div>
               ))}
+              <div className="space-y-1">
+                <Label htmlFor="g-compte">Compte utilisateur</Label>
+                <ChoixCompte
+                  id="g-compte"
+                  value={edition.userId}
+                  onChange={(userId) => setEdition((p) => (p ? { ...p, userId } : p))}
+                  gestionnaireId={gestionnaire.id}
+                  emailSuggere={edition.email}
+                />
+              </div>
             </div>
           )}
           <DialogFooter>

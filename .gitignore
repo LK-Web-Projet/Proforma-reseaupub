@@ -50,3 +50,6 @@ next-env.d.ts
 /test-results/
 /playwright-report/
 /playwright/.cache/
+
+# Fichiers privés (captures des échanges CRM) : jamais dans git
+/stockage-prive/

@@ -5,13 +5,14 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import type { InvoiceOption } from '@/components/InvoiceCombobox';
-import type { LigneBudgetCommandeOption } from '@/components/fournisseurs/LigneBudgetCommandeField';
 import {
   LigneBudgetProduitCell,
+  LIGNES_BUDGET_VIDES,
   RattachementCommandeField,
   rattachementInitial,
   repartitionAEnvoyer,
   repartitionInitiale,
+  type LignesBudgetDuBon,
   type RattachementCommande,
   type RepartitionBudget,
 } from '@/components/fournisseurs/RattachementCommandeField';
@@ -51,7 +52,7 @@ export function RattachementCommandeDialog({
   // Répartition de chaque produit entre lignes de budget (absente : tout sur la ligne du bon).
   const [repartitions, setRepartitions] = useState<(RepartitionBudget[] | undefined)[]>([]);
   const lignesBon = commande.lignes ?? [];
-  const [lignesBudgetBon, setLignesBudgetBon] = useState<{ lignes: LigneBudgetCommandeOption[]; ligneDuBon: string }>({ lignes: [], ligneDuBon: '' });
+  const [lignesBudgetBon, setLignesBudgetBon] = useState<LignesBudgetDuBon>(LIGNES_BUDGET_VIDES);
   const fcfa = (n: number) => `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(n)} F`;
 
   useEffect(() => {
@@ -95,7 +96,7 @@ export function RattachementCommandeDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !envoi && onClose()}>
-      <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Rattacher le bon {commande.numero}</DialogTitle>
           <DialogDescription>
@@ -116,7 +117,7 @@ export function RattachementCommandeDialog({
             onLignesBudget={setLignesBudgetBon}
           />
         )}
-        {open && lignesBudgetBon.ligneDuBon && lignesBon.length > 0 && (
+        {open && lignesBudgetBon.lignes.length > 0 && lignesBon.length > 0 && (
           <div className="space-y-2 rounded-md border p-3">
             <p className="text-sm font-medium">Ligne de budget de chaque produit</p>
             {lignesBon.map((l, i) => (
@@ -125,8 +126,8 @@ export function RattachementCommandeDialog({
                   {l.designation} <span className="text-xs text-muted-foreground">· {fcfa(Number(l.prixTotal))} H.T.</span>
                 </span>
                 <LigneBudgetProduitCell
-                  lignes={lignesBudgetBon.lignes}
-                  ligneDuBon={lignesBudgetBon.ligneDuBon}
+                  info={lignesBudgetBon}
+                  onLigneDuBon={(id) => setRattachement((prev) => ({ ...prev, ligneBudgetId: id }))}
                   montantHT={Number(l.prixTotal)}
                   budgets={repartitions[i]}
                   onChange={(budgets) => setRepartitions((prev) => lignesBon.map((_, j) => (j === i ? budgets : prev[j])))}

@@ -8,10 +8,11 @@ import { CategorieEcriture } from '@/components/caisse/CategorieEcriture';
 import { Input } from '@/components/ui/input';
 import { categorieLabel } from '@/lib/budgetTypes';
 
+import { AnnulerEcritureDialog, type EcritureAAnnuler } from '@/components/caisse/AnnulerEcritureDialog';
 import { OperationLibreDialog } from '@/components/caisse/OperationLibreDialog';
 import { Button } from '@/components/ui/button';
 import Link from 'next/link';
-import { ArrowUpDown, Wallet, Plus, RefreshCcw, Eye, EyeOff, Tags, MinusCircle, Search, X } from 'lucide-react';
+import { ArrowUpDown, Wallet, Plus, RefreshCcw, Eye, EyeOff, Tags, MinusCircle, Search, X, FileText, Lock, MoreHorizontal, Undo2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { CashRegisterCard } from '@/components/CashRegisterCard';
 import { AddCashRegisterModal } from '@/components/AddCashRegisterModal';
@@ -22,6 +23,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { UploadAttachmentModal } from '@/components/UploadAttachmentModal';
 import { LotPaiementDetail } from '@/components/depenses/LotPaiementDetail';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useDroits } from '@/components/DroitsProvider';
 
 interface CashJournalEntry {
@@ -36,7 +38,13 @@ interface CashJournalEntry {
   isApportDeCaisse?: boolean; // New field
   // Catégorie de la sortie ; celle d'une dépense de budget vient de sa ligne.
   categorie?: string | null;
-  budgetDepense?: { ligne: { categorie: string | null } } | null;
+  budgetDepense?: { annuleeAt: string | null; demandeBudgetId: string; ligne: { categorie: string | null } } | null;
+  /** Écriture inverse passée à l'annulation, ou écriture que celle-ci annule. */
+  annulation?: { id: number; motifAnnulation: string | null } | null;
+  ecritureAnnuleeId?: number | null;
+  motifAnnulation?: string | null;
+  paiement?: { type: 'PAIEMENT' | 'DEPENSE'; invoice: { id: string; numero: string } } | null;
+  paiementCampTrack?: { reference: string } | null;
 
   attachments: {
     id: string;
@@ -59,6 +67,9 @@ const normaliser = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g,
 /** Écritures dessinées d'un coup dans le tableau ; « Afficher plus » ajoute une tranche. */
 const LIGNES_PAR_TRANCHE = 100;
 
+/** Écriture annulée, ou écriture d'annulation : les deux se compensent et sortent des totaux. */
+const estAnnulee = (e: CashJournalEntry) => !!e.annulation || !!e.ecritureAnnuleeId;
+
 interface CashRegister {
   id: number;
   name: string;
@@ -72,6 +83,9 @@ export default function CashJournalPage() {
   const [allEntries, setAllEntries] = useState<CashJournalEntry[]>([]);
   const [cashRegisters, setCashRegisters] = useState<CashRegister[]>([]);
   const [loading, setLoading] = useState(true);
+  // Dernier jour clôturé (Contrôle et clôture), et écriture en cours d'annulation.
+  const [dateCloture, setDateCloture] = useState<string | null>(null);
+  const [aAnnuler, setAAnnuler] = useState<EcritureAAnnuler | null>(null);
   const [sortOrder, setSortOrder] = useState('asc');
   const [selectedCashRegisterId, setSelectedCashRegisterId] = useState<number | null>(null);
   const [year, setYear] = useState(new Date().getFullYear().toString());
@@ -142,6 +156,7 @@ export default function CashJournalPage() {
       const data = await res.json();
       setAllEntries(data.cashJournalEntries || []);
       setCashRegisters(data.cashRegisters || []);
+      setDateCloture(data.dateCloture ?? null);
     } catch (error) {
       console.error('Failed to fetch cash journal data:', error);
       toast.error("Échec du chargement des données du journal de caisse.");
@@ -165,7 +180,7 @@ export default function CashJournalPage() {
       const libelle = e.libelle.replace(/caisse ID (\d+)/gi, (m, id) => `${m} ${noms.get(Number(id)) ?? ''}`);
       const nature =
         e.type === 'RECETTE' ? (e.isApportDeCaisse ? 'apport de caisse' : 'recette') : `depense ${categorieLabel(e.budgetDepense?.ligne.categorie ?? e.categorie)}`;
-      const texte = normaliser(`${e.id} ${libelle} ${e.cashRegister.name} ${nature} ${e.montant} ${e.attachments.map((a) => a.fileName).join(' ')}`);
+      const texte = normaliser(`${e.id} ${estAnnulee(e) ? 'annulee annulation' : ''} ${e.paiement?.invoice.numero ?? ''} ${libelle} ${e.cashRegister.name} ${nature} ${e.montant} ${e.attachments.map((a) => a.fileName).join(' ')}`);
       return mots.every((m) => texte.includes(m));
     });
   }, [allEntries, selectedCashRegisterId, recherche, cashRegisters]);
@@ -194,7 +209,7 @@ export default function CashJournalPage() {
 
     for (const e of allEntries) {
       // only consider entries belonging to visible registers
-      if (!visibleIds.has(e.cashRegisterId)) continue;
+      if (!visibleIds.has(e.cashRegisterId) || estAnnulee(e)) continue;
 
       if (e.type === 'RECETTE') {
         // Detect transfer-generated recette: "Transfert depuis caisse ID X: ..."
@@ -295,7 +310,7 @@ export default function CashJournalPage() {
             </select>
           </div>
         </div>
-        <div className="flex gap-2 ">
+        <div className="flex flex-wrap justify-end gap-2">
           {peut('finance.caisses') && (
           <Popover>
             <PopoverTrigger asChild>
@@ -359,6 +374,11 @@ export default function CashJournalPage() {
               <MinusCircle className="mr-2 h-4 w-4" /> Dépense hors budget
             </Button>
           )}
+          <Button variant="outline" asChild title="Compter les caisses et clôturer les mois terminés">
+            <Link href="/journal-caisse/controle">
+              <Lock className="mr-2 h-4 w-4" /> Contrôle et clôture
+            </Link>
+          </Button>
           {peutAjouterOperation(droitsCaisse) ? (
             <NouvelleOperationCaisse
               droits={droitsCaisse}
@@ -426,6 +446,15 @@ export default function CashJournalPage() {
         onClose={() => setDepenseHorsBudget(false)}
         onSuccess={() => fetchData(year)}
       />
+
+      <AnnulerEcritureDialog ecriture={aAnnuler} onClose={() => setAAnnuler(null)} onSuccess={() => fetchData(year)} />
+
+      {dateCloture && (
+        <p className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
+          <Lock className="h-4 w-4 shrink-0" /> Période clôturée jusqu&apos;au {new Date(dateCloture).toLocaleDateString('fr-FR', { timeZone: 'UTC' })} : les
+          nouvelles opérations doivent être datées après ce jour.
+        </p>
+      )}
 
       <Card>
         <div className="px-4 py-2 flex flex-wrap items-center gap-4 text-sm">
@@ -495,18 +524,19 @@ export default function CashJournalPage() {
                 <TableHead className="text-right">Montant</TableHead>
                 <TableHead className="text-right">Solde</TableHead>
                 <TableHead className="hidden md:table-cell">Fichier📄</TableHead>
+                <TableHead className="w-10"><span className="sr-only">Actions</span></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {loading ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="text-center">
+                  <TableCell colSpan={9} className="text-center">
                     Chargement...
                   </TableCell>
                 </TableRow>
               ) : (
                 sortedEntries.slice(0, nbAffiche).map((entry) => (
-                  <TableRow key={entry.id}>
+                  <TableRow key={entry.id} className={cn(estAnnulee(entry) && 'bg-muted/40 text-muted-foreground')}>
                     <TableCell>{entry.id}</TableCell>
                     <TableCell className="whitespace-nowrap">
                       <div className="flex flex-col text-xs md:text-sm gap-0.5">
@@ -537,7 +567,7 @@ export default function CashJournalPage() {
                       <TooltipProvider>
                         <Tooltip>
                           <TooltipTrigger asChild>
-                            <p className="truncate max-w-[250px] cursor-pointer">
+                            <p className={cn('truncate max-w-[250px] cursor-pointer', entry.annulation && 'line-through')}>
                               {getReadableLibelle(entry.libelle)}
                             </p>
                           </TooltipTrigger>
@@ -546,6 +576,16 @@ export default function CashJournalPage() {
                           </TooltipContent>
                         </Tooltip>
                       </TooltipProvider>
+                      {entry.annulation && (
+                        <span className="mt-1 inline-block rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-medium text-red-700" title={entry.annulation.motifAnnulation ?? undefined}>
+                          Annulée par l&apos;écriture n° {entry.annulation.id}
+                        </span>
+                      )}
+                      {entry.ecritureAnnuleeId && (
+                        <span className="mt-1 inline-block rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-medium text-slate-700" title={entry.motifAnnulation ?? undefined}>
+                          Annule l&apos;écriture n° {entry.ecritureAnnuleeId}
+                        </span>
+                      )}
                       {entry.lotPaiement && <LotPaiementDetail lot={entry.lotPaiement} className="max-w-[420px]" />}
                     </TableCell>
                     <TableCell className="hidden sm:table-cell">
@@ -602,19 +642,65 @@ export default function CashJournalPage() {
                         )
                       )}
                     </TableCell>
+                    <TableCell>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`Actions sur l'écriture ${entry.id}`}>
+                            <MoreHorizontal className="h-4 w-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-60">
+                          {entry.type !== 'TRANSFERT' && (
+                            <DropdownMenuItem asChild>
+                              <a href={`/api/cash-journal/${entry.id}/piece`} target="_blank" rel="noopener noreferrer">
+                                <FileText className="h-4 w-4" />
+                                {entry.type === 'RECETTE' && entry.paiement?.type === 'PAIEMENT' ? 'Reçu du client (PDF)' : 'Pièce de caisse (PDF)'}
+                              </a>
+                            </DropdownMenuItem>
+                          )}
+                          {entry.paiement && (
+                            <DropdownMenuItem asChild>
+                              <Link href={`/facture/${entry.paiement.invoice.id}`}>
+                                <Eye className="h-4 w-4" /> Ouvrir {entry.paiement.invoice.numero}
+                              </Link>
+                            </DropdownMenuItem>
+                          )}
+                          {entry.budgetDepense ? (
+                            <DropdownMenuItem asChild>
+                              <Link href={`/budget/demandes/${entry.budgetDepense.demandeBudgetId}`}>
+                                <Wallet className="h-4 w-4" /> {estAnnulee(entry) ? 'Ouvrir le budget' : 'Annuler depuis le budget'}
+                              </Link>
+                            </DropdownMenuItem>
+                          ) : (
+                            peut('finance.annuler') &&
+                            entry.type !== 'TRANSFERT' &&
+                            !estAnnulee(entry) &&
+                            !entry.lotPaiement &&
+                            !entry.paiementCampTrack && (
+                              <DropdownMenuItem
+                                className="text-red-600"
+                                onSelect={() => setAAnnuler({ id: entry.id, libelle: getReadableLibelle(entry.libelle), montant: entry.montant, type: entry.type })}
+                              >
+                                <Undo2 className="h-4 w-4" /> Annuler l&apos;écriture
+                              </DropdownMenuItem>
+                            )
+                          )}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </TableCell>
                   </TableRow>
                 ))
               )}
               {!loading && recherche.trim() && sortedEntries.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={8} className="py-6 text-center text-sm text-muted-foreground">
+                  <TableCell colSpan={9} className="py-6 text-center text-sm text-muted-foreground">
                     Aucune écriture ne correspond à « {recherche.trim()} » sur {year}.
                   </TableCell>
                 </TableRow>
               )}
               {!loading && sortedEntries.length > nbAffiche && (
                 <TableRow>
-                  <TableCell colSpan={8} className="text-center">
+                  <TableCell colSpan={9} className="text-center">
                     <div className="flex flex-wrap items-center justify-center gap-2 py-2 text-sm text-muted-foreground">
                       <span>
                         {nbAffiche} écritures affichées sur {sortedEntries.length}

@@ -2,7 +2,17 @@ import { getDroits } from "@/lib/authz";
 import { filtrePorteeProformas } from "@/lib/proformaPortee";
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { StatusFacture, OperationType } from '@prisma/client';
+import { StatusFacture, OperationType, type Prisma } from '@prisma/client';
+import { EST_VENTE, estVente, ventesDeLaPeriode } from '@/lib/comptesTiersServeur';
+import { paiementEnFcfa, versFcfa } from '@/lib/devises';
+
+/**
+ * Définitions (les mêmes partout) :
+ * - chiffre d'affaires : HT après remise des proformas validées, en paiement ou soldées (même
+ *   archivées ensuite), à la date de validation (à défaut, de création) ;
+ * - encours client : reste à payer TTC de ces mêmes proformas ;
+ * - recettes et dépenses : journal de caisse, sans les transferts entre caisses ni les écritures annulées.
+ */
 import { format, eachMonthOfInterval, startOfYear, endOfYear } from 'date-fns';
 import { fr } from 'date-fns/locale';
 
@@ -42,12 +52,6 @@ export async function GET(request: Request) {
     const yearParam = searchParams.get('year');
     const monthParam = searchParams.get('month');
 
-    const exchangeRates: Record<string, number> = {
-      EUR: 655.957,
-      USD: 615,
-      XOF: 1,
-    };
-
     let startDate: Date;
     let endDate: Date;
 
@@ -79,23 +83,15 @@ export async function GET(request: Request) {
       endDate = endOfYear(new Date());
     }
 
-    const invoiceWhere: {
-      dateCreation: { gte: Date; lte: Date };
-      clientId?: string;
-      gestionnaires?: { some: { gestionnaireId: string } };
-    } = {
-      dateCreation: {
-        gte: startDate,
-        lte: endDate,
-      },
+    const periode = { gte: startDate, lte: endDate };
+    const invoiceWhere: Prisma.InvoiceWhereInput = {
+      OR: [
+        ventesDeLaPeriode(periode),
+        { NOT: EST_VENTE, dateCreation: periode },
+      ],
+      ...(clientId ? { clientId } : {}),
+      ...(gestionnaireId ? { gestionnaires: { some: { gestionnaireId } } } : {}),
     };
-
-    if (clientId) invoiceWhere.clientId = clientId;
-    if (gestionnaireId) {
-      invoiceWhere.gestionnaires = {
-        some: { gestionnaireId },
-      };
-    }
 
     const paiementWhere: {
       datePaiement: { gte: Date; lte: Date };
@@ -134,6 +130,11 @@ export async function GET(request: Request) {
             gte: startDate,
             lte: endDate,
           },
+          transfertId: null,
+          ecritureAnnuleeId: null,
+          annulation: { is: null },
+          // Anciens transferts dont l'autre côté n'a pas été retrouvé.
+          NOT: [{ libelle: { startsWith: 'Transfert vers caisse ID ' } }, { libelle: { startsWith: 'Transfert depuis caisse ID ' } }],
         },
       }),
       prisma.paiement.findMany({
@@ -150,6 +151,7 @@ export async function GET(request: Request) {
 
     const stats = {
       totalInvoices: invoices.length,
+      nbVentes: 0,
       invoiceStats: {
         brouillon: { count: 0, sum: 0 },
         envoyées: { count: 0, sum: 0 },
@@ -165,7 +167,7 @@ export async function GET(request: Request) {
         balance: 0,
       },
       outstandingPayments: 0,
-      revenueRealized: 0, // Somme Validées (TTC) + Payées (Reel) + Soldées (TTC)
+      revenueRealized: 0, // Chiffre d'affaires HT après remise
       topClients: [] as ClientStat[],
       topProducts: [] as ProductStat[],
       monthlyEvolution: [] as MonthlyStat[],
@@ -195,12 +197,12 @@ export async function GET(request: Request) {
     });
 
     for (const invoice of invoices) {
-      const rate = exchangeRates[invoice.devise] || 1;
-      const totalXOF = Number(invoice.totalTTC) * rate;
-      const resteXOF = Number(invoice.resteAPayer) * rate;
-
-      let isRevenueStatus = false;
-      let amountToCountInSales = 0;
+      const totalXOF = versFcfa(Number(invoice.totalTTC), invoice.devise);
+      const resteXOF = versFcfa(Number(invoice.resteAPayer), invoice.devise);
+      const htBrut = Number(invoice.totalHT);
+      const caHT = versFcfa(htBrut - (invoice.isDiscountEnabled ? Number(invoice.discountAmount) : 0), invoice.devise);
+      // Remise de la proforma répartie sur ses produits.
+      const partNette = htBrut > 0 ? caHT / htBrut : 0;
 
       switch (invoice.statut) {
         case StatusFacture.Brouillon:
@@ -214,20 +216,14 @@ export async function GET(request: Request) {
         case StatusFacture.Valider:
           stats.invoiceStats.validées.count++;
           stats.invoiceStats.validées.sum += totalXOF;
-          amountToCountInSales = totalXOF;
-          isRevenueStatus = true;
           break;
         case StatusFacture.Payer:
           stats.invoiceStats.payées.count++;
           stats.invoiceStats.payées.sum += totalXOF; // CA = Total TTC
-          amountToCountInSales = totalXOF;
-          isRevenueStatus = true;
           break;
         case StatusFacture.Solde:
           stats.invoiceStats.soldées.count++;
           stats.invoiceStats.soldées.sum += totalXOF;
-          amountToCountInSales = totalXOF;
-          isRevenueStatus = true;
           break;
         case StatusFacture.Annuler:
           stats.invoiceStats.annulées.count++;
@@ -240,21 +236,22 @@ export async function GET(request: Request) {
       }
 
       // Mise à jour du CA réalisé (Top Clients / Top Produits)
-      if (isRevenueStatus) {
-        stats.revenueRealized += amountToCountInSales;
+      if (estVente(invoice)) {
+        stats.nbVentes++;
+        stats.revenueRealized += caHT;
         stats.outstandingPayments += resteXOF; // Reste à recouvrer sur ces factures
 
-        // Top Clients basé sur le CA réalisé (TTC)
+        // Top Clients basé sur le CA réalisé (HT)
         const clientName = invoice.client.nom;
         const currentClient = clientsMap.get(clientName) || { name: clientName, amount: 0, count: 0 };
-        currentClient.amount += amountToCountInSales;
+        currentClient.amount += caHT;
         currentClient.count++;
         clientsMap.set(clientName, currentClient);
 
-        // Top Produits basé sur le CA réalisé (TTC)
+        // Top Produits basé sur le CA réalisé (HT, remise répartie)
         for (const prod of invoice.produits) {
           const prodName = prod.designation;
-          const prodAmount = Number(prod.montantTotal) * rate;
+          const prodAmount = Number(prod.montantTotal) * partNette;
           const currentProd = productsMap.get(prodName) || { name: prodName, amount: 0, quantity: 0 };
           currentProd.amount += prodAmount;
           currentProd.quantity += prod.quantite;
@@ -282,7 +279,7 @@ export async function GET(request: Request) {
     // Statistiques liées aux Paiements (Proforma)
     for (const paiement of invoicePaiements) {
       const monthKey = format(paiement.datePaiement, 'yyyy-MM');
-      const amount = Number(paiement.montant);
+      const amount = paiementEnFcfa(paiement, paiement.invoice.devise);
 
       if (proformaMonthlyData.has(monthKey)) {
         if (paiement.type === 'PAIEMENT') {

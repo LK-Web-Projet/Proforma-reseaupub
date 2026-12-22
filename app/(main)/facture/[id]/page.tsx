@@ -24,9 +24,16 @@ import {
     Clock, Ban,
     History, Landmark, CheckCircle2, ChevronLeft,
     AlertCircle, ExternalLink, Calculator,
-    Edit3, Save, X, Info, Package, Wallet, CheckSquare, Archive, Percent, LucideIcon,
-    Megaphone
+    Edit3, Save, X, Info, Package, Wallet, CheckSquare, Archive, LucideIcon,
+    Megaphone, Undo2, CalendarClock
 } from "lucide-react";
+import { MotifRevisionDialog, type RevisionDemandee } from "@/components/proforma/MotifRevisionDialog";
+import { MotifPerteBanniere, MotifPerteDialog, type SaisiePerte } from "@/components/proforma/MotifPerteDialog";
+import { perteDemandee } from "@/lib/motifPerte";
+import { numeroAvecVersion } from "@/lib/proformaVersion";
+import { EcheancierCard } from "@/components/proforma/EcheancierCard";
+import { echeancierParDefaut, lireEcheancier, type Echeance } from "@/lib/echeancier";
+import { dateValiditeParDefaut, enAttenteClient, estExpiree, jourValidite, libelleJour, validiteEffective } from "@/lib/validiteProforma";
 import {
   Dialog,
   DialogContent,
@@ -39,10 +46,15 @@ import {
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { LignesProduitsEditeur, type ChampLigneProduit } from "@/components/proforma/LignesProduitsEditeur";
+import { RemiseControle } from "@/components/proforma/RemiseControle";
+import { RemiseAccordBanniere, type EtatRemiseProforma } from "@/components/proforma/RemiseAccordBanniere";
 import { cn } from "@/lib/utils";
 import { ProduitModal } from "@/components/ProduitModal";
 import { useDroits } from "@/components/DroitsProvider";
 import { droitChangementStatutProforma } from "@/lib/permissions";
+import { verrouProforma } from "@/lib/proformaVerrou";
+import { paiementEnFcfa } from "@/lib/devises";
+import { AnnulerEcritureDialog, type EcritureAAnnuler } from "@/components/caisse/AnnulerEcritureDialog";
 import { DEVISE_OPTIONS, STATUT_FACTURE_OPTIONS, DISCOUNT_TYPE_OPTIONS, StatutFacture, UniteDuree, Devise } from "@/lib/constants";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "sonner";
@@ -61,6 +73,7 @@ import type { TypeDocumentProformaValue } from "@/lib/proformaPieces";
 import { CampagneProformaDialog, type SaisieCampagne } from "@/components/proforma/CampagneProformaDialog";
 import { enregistrerCampagneProforma } from "@/components/proforma/NomCampagne";
 import { libelleCampagneProforma, type CampagneDeProforma } from "@/lib/campagneProforma";
+import { TAUX_TVA } from "@/lib/taxes";
 
 type Campagne = {
   id: string;
@@ -79,6 +92,12 @@ type Paiement = {
   reference?: string | null;
   notes?: string | null;
   type: 'PAIEMENT' | 'DEPENSE';
+  cashJournalEntryId?: number | null;
+  /** Montant FCFA entré en caisse, quand la proforma est dans une autre devise. */
+  montantFcfa?: number | null;
+  /** Ligne qui annule une autre (montant négatif), ou ligne annulée par celle indiquée. */
+  paiementAnnuleId?: string | null;
+  annulation?: { id: string; notes: string | null } | null;
   /** Dépense reçue de CampTrack sans ligne de budget, sur une campagne qui a un budget. */
   aRattacherBudget?: boolean;
   /** Encaissement : nature (total, acompte, tranche, solde) et facture normalisée réglée. */
@@ -105,6 +124,8 @@ type Paiement = {
     lotPaiement?: LotPaiementResume | null;
   } | null;
 };
+
+const estAnnule = (p: Paiement) => !!p.annulation || !!p.paiementAnnuleId || !!p.cashJournalEntry?.budgetDepense?.annuleeAt;
 
 /** D'où vient une dépense de la proforma : budget (ligne, bon, facture), CampTrack, ou hors budget. */
 function OrigineDepense({ p }: { p: Paiement }) {
@@ -140,6 +161,13 @@ type Facture = CampagneDeProforma & {
   id: string;
   numero: string;
   dateCreation: string;
+  dateValidite?: string | null;
+  dateValidation?: string | null;
+  version?: number;
+  versionPartagee?: boolean;
+  dateFinPrestation?: string | null;
+  remiseAccordTaux?: number | string | null;
+  echeances?: { libelle: string; pourcentage: number | string; type: string; jours: number; dateFixe: string | null; ordre: number }[];
   objet: string;
   statut: StatutFacture;
   totalHT: number;
@@ -157,6 +185,17 @@ type Facture = CampagneDeProforma & {
   discountType?: "POURCENTAGE" | "MONTANT" | null;
   discountValue?: number | null;
   discountAmount?: number | null;
+  remiseTaux?: EtatRemiseProforma["remiseTaux"];
+  remiseMotif?: EtatRemiseProforma["remiseMotif"];
+  remiseAccord?: EtatRemiseProforma["remiseAccord"];
+  remiseDemandeePar?: EtatRemiseProforma["remiseDemandeePar"];
+  remiseDecidePar?: EtatRemiseProforma["remiseDecidePar"];
+  remiseDecideLe?: EtatRemiseProforma["remiseDecideLe"];
+  remiseDecisionCommentaire?: EtatRemiseProforma["remiseDecisionCommentaire"];
+  motifPerte?: string | null;
+  motifPerteDetail?: string | null;
+  perteLe?: string | null;
+  perteParNom?: string | null;
   client: {
     id: string;
     nom: string;
@@ -214,7 +253,35 @@ export default function FactureDetailPage() {
   const peutModifierContenu = peut("proforma.modifier");
   const peutChangerUnStatut = ["proforma.changerStatut", "proforma.valider", "proforma.annuler"].some((k) => peut(k));
   // Avec seulement un droit de statut, le mode « Modifier » ne propose que le statut.
-  const editionContenu = isEditing && peutModifierContenu;
+  // Même chose quand le contenu est verrouillé (argent reçu, bon du client ou facture jointe…).
+  const aRecette = (facture?.paiements ?? []).some((p) => p.type === 'PAIEMENT' && !estAnnule(p));
+  const verrou = facture ? verrouProforma({ statut: facture.statut, documents: facture.documents, aRecette }) : null;
+  const editionContenu = isEditing && peutModifierContenu && !verrou;
+  // Date de validité de l'offre : affichée tant que la proforma n'a pas été validée.
+  const validite = facture ? validiteEffective(facture) : null;
+  const validiteExpiree = !!validite && estExpiree(validite);
+  const [jourValiditeSaisi, setJourValiditeSaisi] = useState("");
+  // Modification d'une proforma déjà vue par le client : le serveur demande le motif de la nouvelle version.
+  const [revision, setRevision] = useState<RevisionDemandee | null>(null);
+  // Archivage ou annulation (affaire perdue) : statut demandé, en attente du motif.
+  const [perteCible, setPerteCible] = useState<string | null>(null);
+  // Motif d'une remise au-dessus du seuil (remise encadrée), envoyé avec la modification.
+  const [motifRemise, setMotifRemise] = useState("");
+  // Échéancier en vigueur (celui qui découle de l'acompte pour une proforma sans tranches) et sa saisie.
+  const echeancier: Echeance[] = facture
+    ? facture.echeances?.length
+      ? lireEcheancier(facture.echeances)
+      : echeancierParDefaut(facture.paymentConditionPercentage)
+    : [];
+  const [echeancierSaisi, setEcheancierSaisi] = useState<Echeance[]>([]);
+  // À l'ouverture du mode modification, le champ part de la date en vigueur.
+  useEffect(() => {
+    if (isEditing && facture) {
+      setJourValiditeSaisi(jourValidite(validiteEffective(facture)));
+      setEcheancierSaisi(facture.echeances?.length ? lireEcheancier(facture.echeances) : echeancierParDefaut(facture.paymentConditionPercentage));
+    }
+  }, [isEditing, facture]);
+  const [aAnnuler, setAAnnuler] = useState<EcritureAAnnuler | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [formData, setFormData] = useState<Partial<Facture> & { gestionnaireId?: string | null }>({});
@@ -374,21 +441,22 @@ export default function FactureDetailPage() {
     if (new URLSearchParams(window.location.search).get("modifier") !== "1") return;
     modificationDemandee.current = true;
     window.history.replaceState(null, "", window.location.pathname);
-    const verrouillee =
-      facture.documents?.some((d) => d.type === "BON_COMMANDE" || d.type === "FACTURE_NORMALISEE") || ["Payer", "Solde"].includes(facture.statut);
-    if (verrouillee || !(peutModifierContenu || peutChangerUnStatut)) {
-      toast.info("Cette proforma ne peut plus être modifiée (paiement en cours, ou bon de commande / facture normalisée joint).");
+    if (verrou || !(peutModifierContenu || peutChangerUnStatut)) {
+      toast.info(verrou ?? "Vous n'avez pas le droit de modifier cette proforma.");
       return;
     }
     setIsEditing(true);
-  }, [facture, peutModifierContenu, peutChangerUnStatut]);
+  }, [facture, verrou, peutModifierContenu, peutChangerUnStatut]);
 
   const handleSendEmail = async () => {
     setIsSending(true);
     try {
       const response = await fetch(`/api/factures/${id}/send-email`, { method: "POST" });
-      if (response.ok) toast.success("E-mail envoyé avec succès !");
-      else toast.error("Erreur lors de l'envoi de l'e-mail.");
+      if (response.ok) { toast.success("E-mail envoyé avec succès !"); await fetchFacture(); }
+      else {
+        const data = await response.clone().json().catch(() => null);
+        toast.error(data?.error ?? ((await response.text().catch(() => "")) || "Erreur lors de l'envoi de l'e-mail."));
+      }
     } catch (error) {
       toast.error("Erreur réseau lors de l'envoi.");
     } finally {
@@ -398,26 +466,63 @@ export default function FactureDetailPage() {
 
   // Enregistre la modification ; avec le nom de campagne quand elle passe à « Validée ». Lève une
   // erreur portant le message du serveur.
-  const envoyerMiseAJour = async (campagne?: SaisieCampagne) => {
+  const envoyerMiseAJour = async (campagne?: SaisieCampagne, motifRevision?: string, perte?: SaisiePerte) => {
     const totalHT = formData.produits?.reduce((acc, p) => acc + computeLineTotal(p), 0) || 0;
-    const tva = formData.isTaxExempt ? 0 : totalHT * 0.18;
+    const tva = formData.isTaxExempt ? 0 : totalHT * TAUX_TVA;
     const totalTTC = totalHT + tva;
-    const updatedData = peutModifierContenu
-      ? { ...formData, totalHT, tva, totalTTC, produits: formData.produits?.map(p => ({...p, montantTotal: computeLineTotal(p)})) }
-      : { statut: formData.statut };
+    const { dateValidite: _dateFiche, ...donneesFiche } = formData;
+    const updatedData = {
+      ...(editionContenu
+        ? { ...donneesFiche, totalHT, tva, totalTTC, produits: formData.produits?.map(p => ({...p, montantTotal: computeLineTotal(p)})), echeancier: echeancierSaisi }
+        : { statut: formData.statut }),
+      ...(validite && jourValiditeSaisi && jourValiditeSaisi !== jourValidite(validite) ? { dateValidite: jourValiditeSaisi } : {}),
+    };
 
     const res = await fetch(`/api/factures/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...updatedData, ...(campagne ?? {}) }),
+      body: JSON.stringify({
+        ...updatedData,
+        ...(campagne ?? {}),
+        ...(motifRevision ? { motifRevision } : {}),
+        ...(perte ?? {}),
+        ...(editionContenu && motifRemise.trim() ? { motifRemise: motifRemise.trim() } : {}),
+      }),
     });
     if (!res.ok) {
       const data = await res.json().catch(() => null);
+      if (res.status === 409 && data?.motifRequis) {
+        setRevision({ revalidation: !!data.revalidation, budgetLie: !!data.budgetLie, versionSuivante: Number(data.versionSuivante) || 2 });
+        return;
+      }
+      if (res.status === 409 && data?.motifPerteRequis) {
+        setPerteCible(String(data.cible || formData.statut));
+        return;
+      }
       throw new Error(data?.error || "Erreur lors de la mise à jour.");
     }
     await fetchFacture();
     setIsEditing(false);
-    toast.success(campagne ? "Proforma validée." : "Facture mise à jour avec succès !");
+    setRevision(null);
+    setPerteCible(null);
+    setMotifRemise("");
+    toast.success(
+      campagne ? "Proforma validée." : motifRevision ? "Nouvelle version enregistrée." : perte ? (formData.statut === "Annuler" ? "Proforma annulée." : "Proforma archivée.") : "Facture mise à jour avec succès !"
+    );
+  };
+
+  const enregistrerFinPrestation = async (jour: string | null) => {
+    const res = await fetch(`/api/factures/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dateFinPrestation: jour }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      throw new Error(data?.error || "Erreur lors de l'enregistrement.");
+    }
+    await fetchFacture();
+    toast.success(jour ? "Date de fin de prestation enregistrée." : "Date de fin de prestation effacée.");
   };
 
   const handleUpdateFacture = async () => {
@@ -425,6 +530,11 @@ export default function FactureDetailPage() {
     // Passage à « Validée » : le nom de campagne est demandé d'abord (fenêtre obligatoire).
     if (formData.statut === "Valider" && facture?.statut !== "Valider") {
       setFenetreCampagne("VALIDATION");
+      return;
+    }
+    // Archivage (sauf proforma soldée) ou annulation : le motif de perte est demandé d'abord.
+    if (facture && perteDemandee(facture.statut, formData.statut)) {
+      setPerteCible(formData.statut ?? null);
       return;
     }
     setIsSaving(true);
@@ -570,7 +680,7 @@ export default function FactureDetailPage() {
       )
     : 0;
   const currentTotalHTApresRemise = currentTotalHT - currentDiscountAmount;
-  const currentTVA = editionContenu ? (formData.isTaxExempt ? 0 : currentTotalHTApresRemise * 0.18) : Number(facture.tva);
+  const currentTVA = editionContenu ? (formData.isTaxExempt ? 0 : currentTotalHTApresRemise * TAUX_TVA) : Number(facture.tva);
   const currentTotalTTC = currentTotalHTApresRemise + currentTVA;
 
   return (
@@ -580,6 +690,8 @@ export default function FactureDetailPage() {
         onClose={() => setIsProduitModalOpen(false)}
         onSuccess={handleProduitCreated}
       />
+      <MotifRevisionDialog revision={revision} onFermer={() => setRevision(null)} onConfirmer={(motif) => envoyerMiseAJour(undefined, motif)} />
+      <MotifPerteDialog cible={perteCible} onFermer={() => setPerteCible(null)} onConfirmer={(saisie) => envoyerMiseAJour(undefined, undefined, saisie)} />
       <CampagneProformaDialog
         open={fenetreCampagne !== null}
         onOpenChange={(o) => !o && setFenetreCampagne(null)}
@@ -595,16 +707,25 @@ export default function FactureDetailPage() {
             </Button>
             <div>
                 <div className="flex items-center gap-2 mb-1">
-                    <h1 className="text-2xl font-extrabold tracking-tight">Facture {facture.numero}</h1>
+                    <h1 className="text-2xl font-extrabold tracking-tight">Facture {numeroAvecVersion(facture.numero, facture.version)}</h1>
                     {isEditing ? (
                         <div className="flex items-center gap-2">
-                             <Select value={formData.statut} onValueChange={(v: StatutFacture) => setFormData(p => ({...p, statut: v}))}>
+                             <Select value={formData.statut} onValueChange={(v: StatutFacture) => {
+                                setFormData(p => ({...p, statut: v}));
+                                if (validiteExpiree && (enAttenteClient(v) || (v === "Valider" && facture.statut !== "Valider"))) setJourValiditeSaisi(jourValidite(dateValiditeParDefaut()));
+                             }}>
                                 <SelectTrigger className="h-8 w-32 font-bold"><SelectValue /></SelectTrigger>
                                 <SelectContent>
                                     {STATUT_FACTURE_OPTIONS.filter(o => { const d = droitChangementStatutProforma(facture.statut, o.value); return !d || peut(d); }).map(o => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
                                 </SelectContent>
                             </Select>
-                            {peutModifierContenu && (
+                            {formData.statut && (enAttenteClient(formData.statut) || (formData.statut === "Valider" && facture.statut !== "Valider")) && (
+                              <label className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground" title="Offre valable jusqu'au (inclus)">
+                                <CalendarClock className="h-3.5 w-3.5" /> Valable jusqu&apos;au
+                                <Input type="date" className="h-8 w-36" value={jourValiditeSaisi} onChange={(e) => setJourValiditeSaisi(e.target.value)} />
+                              </label>
+                            )}
+                            {editionContenu && (
                             <Select value={formData.devise} onValueChange={(v: Devise) => setFormData(p => ({...p, devise: v}))}>
                                 <SelectTrigger className="h-8 w-24"><SelectValue /></SelectTrigger>
                                 <SelectContent>
@@ -638,13 +759,18 @@ export default function FactureDetailPage() {
                 ) : null}
                 <p className="text-xs text-muted-foreground font-medium flex items-center gap-2">
                     <Calendar className="w-3 h-3" /> Créée le {new Date(facture.dateCreation).toLocaleDateString("fr-FR", { day: 'numeric', month: 'long', year: 'numeric' })}
+                    {validite && !facture.dateValidation && (enAttenteClient(facture.statut) || facture.statut === "Archiver") && (
+                      <span className={cn("flex items-center gap-1", validiteExpiree ? "font-semibold text-red-600" : "")}>
+                        · <CalendarClock className="w-3 h-3" /> {validiteExpiree ? `Offre expirée le ${libelleJour(validite)}` : `Valable jusqu'au ${libelleJour(validite)}`}
+                      </span>
+                    )}
                 </p>
             </div>
         </div>
         <div className="flex flex-wrap gap-2 w-full md:w-auto">
-            {!facture.documents?.some((d) => d.type === "BON_COMMANDE" || d.type === "FACTURE_NORMALISEE") && (peutModifierContenu || peutChangerUnStatut) && (
-                <Button onClick={() => setIsEditing(!isEditing)} variant={isEditing ? "destructive" : "outline"} size="sm" disabled={["Payer", "Solde"].includes(facture.statut)}>
-                    {isEditing ? <><X className="w-4 h-4 mr-2" /> Annuler</> : <><Edit3 className="w-4 h-4 mr-2" /> Modifier</>}
+            {(verrou ? peutChangerUnStatut && (!aRecette || facture.statut === "Solde") : peutModifierContenu || peutChangerUnStatut) && (
+                <Button onClick={() => setIsEditing(!isEditing)} variant={isEditing ? "destructive" : "outline"} size="sm" title={verrou ?? undefined}>
+                    {isEditing ? <><X className="w-4 h-4 mr-2" /> Annuler</> : <><Edit3 className="w-4 h-4 mr-2" /> {verrou ? "Changer le statut" : "Modifier"}</>}
                 </Button>
             )}
             {peut("proforma.exporter") && (
@@ -670,6 +796,20 @@ export default function FactureDetailPage() {
         </div>
       </div>
 
+      {/* Remise encadrée : accord en cours ou donné (lecture), contrôle du seuil (modification). */}
+      {!isEditing && <MotifPerteBanniere proforma={facture} soldee={aRecette && Number(facture.resteAPayer) <= 0} />}
+      {!editionContenu && <RemiseAccordBanniere proformaId={facture.id} etat={facture} onDecision={fetchFacture} />}
+      {editionContenu && (
+        <RemiseControle
+          lignes={(formData.produits ?? []).map((p) => ({ ...p, prixCatalogue: allProduits.find((x) => x.id === p.produitId)?.prixUnitaire }))}
+          remise={{ active: formData.isDiscountEnabled, type: formData.discountType, valeur: formData.discountValue }}
+          devise={displayDevise || "XOF"}
+          motif={motifRemise || (facture.remiseMotif ?? "")}
+          onMotif={setMotifRemise}
+          accordActuel={{ accord: facture.remiseAccord, tauxAccorde: facture.remiseAccordTaux === null || facture.remiseAccordTaux === undefined ? null : Number(facture.remiseAccordTaux) }}
+        />
+      )}
+
       {/* En modification, tout sur la largeur de l'écran : les lignes de produits s'affichent en entier. */}
       <div className={cn("grid grid-cols-1 gap-8", !editionContenu && "lg:grid-cols-3")}>
         <div className={cn("space-y-8", !editionContenu && "lg:col-span-2")}>
@@ -686,21 +826,6 @@ export default function FactureDetailPage() {
                                     <div className="flex items-center gap-2">
                                         <Switch checked={formData.isTaxExempt || false} onCheckedChange={(v) => setFormData(p => ({...p, isTaxExempt: v}))} />
                                         <span className="text-xs font-bold uppercase">Exonérer TVA</span>
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                        <Percent className="w-4 h-4 text-muted-foreground" />
-                                        <Select
-                                            value={String(formData.paymentConditionPercentage ?? 0)}
-                                            onValueChange={(v) => setFormData(p => ({...p, paymentConditionPercentage: Number(v)}))}
-                                        >
-                                            <SelectTrigger className="h-8 w-20 font-bold"><SelectValue /></SelectTrigger>
-                                            <SelectContent>
-                                                {[0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map((v) => (
-                                                    <SelectItem key={v} value={String(v)}>{v}%</SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                        <span className="text-xs font-bold uppercase">Acompte</span>
                                     </div>
                                 </div>
                                 <div className="flex items-center gap-2">
@@ -818,6 +943,17 @@ export default function FactureDetailPage() {
                 </CardContent>
             </Card>
 
+            <EcheancierCard
+              proforma={{ ...facture, devise: facture.devise, dateValidation: facture.dateValidation ?? null, dateFinPrestation: facture.dateFinPrestation ?? null }}
+              echeancier={echeancier}
+              edition={editionContenu}
+              echeancierSaisi={echeancierSaisi}
+              onEcheancierSaisi={setEcheancierSaisi}
+              totalEdition={currentTotalTTC}
+              peutSaisirFin={peutModifierContenu || peutChangerUnStatut}
+              onFinPrestation={enregistrerFinPrestation}
+            />
+
             {/* Financial History */}
             <Card className="border-none shadow-md">
                 <CardHeader className="bg-slate-50/50 border-b flex flex-row items-center justify-between">
@@ -850,7 +986,7 @@ export default function FactureDetailPage() {
                             </TableHeader>
                             <TableBody>
                                 {facture.paiements?.length > 0 ? facture.paiements.map(p => (
-                                    <TableRow key={p.id}>
+                                    <TableRow key={p.id} className={cn(estAnnule(p) && "bg-slate-50 opacity-70")}>
                                         <TableCell className="pl-6 text-xs text-muted-foreground whitespace-nowrap">{new Date(p.datePaiement).toLocaleDateString("fr-FR")}</TableCell>
                                         <TableCell className="max-w-[220px]">
                                             <div className="flex flex-col">
@@ -868,6 +1004,12 @@ export default function FactureDetailPage() {
                                                 </TooltipProvider>
                                                 <span className="text-[10px] text-muted-foreground uppercase">{p.methode ? libelleMoyenPaiement(p.methode) : "-"}</span>
                                                 <OrigineDepense p={p} />
+                                                {p.annulation && (
+                                                    <span className="mt-1 w-fit rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-medium text-red-700" title={p.annulation.notes ?? undefined}>Annulé</span>
+                                                )}
+                                                {p.paiementAnnuleId && (
+                                                    <span className="mt-1 w-fit max-w-full truncate rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-medium text-slate-700" title={p.notes ?? undefined}>{p.notes ?? "Annulation"}</span>
+                                                )}
                                                 {p.type === 'PAIEMENT' && (natureEncaissementLabel(p.natureEncaissement) || p.factureDocument) && (
                                                     <div className="mt-1 flex flex-wrap gap-1">
                                                         {natureEncaissementLabel(p.natureEncaissement) && (
@@ -884,8 +1026,11 @@ export default function FactureDetailPage() {
                                                 )}
                                             </div>
                                         </TableCell>
-                                        <TableCell className="text-right font-bold text-green-600 whitespace-nowrap">{p.type === 'PAIEMENT' ? formatMoney(p.montant) : ""}</TableCell>
-                                        <TableCell className="text-right font-bold text-red-600 whitespace-nowrap">{p.type === 'DEPENSE' ? formatMoney(p.montant) : ""}</TableCell>
+                                        <TableCell className="text-right font-bold text-green-600 whitespace-nowrap">
+                                            <span className={cn(p.annulation && "line-through")}>{p.type === 'PAIEMENT' ? formatMoney(p.montant) : ""}</span>
+                                            {p.type === 'PAIEMENT' && p.montantFcfa != null && <span className="block text-[10px] font-normal text-muted-foreground">{Number(p.montantFcfa).toLocaleString("fr-FR")} FCFA en caisse</span>}
+                                        </TableCell>
+                                        <TableCell className="text-right font-bold text-red-600 whitespace-nowrap"><span className={cn(p.annulation && "line-through")}>{p.type === 'DEPENSE' ? `${Math.round(Number(p.montant)).toLocaleString("fr-FR")} FCFA` : ""}</span></TableCell>
                                         <TableCell className="text-center pr-6">
                                             <div className="flex items-center justify-center gap-1">
                                                 {p.cashJournalEntry?.attachments?.map(att => (
@@ -906,6 +1051,27 @@ export default function FactureDetailPage() {
                                                         <Upload className="w-4 h-4" />
                                                     </Button>
                                                 )}
+                                                {p.cashJournalEntryId && !p.paiementAnnuleId && (
+                                                    <Button asChild variant="ghost" size="icon" className="h-8 w-8" title={p.type === 'PAIEMENT' ? "Reçu à remettre au client (PDF)" : "Pièce de caisse (PDF)"}>
+                                                        <a href={`/api/cash-journal/${p.cashJournalEntryId}/piece`} target="_blank" rel="noopener noreferrer"><Receipt className="w-4 h-4" /></a>
+                                                    </Button>
+                                                )}
+                                                {p.cashJournalEntryId && !estAnnule(p) && peut("finance.annuler") && !p.cashJournalEntry?.budgetDepense && !p.cashJournalEntry?.lotPaiement && (
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="icon"
+                                                        className="h-8 w-8 text-red-600"
+                                                        title={p.type === 'PAIEMENT' ? "Annuler cet encaissement" : "Annuler cette dépense"}
+                                                        onClick={() => setAAnnuler({
+                                                            id: p.cashJournalEntryId!,
+                                                            libelle: `${p.type === 'PAIEMENT' ? 'Encaissement' : 'Dépense'} — ${facture.numero}${p.reference ? ` — ${p.reference}` : ''}`,
+                                                            montant: Number(p.montantFcfa ?? p.montant),
+                                                            type: p.type === 'PAIEMENT' ? 'RECETTE' : 'DEPENSE',
+                                                        })}
+                                                    >
+                                                        <Undo2 className="w-4 h-4" />
+                                                    </Button>
+                                                )}
                                             </div>
                                         </TableCell>
                                     </TableRow>
@@ -923,7 +1089,7 @@ export default function FactureDetailPage() {
                 invoiceId={facture.id}
                 statut={facture.statut}
                 resteAPayer={Number(facture.resteAPayer)}
-                aRecette={(facture.paiements ?? []).some((p) => p.type === 'PAIEMENT')}
+                aRecette={aRecette}
                 documents={facture.documents ?? []}
                 peutJoindre={peut("proforma.pieces")}
                 demandeAjout={ajoutPiece}
@@ -1034,12 +1200,6 @@ export default function FactureDetailPage() {
                         <span>TVA (18%)</span>
                         <span className="font-mono">{formatMoney(currentTVA)}</span>
                     </div>
-                    {(editionContenu ? formData.paymentConditionPercentage : facture.paymentConditionPercentage) ? (
-                        <div className="flex justify-between text-xs font-bold text-yellow-200 bg-yellow-900/30 p-2 rounded-lg border border-yellow-700/50">
-                            <span className="flex items-center gap-1"><Percent className="w-3 h-3" /> Acompte requis ({(editionContenu ? formData.paymentConditionPercentage : facture.paymentConditionPercentage)}%)</span>
-                            <span className="font-mono">{formatMoney(currentTotalTTC * ((editionContenu ? formData.paymentConditionPercentage : facture.paymentConditionPercentage) || 0) / 100)}</span>
-                        </div>
-                    ) : null}
                     <div className="py-4 border-y border-white/10">
                         <div className="flex justify-between items-end">
                             <span className="text-xs font-bold uppercase opacity-60">Total TTC</span>
@@ -1054,8 +1214,8 @@ export default function FactureDetailPage() {
                         {facture.resteAPayer > 0 ? <AlertCircle className="w-6 h-6 text-orange-200" /> : <CheckCircle2 className="w-6 h-6 text-green-200" />}
                     </div>
                     <div className="pt-2 flex justify-between items-center text-xs">
-                        <span className="opacity-70 italic">Marge nette générée</span>
-                        <span className="font-bold">{formatMoney(facture.paiements.filter(p => p.type === 'PAIEMENT').reduce((a, b) => a + Number(b.montant), 0) - facture.paiements.filter(p => p.type === 'DEPENSE').reduce((a, b) => a + Number(b.montant), 0))}</span>
+                        <span className="opacity-70 italic" title="Argent reçu moins argent dépensé à ce jour. La marge, elle, est dans « Rentabilité ».">Encaissé − dépensé</span>
+                        <span className="font-bold">{Math.round(facture.paiements.reduce((s, p) => s + (p.type === 'PAIEMENT' ? 1 : -1) * paiementEnFcfa(p, facture.devise), 0)).toLocaleString("fr-FR")} FCFA</span>
                     </div>
                 </CardContent>
             </Card>
@@ -1084,6 +1244,8 @@ export default function FactureDetailPage() {
             </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <AnnulerEcritureDialog ecriture={aAnnuler} onClose={() => setAAnnuler(null)} onSuccess={fetchFacture} />
 
       {/* Encaissement et dépense d’une campagne sans budget : mêmes fenêtres que le journal de caisse. */}
       <EncaissementClientDialog

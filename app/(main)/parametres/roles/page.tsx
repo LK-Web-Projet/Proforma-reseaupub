@@ -14,9 +14,11 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
 import { toast } from "sonner";
-import { ChevronLeft, ShieldCheck, Plus, Pencil } from "lucide-react";
+import { ChevronLeft, ShieldCheck, Plus, Pencil, Trash2 } from "lucide-react";
 import { PAGE_LABELS, PageKey, permissionsCoherentes } from "@/lib/permissions";
 import { useDroits } from "@/components/DroitsProvider";
+import { MAX_ETAPES_RELANCE, SEQUENCE_DEFAUT, TYPES_RELANCE, schemaSequenceRelance, type EtapeRelance, type TypeRelance } from "@/lib/crmRelances";
+import { LIBELLES_TYPE_ACTIVITE } from "@/lib/crmActivites";
 
 type TypeBudgetValue = "MENSUEL" | "PONCTUEL" | "CAMPAGNE" | "TIERS";
 const TYPES_BUDGET: { value: TypeBudgetValue; label: string }[] = [
@@ -76,6 +78,17 @@ const BUDGET_FLAGS: { key: BudgetFlag; label: string; short: string; description
   },
 ];
 
+type CrmLu = { seuilFidelisation: number; sequenceRelance?: EtapeRelance[]; probabilites?: { PROSPECT: number; DISCUSSION: number; DEVIS: number } };
+type EtapeSaisie = { jours: string; type: TypeRelance; objet: string; alerter: boolean };
+const versEtapesSaisie = (l: EtapeRelance[]): EtapeSaisie[] => l.map((e) => ({ jours: String(e.jours), type: e.type, objet: e.objet, alerter: e.alerter }));
+const crmVersSaisie = (c: CrmLu) => ({
+  seuilFidelisation: String(c.seuilFidelisation),
+  sequence: versEtapesSaisie(c.sequenceRelance?.length ? c.sequenceRelance : SEQUENCE_DEFAUT),
+  PROSPECT: String(c.probabilites?.PROSPECT ?? 10),
+  DISCUSSION: String(c.probabilites?.DISCUSSION ?? 25),
+  DEVIS: String(c.probabilites?.DEVIS ?? 50),
+});
+
 export default function RolesPage() {
   const { peut, charge } = useDroits();
   const [roles, setRoles] = useState<Role[]>([]);
@@ -94,6 +107,12 @@ export default function RolesPage() {
   // Délai de relance proposé pour une facture normalisée envoyée au client.
   const [delaiRelance, setDelaiRelance] = useState("");
   const [isSavingRelance, setIsSavingRelance] = useState(false);
+  // Remise encadrée des proformas (seuil d'accord, plafond, prix baissés comptés).
+  const [remise, setRemise] = useState({ seuil: "", plafond: "", compterBaissePrix: true });
+  const [isSavingRemise, setIsSavingRemise] = useState(false);
+  // Suivi commercial : seuil « Fidélisé » et délai de relance d'un devis.
+  const [crm, setCrm] = useState({ seuilFidelisation: "", sequence: [] as EtapeSaisie[], PROSPECT: "", DISCUSSION: "", DEVIS: "" });
+  const [isSavingCrm, setIsSavingCrm] = useState(false);
 
   useEffect(() => {
     fetch("/api/budget-config")
@@ -105,6 +124,10 @@ export default function RolesPage() {
         setPlafondPetite(String(data.plafondPetiteDepense ?? ""));
         setLiasseExigee(data.liasseExigeePourSolde ?? true);
         if (data.delaiRelanceFactureClient) setDelaiRelance(String(data.delaiRelanceFactureClient));
+        if (data.crm) setCrm(crmVersSaisie(data.crm));
+        if (data.remise) {
+          setRemise({ seuil: String(data.remise.seuil), plafond: data.remise.plafond === null ? "" : String(data.remise.plafond), compterBaissePrix: !!data.remise.compterBaissePrix });
+        }
         if (data.delaisPaiement) {
           setDelais({
             fournisseur: String(data.delaisPaiement.fournisseur),
@@ -143,6 +166,66 @@ export default function RolesPage() {
       toast.error(error instanceof Error ? error.message : "Erreur.");
     } finally {
       setIsSavingDelais(false);
+    }
+  };
+
+  const enregistrerRemise = async () => {
+    const seuil = Number(remise.seuil);
+    const plafond = remise.plafond.trim() === "" ? null : Number(remise.plafond);
+    if (remise.seuil.trim() === "" || !Number.isFinite(seuil) || seuil < 0 || seuil > 100) return void toast.error("Le seuil est un pourcentage entre 0 et 100.");
+    if (plafond !== null && (!Number.isFinite(plafond) || plafond < seuil || plafond > 100)) {
+      return void toast.error("Le plafond est un pourcentage entre le seuil et 100 (ou vide pour aucun plafond).");
+    }
+    setIsSavingRemise(true);
+    try {
+      const res = await fetch("/api/budget-config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ remise: { seuil, plafond, compterBaissePrix: remise.compterBaissePrix } }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : "Erreur lors de l'enregistrement.");
+      setRemise({ seuil: String(data.remise.seuil), plafond: data.remise.plafond === null ? "" : String(data.remise.plafond), compterBaissePrix: !!data.remise.compterBaissePrix });
+      toast.success("Règles de remise enregistrées !");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Erreur.");
+    } finally {
+      setIsSavingRemise(false);
+    }
+  };
+
+  const enregistrerCrm = async () => {
+    const seuilFidelisation = Number(crm.seuilFidelisation);
+    const probabilites = { PROSPECT: Number(crm.PROSPECT), DISCUSSION: Number(crm.DISCUSSION), DEVIS: Number(crm.DEVIS) };
+    if (Object.values(probabilites).some((v) => !Number.isInteger(v) || v < 0 || v > 100)) {
+      return void toast.error("Les probabilités sont des pourcentages entiers, de 0 à 100.");
+    }
+    if (!(probabilites.PROSPECT <= probabilites.DISCUSSION && probabilites.DISCUSSION <= probabilites.DEVIS)) {
+      return void toast.error("Les probabilités doivent monter d'une étape à l'autre : prospect ≤ en discussion ≤ devis.");
+    }
+    if (!Number.isInteger(seuilFidelisation) || seuilFidelisation < 2 || seuilFidelisation > 100) {
+      return void toast.error("Le seuil « Fidélisé » est un nombre entier de proformas validées, entre 2 et 100.");
+    }
+    const sequence = schemaSequenceRelance.safeParse(crm.sequence.map((e) => ({ ...e, jours: Number(e.jours) })));
+    if (!sequence.success) {
+      return void toast.error(`Relances d'un devis : ${sequence.error.issues[0]?.message ?? "saisie incorrecte."}`);
+    }
+    const sequenceRelance = sequence.data;
+    setIsSavingCrm(true);
+    try {
+      const res = await fetch("/api/budget-config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ crm: { seuilFidelisation, sequenceRelance, probabilites } }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : "Erreur lors de l'enregistrement.");
+      setCrm(crmVersSaisie(data.crm));
+      toast.success("Réglages du suivi commercial enregistrés !");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Erreur.");
+    } finally {
+      setIsSavingCrm(false);
     }
   };
 
@@ -502,6 +585,157 @@ export default function RolesPage() {
               </Button>
             </div>
           </div>
+        </CardContent>
+      </Card>
+
+      <Card className="mt-6">
+        <CardContent className="pt-6 space-y-4">
+          <div>
+            <p className="text-sm font-medium">Suivi commercial (clients et prospects)</p>
+            <p className="text-xs text-muted-foreground">
+              Un client passe « Fidélisé » tout seul à partir de ce nombre de proformas validées (baisser le seuil fait passer tout de
+              suite les clients qui l&apos;atteignent ; le relever ne fait reculer personne).
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-xl">
+            <div className="space-y-1">
+              <Label htmlFor="crm-seuil" className="text-xs">Fidélisé à partir de (proformas validées)</Label>
+              <Input id="crm-seuil" type="number" min={2} max={100} step={1} value={crm.seuilFidelisation} onChange={(e) => setCrm((p) => ({ ...p, seuilFidelisation: e.target.value }))} />
+            </div>
+          </div>
+          <div className="space-y-2 max-w-3xl">
+            <p className="text-xs text-muted-foreground">
+              Relances d&apos;un devis envoyé sans réponse, en plusieurs temps : à chaque étape, une tâche est créée pour le commercial
+              du devis (une seule fois par proforma), le nombre de jours comptant depuis l&apos;envoi. Si la proforma est validée,
+              refusée ou annulée, les relances prévues sont retirées. « Prévenir la direction » envoie aussi une alerte aux personnes
+              qui voient les rapports de toute l&apos;équipe.
+            </p>
+            {crm.sequence.map((etape, i) => {
+              const changer = (modif: Partial<EtapeSaisie>) =>
+                setCrm((p) => ({ ...p, sequence: p.sequence.map((e, j) => (j === i ? { ...e, ...modif } : e)) }));
+              return (
+                <div key={i} className="flex flex-wrap items-end gap-2 rounded-md border p-2">
+                  <span className="text-xs font-medium w-16 pb-2">Relance {i + 1}</span>
+                  <div className="space-y-1 w-24">
+                    <Label htmlFor={`crm-rel-jours-${i}`} className="text-xs">Jour (J+)</Label>
+                    <Input id={`crm-rel-jours-${i}`} type="number" min={1} max={120} step={1} value={etape.jours} onChange={(e) => changer({ jours: e.target.value })} />
+                  </div>
+                  <div className="space-y-1 w-36">
+                    <Label htmlFor={`crm-rel-type-${i}`} className="text-xs">Action</Label>
+                    <select
+                      id={`crm-rel-type-${i}`}
+                      className="flex h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm"
+                      value={etape.type}
+                      onChange={(e) => changer({ type: e.target.value as TypeRelance })}
+                    >
+                      {TYPES_RELANCE.map((t) => (
+                        <option key={t} value={t}>{LIBELLES_TYPE_ACTIVITE[t]}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1 flex-1 min-w-[200px]">
+                    <Label htmlFor={`crm-rel-objet-${i}`} className="text-xs">Ce qu&apos;il faut faire</Label>
+                    <Input id={`crm-rel-objet-${i}`} maxLength={150} value={etape.objet} onChange={(e) => changer({ objet: e.target.value })} />
+                  </div>
+                  <label className="flex items-center gap-2 text-xs pb-2">
+                    <input type="checkbox" checked={etape.alerter} onChange={(e) => changer({ alerter: e.target.checked })} />
+                    Prévenir la direction
+                  </label>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Retirer la relance ${i + 1}`}
+                    disabled={crm.sequence.length <= 1}
+                    onClick={() => setCrm((p) => ({ ...p, sequence: p.sequence.filter((_, j) => j !== i) }))}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                </div>
+              );
+            })}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={crm.sequence.length >= MAX_ETAPES_RELANCE}
+                onClick={() =>
+                  setCrm((p) => {
+                    const dernier = Number(p.sequence[p.sequence.length - 1]?.jours) || 0;
+                    return { ...p, sequence: [...p.sequence, { jours: String(dernier + 7), type: "RELANCE", objet: "Relancer le devis", alerter: false }] };
+                  })
+                }
+              >
+                <Plus className="mr-1 h-4 w-4" /> Ajouter une relance
+              </Button>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setCrm((p) => ({ ...p, sequence: versEtapesSaisie(SEQUENCE_DEFAUT) }))}>
+                Revenir aux relances par défaut
+              </Button>
+            </div>
+          </div>
+          <div className="max-w-xl space-y-2">
+            <p className="text-xs text-muted-foreground">
+              Chances de signer, par étape (prévision pondérée du pipeline et des rapports) : le potentiel d&apos;un prospect ou d&apos;un client en
+              discussion, et le montant des devis en attente, sont multipliés par ce pourcentage.
+            </p>
+            <div className="grid grid-cols-3 gap-4">
+              {([
+                ["PROSPECT", "Prospect (%)"],
+                ["DISCUSSION", "En discussion (%)"],
+                ["DEVIS", "Devis envoyé (%)"],
+              ] as const).map(([cle, libelle]) => (
+                <div key={cle} className="space-y-1">
+                  <Label htmlFor={`crm-proba-${cle}`} className="text-xs">{libelle}</Label>
+                  <Input id={`crm-proba-${cle}`} type="number" min={0} max={100} step={1} value={crm[cle]} onChange={(e) => setCrm((p) => ({ ...p, [cle]: e.target.value }))} />
+                </div>
+              ))}
+            </div>
+          </div>
+          <Button onClick={enregistrerCrm} loading={isSavingCrm} disabled={isSavingCrm}>
+            {isSavingCrm ? "..." : "Enregistrer"}
+          </Button>
+        </CardContent>
+      </Card>
+
+      <Card className="mt-6">
+        <CardContent className="pt-6 space-y-4">
+          <div>
+            <p className="text-sm font-medium">Remises sur les proformas</p>
+            <p className="text-xs text-muted-foreground">
+              Au-dessus du seuil, le commercial indique un motif et la remise attend l&apos;accord d&apos;une personne qui a le droit
+              « Approuver les remises » : la proforma ne peut être ni envoyée ni validée avant. Au-dessus du plafond, la remise est refusée.
+              Le droit « Accorder une remise hors limite » dispense du seuil et du plafond (le motif reste demandé). Ces deux droits se
+              cochent par rôle, dans la grille ci-dessus (module Proforma).
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-xl">
+            <div className="space-y-1">
+              <Label htmlFor="remise-seuil" className="text-xs">Seuil d&apos;accord (%)</Label>
+              <Input id="remise-seuil" type="number" min={0} max={100} step="0.5" value={remise.seuil} onChange={(e) => setRemise((p) => ({ ...p, seuil: e.target.value }))} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="remise-plafond" className="text-xs">Plafond (%) — vide : aucun plafond</Label>
+              <Input id="remise-plafond" type="number" min={0} max={100} step="0.5" value={remise.plafond} onChange={(e) => setRemise((p) => ({ ...p, plafond: e.target.value }))} />
+            </div>
+          </div>
+          <label className="flex items-start justify-between gap-4 max-w-xl">
+            <span>
+              <span className="block text-sm font-medium">Compter les prix baissés sous le catalogue</span>
+              <span className="block text-xs text-muted-foreground">
+                Activé : un prix unitaire saisi en dessous du prix du catalogue compte comme une remise (il s&apos;ajoute à la remise pour
+                le contrôle du seuil). Proformas en FCFA seulement, le catalogue étant en FCFA.
+              </span>
+            </span>
+            <Switch
+              aria-label="Compter les prix baissés sous le catalogue"
+              checked={remise.compterBaissePrix}
+              onCheckedChange={(v) => setRemise((p) => ({ ...p, compterBaissePrix: v }))}
+            />
+          </label>
+          <Button onClick={enregistrerRemise} loading={isSavingRemise} disabled={isSavingRemise}>
+            {isSavingRemise ? "..." : "Enregistrer les règles de remise"}
+          </Button>
         </CardContent>
       </Card>
 

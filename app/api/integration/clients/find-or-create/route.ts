@@ -36,6 +36,16 @@ export async function POST(request: NextRequest) {
   const { nom, email, telephone, adresse } = validation.data;
 
   try {
+    // Nom d'une fiche fusionnée dans une autre (doublon) : on renvoie la fiche gardée, sans la recréer.
+    const fusion = await prisma.clientFusion.findFirst({
+      where: { ancienNom: { equals: nom, mode: "insensitive" } },
+      orderBy: { createdAt: "desc" },
+      select: { client: true },
+    });
+    if (fusion && !(await prisma.client.findUnique({ where: { nom }, select: { id: true } }))) {
+      return NextResponse.json(fusion.client, { status: 200 });
+    }
+
     const client = await prisma.client.upsert({
       where: { nom },
       update: {

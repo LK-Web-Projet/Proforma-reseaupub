@@ -104,10 +104,12 @@ export async function PATCH(
       return NextResponse.json(updatedFacture);
     }
 
-    const reference = formData.get("reference") as string | null;
-    const montant = formData.get("montant") as string | null;
-    const date = formData.get("date") as string | null;
-    const fournisseurId = formData.get("fournisseurId") as string | null;
+    // Facture lue dans le PDF : référence, montant, date et prestataire viennent du document, ils ne se modifient pas.
+    const lue = existing.lueAutomatiquement;
+    const reference = lue ? existing.reference : (formData.get("reference") as string | null);
+    const montant = lue ? String(Number(existing.montant)) : (formData.get("montant") as string | null);
+    const date = lue ? existing.date.toISOString() : (formData.get("date") as string | null);
+    const fournisseurId = lue ? existing.fournisseurId : (formData.get("fournisseurId") as string | null);
     const statusValue = formData.get("status") as string | null;
 
     if (!reference || !montant || !date || !fournisseurId) {
@@ -159,15 +161,15 @@ export async function PATCH(
       );
     }
 
-    if (reference !== existing.reference) {
+    if (reference !== existing.reference || fournisseurId !== existing.fournisseurId) {
       const duplicate = await prisma.factureFournisseur.findUnique({
-        where: { reference },
+        where: { fournisseurId_reference: { fournisseurId, reference } },
         select: { id: true },
       });
       if (duplicate) {
         return NextResponse.json(
           {
-            message: `Une facture avec la référence "${reference}" existe déjà.`,
+            message: `Ce prestataire a déjà une facture n° « ${reference} ».`,
           },
           { status: 409 },
         );
@@ -202,7 +204,7 @@ export async function PATCH(
     if (error instanceof Prisma.PrismaClientKnownRequestError) {
       if (error.code === "P2002") {
         return NextResponse.json(
-          { message: "Une facture avec cette référence existe déjà." },
+          { message: "Ce prestataire a déjà une facture avec ce numéro." },
           { status: 409 },
         );
       }

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { ActionBudget, OperationType, PaiementType } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { requireBudgetUser } from "@/lib/budgetAuth";
-import { recordCashMovement } from "@/lib/cashJournal";
+import { isErreurCaisse, recordCashMovement } from "@/lib/cashJournal";
 import { safeCreatedById } from "@/lib/authz";
 import { logBudget, recalculerStatutBudget } from "@/lib/budgetSuivi";
 import { sendDepenseAnnuleeNotification } from "@/lib/email/demandeBudget";
@@ -68,6 +68,8 @@ export async function POST(
           libelle,
           date_operation: now,
           createdById: caps.userId,
+          ecritureAnnuleeId: depense.cashJournalEntryId,
+          motifAnnulation: motif,
         });
 
         if (depense.invoiceId) {
@@ -128,7 +130,7 @@ export async function POST(
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    if (error instanceof AnnulationError) {
+    if (error instanceof AnnulationError || isErreurCaisse(error)) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
     console.error(`Erreur lors de l'annulation de la dépense ${depenseId}:`, error);

@@ -25,6 +25,911 @@ Ce qui a été demandé et pourquoi.
 
 ## REBUILD
 
+## 2026-12-22 (suite 3) — CRM : compte rendu obligatoire pour tout échange marqué fait
+
+**Demande / Contexte**
+Le compte rendu, déjà obligatoire au retour de WhatsApp ou d'un appel, doit l'être aussi pour tous les autres échanges.
+
+**Modifications apportées**
+- Règle générale (`refusPointEchange` dans `lib/crmPreuves.ts`, vérifiée par le serveur à la création et quand on marque une activité faite) :
+  - tout échange marqué fait (appel, WhatsApp, e-mail, rendez-vous, visite, relance) demande un compte rendu d'au moins 15 caractères ;
+  - exceptions : le résultat « Pas de réponse », et la note, qui demandait déjà un texte ;
+  - une activité seulement prévue, décalée ou annulée ne demande rien ;
+  - au retour de WhatsApp ou d'un appel lancé depuis l'application, le résultat reste aussi obligatoire.
+- Fenêtre « Fait » / « Noter » (`components/crm/Activites.tsx`) : le champ « Compte rendu de l'échange * » est mis en valeur, avec le guide et le compteur. Au retour de WhatsApp, il s'appelle « Point sur l'échange ». Avec « Pas de réponse », il devient facultatif.
+- Les activités créées automatiquement par l'application (relances prévues) ne sont pas concernées : elles sont créées « à faire ».
+
+**Vérifications**
+- Code sans erreur, style sans remarque, 152 tests réussis (anciens tests complétés d'un compte rendu, nouveau test sur les 6 types d'échange).
+- Scénario sur la base de test, dans une transaction annulée : 17/17, rien n'est resté en base.
+
+**À tester / points d'attention**
+- Les échanges déjà notés sans compte rendu restent tels quels ; la règle vaut pour les nouveaux.
+- Rien n'est en production ; modifications locales sur `review_code`, non enregistrées dans git.
+
+## 2026-12-22 (suite 2) — CRM : point sur l'échange obligatoire au retour de WhatsApp ou d'un appel
+
+**Demande / Contexte**
+Au retour de WhatsApp, faire le point sur l'échange est très important : un champ à remplir en plus de la capture.
+
+**Modifications apportées**
+- Le champ « Compte rendu » existait déjà (fenêtre « Fait »), mais il était facultatif. Au retour de WhatsApp ou d'un appel lancé depuis l'application, ce même champ devient « Point sur l'échange » (`components/crm/Activites.tsx`, propriété `pointRequis`) :
+  - il est obligatoire, avec 15 caractères au moins, et un compteur indique ce qui manque ;
+  - il est placé juste après le résultat et mis en valeur, avec un guide : ce qui a été dit, ce que le client attend (prix, quantités, délais), ce qui a été promis, la suite ;
+  - le résultat aussi est obligatoire ;
+  - « Pas de réponse » ne demande pas de point.
+  Ailleurs (bouton « Fait » ordinaire), rien ne change : le compte rendu reste facultatif.
+- La règle est aussi vérifiée par le serveur (`refusPointEchange` dans `lib/crmPreuves.ts`, appliquée par `lib/crmActivites.ts`) dès qu'une trace de lancement accompagne l'échange.
+- Le point ne peut plus être oublié (`components/crm/SuiviEchange.tsx`, `lib/crmEchangeEnCours.ts`) :
+  - « Plus tard », ou la fenêtre fermée sans enregistrer, laisse un bandeau en bas des pages Clients : « Point à faire : WhatsApp avec X à 10:32 », avec le bouton « Faire le point » ;
+  - le bandeau ne s'abandonne qu'après confirmation ;
+  - il disparaît au bout de 12 h.
+
+**Vérifications**
+- Code sans erreur, style sans remarque, 151 tests réussis (dont la règle du point, côté écran et côté serveur).
+- Scénario sur la base de test, dans une transaction annulée : 15/15 (dont le refus d'un retour de WhatsApp sans point), rien n'est resté en base.
+
+**À tester / points d'attention**
+- Sur tablette : retour de WhatsApp → point obligatoire ; « Plus tard » → bandeau ; « Pas de réponse ».
+- Rien n'est en production ; modifications locales sur `review_code`, non enregistrées dans git. La mise à jour de la base (`crm_preuves_echanges`) est déjà appliquée sur la base de test.
+
+## 2026-12-22 (suite) — CRM : WhatsApp ouvert directement, preuves des échanges (traces et captures)
+
+**Demande / Contexte**
+« Contacter via WhatsApp » doit ouvrir directement l'application WhatsApp. Et un « échange WhatsApp » noté dans l'historique ne prouvait rien : il était seulement déclaré à la main.
+
+**Modifications apportées**
+- **Ouverture directe** (`components/crm/Activites.tsx`, `lib/crmPreuves.ts`) : sur Android, le bouton WhatsApp ouvre l'application WhatsApp (ou WhatsApp Business) ; si aucune n'est installée, le navigateur passe tout seul par la page wa.me. Sur iPad / iPhone : l'application directement, avec repli sur wa.me au bout de 2 s si rien ne s'ouvre. À l'ordinateur : la page wa.me dans un nouvel onglet, comme avant.
+- **Trace automatique** (nouvelle table `OuvertureContact`, route `POST /api/clients/[id]/ouvertures`, `lib/crmEchangeEnCours.ts`) : toucher « WhatsApp » ou « Appeler » enregistre qui, quand, vers quel numéro et quel client ou contact. Boutons concernés : cartes d'activités prévues, fiche client (contacts), agenda (détail), Ma journée. Sur la fiche, le numéro d'un contact passe par ces boutons (l'ancien lien d'appel sans trace est retiré).
+- **Rappel au retour** (`components/crm/SuiviEchange.tsx`, monté dans `app/(main)/client/layout.tsx`) : quand le commercial revient dans l'application après WhatsApp ou l'appel, une fenêtre propose :
+  - « Noter l'échange » : termine l'activité prévue d'où il est parti, sinon note un échange avec le contact déjà choisi ;
+  - « Pas de réponse » : en un geste, la relance prévue reste à faire ;
+  - « Plus tard ».
+  Les écrans ouverts se rechargent ensuite.
+- **Rattachement** (`lib/crmActivitesServeur.ts`, champ `ouvertureId` des activités) : la trace va à l'échange noté. Elle est soit donnée par l'écran, soit reprise toute seule si le même commercial note, dans les 12 h, un échange du même canal pour le même client. La trace d'un collègue, une trace de plus de 12 h, ou une trace déjà utilisée n'est jamais reprise.
+- **Captures** (nouvelle table `PreuveActivite`, `lib/stockagePrive.ts`, routes `POST /api/activites/[id]/preuves` et `GET /api/activites/[id]/preuves/[preuveId]`) :
+  - jusqu'à 3 captures d'écran ou photos (images ou PDF, 8 Mo chacune) par échange fait, depuis la fenêtre de compte rendu ou après coup depuis l'historique ;
+  - fichiers rangés HORS du dossier public, dans `stockage-prive/` (ou le dossier `DOSSIER_STOCKAGE_PRIVE`) ;
+  - lisibles seulement par une personne qui a accès à ce client ;
+  - une capture ne peut pas être supprimée.
+- **Niveau de preuve affiché** (historique de la fiche, détail dans l'agenda) :
+  - « Capture jointe » (vert) ;
+  - « Lancé depuis l'application » (bleu, avec l'heure et le numéro) ;
+  - « Déclaré » (orange : noté à la main, sans trace).
+- `GET /api/activites/[id]` ajouté (lecture d'une activité, pour le rappel au retour).
+- Mise à jour de la base : `prisma/migrations/20261224100000_crm_preuves_echanges` (deux nouvelles tables, rien de modifié ni d'effacé). `.gitignore` : `/stockage-prive/`.
+
+**Erreurs rencontrées & solutions**
+- Les tests existants utilisent une fausse base qui ne connaissait pas les traces → fausse base complétée, et 4 tests ajoutés sur le rattachement.
+
+**Vérifications**
+- Code sans erreur, style sans remarque, construction complète de l'application réussie.
+- 149 tests réussis (dont `tests/crmPreuves.test.ts` : niveaux, délai de 12 h, formats acceptés, liens WhatsApp, rangement privé et refus d'un chemin qui sort du dossier).
+- Scénario complet sur la base de test, dans une transaction annulée : 14/14, rien n'est resté en base. La mise à jour de l'étape 3 était déjà appliquée sur la base de test.
+
+**À tester / points d'attention**
+- **Limite** : sans l'interface officielle WhatsApp Business, l'application ne peut pas lire les conversations. La preuve la plus forte reste la capture jointe.
+- **Base de test** : appliquer la mise à jour (`pnpm prisma migrate deploy`, jamais `migrate dev` ni reset).
+- **Production (DevOps)** :
+  - le dossier `stockage-prive` doit être conservé d'un déploiement à l'autre (volume Docker), sinon les captures sont perdues ;
+  - si un serveur intermédiaire (nginx…) limite la taille des envois, prévoir au moins 10 Mo : les captures partent une par une, 8 Mo au plus chacune (l'application elle-même refuse plus de 10 Mo par envoi).
+- **Sur tablette** : ouverture de WhatsApp (Android et iPad), rappel au retour, envoi d'une capture depuis la galerie ou l'appareil photo.
+- Rien n'est en production ; modifications locales sur la branche `review_code`, non enregistrées dans git.
+
+## 2026-12-22 — CRM : écrans commerciaux adaptés à la tablette, choix du client dans l'agenda
+
+**Demande / Contexte**
+Dans l'agenda, la première fenêtre (choisir le client ou le prospect d'un rendez-vous) était trop petite : la liste se voyait mal, même en cherchant. Les écrans commerciaux servent sur le terrain : tout doit être confortable à la tablette.
+
+**Modifications apportées**
+- **Choix du client** (`components/crm/ChoixClient.tsx`, utilisé dans l'agenda, la fusion et le départ d'un contact) : la liste s'affichait par-dessus le champ, dans une petite fenêtre qui la coupait. Désormais grand champ de recherche et, juste en dessous, liste en grandes lignes à toucher (nom, étape, type, ville, téléphone) ; clients récents avant même de taper ; flèches et Entrée au clavier ; sur tablette, le clavier ne s'ouvre pas tout seul (il cacherait la liste).
+- **Recherche des clients** (`app/api/clients/recherche/route.ts`) : par nom, ville, nom d'une personne à contacter, ou téléphone (chiffres seuls : « 97 00 00 01 » trouve « +229 97000001 », y compris le téléphone d'un contact) ; 30 résultats ; sans texte, les clients qui ont bougé récemment.
+- **Agenda** (`app/(main)/client/agenda/page.tsx`) : vue « Jour » (heures plus hautes, activité avec objet, contact, lieu), choisie d'office sur un écran de moins de 1 024 px (tablette en hauteur) ; « + N autres » du mois ouvre la journée ; boutons plus grands ; fenêtre « Prévoir une activité » large : toucher un client passe directement à la suite ; client absent → « Nouveau prospect » créé sur place avec le nom tapé, puis le rendez-vous.
+- **Nouveau prospect** (`components/crm/ProspectRapide.tsx`) : peut recevoir le nom tapé et, depuis l'agenda, ne propose pas de « première action » (le rendez-vous suit).
+- **Couche tactile des pages Clients** (`components/crm/ZoneTactile.tsx`, `app/(main)/client/layout.tsx`, `app/globals.css`) : sur un écran tactile seulement, et sur les pages Clients et leurs fenêtres : boutons, champs, menus et pastilles de choix d'au moins 44 px ; champs en 16 px (pas de zoom à la saisie sur tablette) ; fenêtres plus larges qui défilent quand le clavier est ouvert ; petits textes agrandis ; cases à cocher plus grandes. À la souris, rien ne change ; le reste de l'application n'est pas touché.
+- **Terrain** : boutons Appeler / WhatsApp de vrais boutons au doigt (`components/crm/Activites.tsx`) ; raccourcis de date, étiquettes, « anciens contacts » plus faciles à toucher ; « Voir plus » des proformas d'une fiche visible sans survol ; pipeline : colonnes qui se calent au glissement du doigt, indication du menu « … » pour changer d'étape (le glisser-déposer ne marche qu'à la souris).
+
+**Vérifications**
+Code sans erreur, style sans remarque, 139 tests réussis, construction complète réussie (les nouvelles règles tactiles sont bien dans la feuille de style produite). Recherche par téléphone essayée sur la base de test (lecture seule) : un numéro enregistré avec des espaces est bien retrouvé par ses chiffres. Pas encore vu sur une vraie tablette.
+
+**À tester / points d'attention**
+- Sur une tablette (en hauteur et en largeur) : agenda (vue Jour, prévoir un rendez-vous, nouveau prospect), Ma journée, pipeline, fiche client, tableau de bord.
+- Rien n'est en production ; modifications locales sur la branche `review_code` (non enregistrées dans git).
+
+## 2026-12-21 (suite 7) — CRM, étape 3 : fusion des doublons, relances en plusieurs temps, tableau de bord commercial (branche `feature/crm`)
+
+**Demande / Contexte**
+Étape 3 du plan (`docs/plan-crm.md`). Demandé maintenant : fusion des doublons, tableau de bord commercial à l'accueil, relances en plusieurs temps. Reportés : e-mails rattachés à la fiche, envoi groupé, modèles de devis par client. Rappels WhatsApp et agenda du téléphone : expliquer la méthode d'abord (pas de code).
+
+**Modifications apportées**
+- **Base** (migration `20261223100000_crm_etape3`, écrite à la main) : numéro d'étape sur les relances automatiques ; suite des relances dans les réglages ; table des fiches fusionnées (ancien identifiant, ancien nom, copie de la fiche) ; table des paires « pas un doublon » ; droit « Fusionner des doublons » (`client.fusionner`) donné aux rôles qui peuvent supprimer un client.
+- **Fusion des doublons** (`lib/crmFusion.ts`, `lib/crmFusionServeur.ts`, routes `/api/clients/fusion` et `/api/clients/doublons/paires`, `components/crm/FusionClients.tsx`, page `/client/doublons`) : liste des doublons probables (même IFU, téléphone, e-mail ou nom ressemblant), « Pas un doublon » pour l'écarter ; fenêtre de fusion : fiche gardée (la plus riche par défaut, on peut inverser), choix champ par champ quand les deux diffèrent, remarques des deux gardées, case « J'ai compris ». Proformas, contacts (la personne principale reste celle de la fiche gardée), activités, historiques et étiquettes passent sur la fiche gardée ; l'étape devient la plus avancée des deux (jamais en dessous de ce que prouvent les proformas) ; la fusion est notée dans l'historique de la fiche. Sur la fiche client : bandeau « doublon probable » avec « Fusionner », et bouton « Fusionner… ».
+- **Après une fusion** : un ancien lien vers la fiche absorbée renvoie vers la fiche gardée (`app/api/clients/[id]/route.ts`, page de la fiche) ; CampTrack, qui retrouve les clients par leur nom, retrouve la fiche gardée sous l'ancien nom (`app/api/integration/clients/find-or-create/route.ts`) au lieu de recréer le doublon.
+- **Relances en plusieurs temps** (`lib/crmRelances.ts`, `lib/crmTachesServeur.ts`, `lib/crmEtapesServeur.ts`) : par défaut J+3 appeler, J+7 relancer, J+14 dernière relance avec alerte à la direction commerciale (commercial en copie). Une seule activité par étape et par devis ; si une étape n'a pas été faite, la suivante la remplace ; une action prévue à la main sur le devis suspend la suite ; devis validé, refusé ou annulé → relances prévues retirées. Après un arrêt de la minuterie, seule l'étape la plus avancée est créée (pas de rafale). Réglage dans Paramètres → Rôles → Suivi commercial (1 à 6 étapes : jour, action, consigne, « prévenir la direction ») ; le délai « devis sans réponse » devient celui de la première étape (3 jours au lieu de 7). Nouvel événement de notification « Devis toujours sans réponse ». « Ma journée » montre l'étape atteinte (« Relance 2/3 »).
+- **Tableau de bord commercial** (`lib/crmTableauDeBordServeur.ts`, `/api/crm/tableau-de-bord`, `components/crm/TableauDeBordCommercial.tsx`, page `/client/tableau-de-bord`) : ventes du mois face à l'objectif, devis en cours, prévision pondérée, nouveaux contacts, activités, retards ; à faire aujourd'hui ; devis à relancer ; pipeline par étape (montants et pondéré) ; clients à réactiver (client ou fidélisé sans vente depuis un an et sans rien de prévu) ; dernières ventes ; classement de l'équipe (ou objectifs du mois pour un commercial) ; ventes des 12 mois (graphique ou tableau). Ses chiffres, ou toute l'équipe / un commercial avec le droit « rapports de toute l'équipe ».
+- **Accueil** (`lib/permissions.ts`) : un rôle qui a la page Clients sans le tableau de bord général (Commercial, Equipe Commercial) arrive sur le tableau de bord commercial. Ceux qui ont le tableau de bord général y trouvent un onglet « Commercial » (`app/(main)/dashboard/page.tsx`).
+- **Menu et liste des clients** : « Tableau de bord commercial » en tête de Clients, « Doublons » (avec le droit) ; mêmes liens en haut de la liste.
+- `app/api/crm/rapports/route.ts` : le choix « moi / équipe / un commercial » est partagé avec le tableau de bord (même résultat).
+- Tests : `tests/crmEtape3.test.ts` (nouveau : choix des valeurs, remarques, étape après fusion, paires de doublons, étapes de relance, réglage refusé, droit, page d'accueil). **139 tests, tous passent.**
+
+**Erreurs rencontrées & solutions**
+- J'ai écrasé par erreur la route existante des doublons (utilisée par l'alerte à la création) en créant la nouvelle → restaurée telle quelle, la nouvelle route est sous `/api/clients/doublons/paires`.
+- Le calcul de différence de schéma proposait encore de supprimer les tables des scans de dépenses (autre branche) → migration écrite à la main.
+- Les réglages par défaut de l'entreprise ne compilaient plus avec le nouveau champ → champ exclu des valeurs par défaut.
+- Première version des relances : tant que la relance 1 n'était pas faite, la suite s'arrêtait (la direction n'aurait jamais été prévenue) → une étape échue remplace la précédente restée en attente.
+
+**Essai complet sur la base de test (transaction annulée à la fin)**
+Migration appliquée dans une transaction, parcours joué, tout annulé (contrôle après coup : 0 client d'essai, nouvelles tables et colonne absentes). 50 vérifications sur 50 : droit donné aux 4 rôles qui suppriment (DR Commercial oui, Equipe Commercial non) ; paire détectée puis écartée ; aperçu ; fusion (proforma, activité, contact, étiquette déplacés ; téléphone choisi, IFU et secteur repris, remarques réunies ; Jean reste principal ; étape En discussion → Client ; historiques ; trace ; ancien lien et ancien nom pour CampTrack ; refus de refusionner ; fusion en chaîne) ; relances J+2 rien, J+3 appel 1/3, J+7 relance 2/3 (la 1 remplacée), J+14 relance 3/3 avec alerte à la direction et commercial en copie, rien après ; visite prévue à la main → pas de relance ; devis validé → relance retirée ; suite réglée lue ; tableau de bord (ventes du mois, objectif à 50 %, retards, pipeline et pondéré, client à réactiver puis sorti après un appel prévu, dernières ventes, 12 mois, classement de l'équipe).
+
+**À tester / points d'attention**
+- Appliquer la migration sur la base de test : `pnpm prisma migrate deploy`.
+- Le délai « devis sans réponse » passe de 7 jours à 3 jours (première étape) : à ajuster dans Paramètres → Rôles si besoin.
+- La redirection vers le tableau de bord commercial à l'arrivée ne joue que si le contrôle des pages par rôle est activé (comme en local).
+- Rien n'est en production ni enregistré dans git : tout reste local sur `feature/crm`.
+
+## 2026-12-21 (suite 6) — CRM, étape 2 : pilotage, type de client, parcours des contacts, rôles commerciaux (branche `feature/crm`)
+
+**Demande / Contexte**
+Étape 2 du plan (`docs/plan-crm.md`, § 8) : rapports, prévision pondérée, agenda, étiquettes, import Excel, objectifs. En plus, demandé : distinguer entreprise et particulier ; un contact peut quitter un client et passer chez un autre ; suppression seulement avec le droit ; deux rôles « DR Commercial » et « Equipe Commercial » ; rapports par commercial et sur chaque client ; tester tout le parcours à la fin.
+
+**Modifications apportées**
+- **Base** (migration `20261222100000_crm_pilotage`, écrite à la main) : contacts « actif », date et motif de départ, lien vers la fiche suivante chez un autre client ; tables des étiquettes et des objectifs mensuels ; probabilités par étape dans les réglages ; nouveaux droits donnés aux rôles existants (rien n'est retiré) ; rôles « DR Commercial » et « Equipe Commercial » créés avec leurs pages et droits. Le rôle « Commercial » actuel n'est pas touché.
+- **Droits** (`lib/permissions.ts`) : `client.rapportsEquipe`, `client.objectifs`, `client.importer`, `client.etiquettes`, `client.supprimerContact` ; libellé de `client.supprimer` précisé.
+- **Type de client** : choix obligatoire Entreprise / Institution-ONG / Particulier en tête du formulaire (`components/client/FicheClientFormulaire.tsx`, `components/ClientModal.tsx`, `app/api/clients/route.ts`) ; pour un particulier : « Profession », IFU facultatif, pas de RCCM. Bandeau « Type à préciser » en un clic sur les anciennes fiches. Icône du type dans la liste et le pipeline, filtre par type.
+- **Parcours des contacts** (`lib/crmContactsServeur.ts`, routes `/api/contacts/[id]`, `/depart`, `/reactiver`, `/api/clients/recherche`, `components/crm/ContactsClient.tsx`, `components/crm/ChoixClient.tsx`) : « A quitté ce client » (date, motif, et s'il travaille désormais chez un autre client : nouvelle fiche là-bas, garde ou non téléphone et e-mail) ; anciens contacts listés à part avec « désormais chez … » ; « de nouveau chez … » ; suppression définitive avec le droit. Un contact retiré en modifiant la fiche est archivé (effacé seulement avec le droit, et s'il n'a aucun échange). Ses échanges passés restent sur le premier client.
+- **Fiche client** (`app/(main)/client/[id]/page.tsx`, `components/crm/FicheExtras.tsx`) : étiquettes (ajout, création avec le droit), indicateurs du client (chiffre d'affaires, reste à encaisser, devis transformés, délai de signature, échanges des 90 jours, dernier échange), bouton Supprimer (sans proforma ; il faut retaper le nom), nouvelle carte des contacts.
+- **Étiquettes** (`lib/crmEtiquettes.ts`, routes `/api/crm/etiquettes`, `/api/clients/[id]/etiquettes`, `components/crm/GererEtiquettes.tsx`) : 10 au plus par client, filtre dans la liste et le pipeline, gestion depuis le filtre de la liste.
+- **Rapports** (`lib/crmRapports.ts`, `lib/crmRapportsServeur.ts`, `/api/crm/rapports`, page `/client/rapports`) : période (mois, mois dernier, trimestre, année, 12 mois, dates au choix, au Bénin), toute l'équipe ou un commercial (droit), sinon ses propres chiffres ; ventes, proformas émises, transformation, délai de signature, durée prospect → client, prévision pondérée, nouveaux contacts, activités, devis en attente, pertes, retards ; entonnoir ; ventes des 12 mois (graphique ou tableau) ; tableau par commercial avec barres d'objectif ; activités par type ; raisons de perte ; origines ; export Excel.
+- **Objectifs** (`/api/crm/objectifs`, fenêtre dans la page Rapports) : par commercial et par mois (ventes en FCFA, nombre de ventes, nouveaux contacts, activités), plusieurs mois d'un coup.
+- **Prévision pondérée** : probabilités Prospect 10 %, En discussion 25 %, Devis 50 % (Paramètres → Rôles → Suivi commercial) ; affichée dans les rapports et en tête des colonnes du pipeline.
+- **Agenda** (`/api/crm/agenda`, page `/client/agenda`) : semaine (grille horaire, ligne de l'heure) ou mois ; glisser une activité prévue la décale ; clic sur un créneau libre → choix du client puis activité prévue à cette heure ; clic sur une activité → détail, Fait, Décaler / confier ; filtre par type ; agenda d'un collègue ou de l'équipe avec « Voir tous les clients ».
+- **Import Excel** (`lib/crmImport.ts`, `lib/crmImportServeur.ts`, `/api/crm/import`, page `/client/import`) : modèle à télécharger ; titres reconnus même approchants ; aperçu (prêt, doublon probable avec la base ou dans le fichier, erreur) ; on coche les lignes ; commercial par e-mail ou nom, sinon un commercial par défaut ; étiquettes créées au besoin ; 1 000 lignes, 5 Mo au plus.
+- **Menu** : Agenda, Rapports commerciaux, Importer des prospects (avec le droit).
+- `lib/entreprise.ts` : les réglages par défaut ne fixent pas les probabilités (valeurs du code).
+- Tests : `tests/crmPilotage.test.ts` (nouveau : périodes, entonnoir, prévision, objectifs, import, droits avant la grille) ; test des contacts mis à jour (archivage). **122 tests, tous passent.**
+
+**Erreurs rencontrées & solutions**
+- Le calcul de différence de schéma proposait aussi de supprimer les tables des scans de dépenses (migration d'une autre branche présente en base) → migration écrite à la main, sans ces suppressions.
+- Renommer une étiquette remettait sa couleur à « gris » (valeur par défaut) → contrôle de saisie sans valeur par défaut pour la modification.
+- Les réglages par défaut de l'entreprise ne compilaient plus avec le nouveau champ → champ exclu des valeurs par défaut.
+
+**Essai complet sur la base de test (transaction annulée à la fin)**
+La migration a été appliquée **dans** une transaction, tout le parcours joué, puis tout annulé (contrôle après coup : 0 client d'essai, 0 rôle créé en base). 51 vérifications sur 51 : rôles et droits ; création d'une entreprise (2 contacts) et d'un particulier ; doublon refusé ; rendez-vous prévu, visible dans l'agenda, décalé, fait avec appel de suite ; « En discussion » proposé ; Prospect → Discussion → Devis (proforma envoyée) → Client (proforma validée) ; recul impossible ; départ d'un contact vers l'autre client (lien, téléphone gardé, échanges restés) ; départ sans destination puis réactivation ; suppression d'un contact ; archivage sans le droit ; étiquette ; import (1 prête, 1 doublon, 1 erreur → 1 créée) ; rapport du commercial (3 nouveaux, 1 vente, objectif à 50 %, entonnoir, prévision) ; suppression d'un prospect sans proforma avec ses contacts et activités ; client avec proforma protégé.
+
+**À tester / points d'attention**
+- Appliquer la migration sur la base de test : `pnpm prisma migrate deploy`.
+- Mettre l'utilisateur du rôle « Commercial » actuel dans « Equipe Commercial » (ou « DR Commercial »), puis vérifier les cases dans Paramètres → Rôles.
+- 119 fiches sans type : à préciser (bandeau en un clic sur chaque fiche, filtre « Type à préciser » dans la liste).
+- Rien n'est en production ni enregistré dans git : tout reste local sur `feature/crm`.
+
+## 2026-12-21 (suite 5) — CRM, étape 1 : activités, Ma journée, pipeline, prospect rapide, relance des devis (branche `feature/crm`)
+
+**Demande / Contexte**
+« Étape suivante » du plan (`docs/plan-crm.md`, § 8) : noter et prévoir les échanges avec les clients, voir chaque matin ce qu'il y a à faire, suivre les prospects en colonnes, créer un prospect vite, ne plus oublier de relancer un devis.
+
+**Modifications apportées**
+- **Personnes à contacter gardées une par une** (`lib/ficheClientServeur.ts`, `lib/ficheClient.ts`, formulaire) : avant, elles étaient effacées et recréées à chaque enregistrement de la fiche ; maintenant un contact existant est modifié (il garde ses appels et rendez-vous), un nouveau est ajouté, un retiré est supprimé.
+- **Base** (migration `20261221150000_crm_activites`) : droit « Noter et prévoir des activités » (`client.activites`) donné aux rôles qui ont la page Clients ; un index pour retrouver vite les activités prévues par date. La table des activités existait déjà (étape 0).
+- **Règles des activités** (`lib/crmActivites.ts`, nouveau, testé) : appel, rendez-vous, e-mail, WhatsApp, visite, note, relance ; prévue ou faite ; une note est toujours « faite » ; une activité prévue demande une date ; jour au Bénin (UTC+1) ; « en retard » = jour passé, ou heure passée depuis plus d'une heure ; numéro béninois → lien WhatsApp.
+- **Côté serveur** (`lib/crmActivitesServeur.ts`, nouveau, testé) : créer (pour soi par défaut, ou pour un collègue actif), marquer faite (résultat, compte rendu, prochaine action dans la foulée), décaler, confier à quelqu'un d'autre, annuler ; contact et proforma doivent être ceux du client ; une activité faite ne se décale plus ; un vrai échange avec un prospect propose « En discussion ».
+- **Suivi** (`lib/crmSuiviServeur.ts`, nouveau, testé) : « mes » proformas, « mes » clients, devis envoyés sans réponse (date d'envoi prise dans l'historique de la proforma : passage à « Envoyée » ou envoi par e-mail).
+- **Routes** (nouvelles) : `GET/POST /api/clients/[id]/activites`, `PATCH /api/activites/[id]` (seuls la personne assignée, celle qui a prévu, ou qui voit tous les clients), `GET /api/crm/equipe`, `GET /api/crm/journee` (soi ; un collègue ou toute l'équipe avec « Voir tous les clients »), `GET /api/crm/pipeline`. Toutes respectent la portée des clients.
+- **Notifications** (`lib/notifications/evenements.ts`, groupe « Suivi commercial », canal réglable comme les autres) : activité confiée par un collègue ; rappel 15 min avant ; résumé du matin.
+- **Tâches automatiques** (`lib/crmTachesServeur.ts`, nouveau ; `lib/taches/planificateur.ts`) :
+  - 7 h, jours ouvrés : une activité « Relancer le devis » pour chaque proforma envoyée sans réponse depuis le délai des réglages (7 jours), une seule fois par proforma, pour son commercial (sinon celui du client, sinon son auteur) ; elle n'est pas créée si une action est déjà prévue sur la proforma ;
+  - 7 h, jours ouvrés : résumé du matin à chacun (activités du jour et en retard) ;
+  - toutes les 5 min : rappels des activités qui commencent dans les 15 min, une seule fois chacune.
+  - Comme le reste de la minuterie, ne tourne qu'en production (`SCHEDULER_ENABLED`).
+- **Écrans** :
+  - fiche client : bloc « Prochaines actions » (boutons Noter un appel, Prévoir, Note ; activités prévues avec « Fait », décaler / confier, annuler ; liens Appeler et WhatsApp ; alerte si un prospect en cours n'a rien de prévu) ; « Fil d'activité » qui réunit échanges, étapes, proformas créées et modifications de la fiche, avec un filtre ; proposition « Passer en discussion » après un premier échange (`components/crm/Activites.tsx`, `components/crm/FicheActivites.tsx`, nouveaux ; `components/client/SuiviCommercial.tsx`) ;
+  - **Ma journée** (`/client/journee`, nouveau) : chiffres du jour, en retard, aujourd'hui, 7 prochains jours, devis à relancer, prospects sans prochaine action ; choix d'un collègue ou de toute l'équipe pour qui voit tous les clients ;
+  - **Pipeline** (`/client/pipeline`, nouveau) : une colonne par étape (nombre, montants), cartes avec commercial, ancienneté dans l'étape, devis en cours, prochaine action (rouge si en retard, orange si rien de prévu) ; glisser une carte change l'étape (seulement vers les étapes permises ; perdre, reprendre ou reculer ouvrent la fenêtre du motif) ; menu de secours sur chaque carte ; filtres commercial, origine, secteur, ville, recherche ;
+  - **Prospect rapide** (`components/crm/ProspectRapide.tsx`, nouveau) : nom, téléphone, e-mail, personne à contacter, origine, besoin, et première action (cochée par défaut), avec l'alerte de doublon (extraite dans `components/client/useDoublonsClient.ts` et `AlerteDoublons.tsx`, reprises par la création de fiche complète) ;
+  - liste des clients : boutons Pipeline, Prospect rapide, Fiche complète ; menu : « Ma journée » et « Pipeline » sous Clients.
+- `tests/crmActivites.test.ts` (nouveau) : 15 contrôles (dates au Bénin, WhatsApp, saisie, enregistrement avec une fausse base, devis sans réponse, contacts gardés). 108 tests au total, tous passent.
+
+**Erreurs rencontrées & solutions**
+- La « prochaine action » créée en marquant une activité faite perdait le contact et la proforma (lus sur un objet qui ne les contenait pas) → passés explicitement.
+
+**À tester / points d'attention**
+- Appliquer les **deux** migrations sur la base de test : `pnpm prisma migrate deploy` (celle de l'étape 0 et celle-ci).
+- Relier chaque commercial à son compte (écran Commerciaux) : sans ce lien, « Ma journée » et la portée se rabattent sur l'e-mail, qui ne correspond pour aucun des 4 commerciaux actuels.
+- Les rappels, le résumé du matin et la relance automatique des devis ne partent pas en local (minuterie coupée) : à vérifier sur la production, avec l'accord du DevOps. « Ma journée » montre déjà les devis à relancer sans la minuterie.
+- Glisser-déposer du pipeline : souris (ordinateur) ; sur téléphone, passer par le menu « … » de la carte.
+- Rien n'est en production ni enregistré dans git.
+
+## 2026-12-21 (suite 4) — CRM, étape 0 : étapes du client, commercial attitré, historiques, doublons (branche `feature/crm`)
+
+**Demande / Contexte**
+Faire le CRM sur une branche à part et commencer par l'étape 0 du plan (`docs/plan-crm.md`, § 8) : préparer le terrain. Réglages retenus (proposés, sans réponse contraire) : « Fidélisé » à partir de 3 proformas validées, comptées sur toute la durée ; relance d'un devis après 7 jours. Les deux se changent dans Paramètres.
+
+**Modifications apportées**
+- **Base** (`prisma/schema.prisma`, migration `20261221100000_crm_etapes_client`) :
+  - fiche client : étape (`statut`, défaut Prospect) et date d'entrée, commercial attitré (liste des commerciaux), origine, potentiel estimé, besoin, motif de perte, créateur ;
+  - nouvelles tables : historique des étapes, historique de la fiche client (comme celle des prestataires), activités commerciales (appel, rendez-vous, relance… — prête pour l'étape 1, pas encore d'écran) ;
+  - réglages : seuil « Fidélisé » (3) et délai de relance d'un devis (7 jours).
+  - **Reprise** des clients existants dans la migration : étape d'après leurs proformas (mêmes critères de vente que les chiffres : validée, payée, soldée, ou archivée payée), une ligne d'historique « Reprise du 21/12/2026 » par client, commercial attitré = celui qui revient le plus sur ses proformas. Essai en lecture seule sur la base de test : 70 prospects, 43 clients, 6 fidélisés ; 90 clients reçoivent un commercial.
+  - **Droits** repris sans rien retirer : la page Clients donne « Voir tous les clients » ; « Modifier un client » donne « Changer l'étape » et « Changer le commercial attitré » ; « Faire reculer l'étape » aux administrateurs.
+- **Règle des étapes** (`lib/crmEtapes.ts`, nouveau, testée) : envoyée → Devis, première vente → Client, N ventes → Fidélisé, tout seul ; jamais de recul automatique ; « Perdu » à la main avec motif, et une nouvelle proforma envoyée ou validée fait repartir le client ; à la main, ni au-dessus ni en dessous de ce que les proformas prouvent ; reculer = droit à part + motif.
+- **Côté serveur** (`lib/crmEtapesServeur.ts`, nouveau) : branché dans `journaliserProforma` (`lib/proformaHistoriqueServeur.ts`) : tout changement de statut d'une proforma, quelle que soit la route (modification, envoi par e-mail, encaissement, annulation d'écriture), fait avancer l'étape du client dans la même transaction, et donne au client sans commercial celui de la proforma (s'il est seul). Baisser le seuil « Fidélisé » fait passer tout de suite les clients qui l'atteignent.
+- **Historique de la fiche client** (`lib/ficheClientHistorique.ts`, nouveau) : écrit à chaque modification (`lib/ficheClientServeur.ts`) et quand la fiche est complétée d'après une facture normalisée (`lib/miseAJourFicheServeur.ts`).
+- **Portée** (`lib/clientPortee.ts`, nouveau) : sans « Voir tous les clients », un commercial voit ceux dont il est le commercial attitré, ceux qu'il a créés, ceux sans commercial et ceux de ses proformas. Appliquée à la fiche (lecture, modification, suppression, étape) et à la liste de la page Clients. Le formulaire de proforma garde la liste complète des noms (choisir un client existant plutôt que créer un doublon).
+- **Routes** : `GET/PUT/DELETE /api/clients/[id]` (suivi commercial, portée, droit de réattribuer — prendre pour soi un client sans commercial reste permis ; suppression refusée s'il y a des activités), `POST /api/clients/[id]/etape` (nouveau), `GET /api/clients/doublons` (nouveau, `lib/doublonsClient.ts` : même IFU, même téléphone, même e-mail, nom ressemblant), `POST /api/clients` (créateur, commercial par défaut = soi), `POST /api/factures` (client créé depuis la proforma : créateur, commercial, historique), `/api/budget-config` (deux réglages), `GET /api/gestionnaires` ouvert à la page Clients.
+- **Écrans** :
+  - fiche client : fil d'Ariane (étape en couleur, dates au survol, bandeau « Perdu » avec motif), boutons d'étape permis (passer en discussion, marquer perdu, reprendre, revenir en arrière) avec leur fenêtre, carte « Historique du suivi » (étapes et modifications de la fiche) ; `components/client/SuiviCommercial.tsx` (nouveau) ;
+  - formulaire de fiche : section « Suivi commercial » (commercial attitré, origine, potentiel, besoin) ;
+  - création d'un client : alerte « Ce client existe peut-être déjà » (avertissement, pas un refus) ;
+  - liste : « Clients et prospects », colonnes Étape et Commercial, filtres par étape (avec le nombre) et par commercial ;
+  - Paramètres → Rôles : carte « Suivi commercial » (seuil et délai) ; module de droits « Clients et prospects » (nouvelles cases).
+- **Commercial relié à un compte** (demandé en cours de route : la fonction n'existait pas, le rapprochement se faisait seulement par l'e-mail) :
+  - base : `Gestionnaire.userId` (un compte = au plus un commercial), dans la même migration, avec reprise par e-mail identique — essai sur la base de test : **aucun** des 4 commerciaux n'a le même e-mail qu'un compte, ils sont à relier à la main ;
+  - `lib/commercialDuCompte.ts` (nouveau) : « ce commercial est l'utilisateur connecté » = relié à son compte, ou, s'il n'est relié à aucun compte, même e-mail. Utilisé par la portée des proformas (`lib/proformaPortee.ts`), celle des clients et le commercial attitré par défaut ;
+  - routes : `/api/gestionnaires` et `/api/gestionnaires/[id]` acceptent le compte (refus s'il est désactivé ou déjà relié, `lib/commercialCompteServeur.ts`), `GET /api/gestionnaires/comptes` (nouveau, liste des comptes actifs) ;
+  - écrans Commerciaux : choix du compte à la création et à la modification (proposition automatique si un compte a le même e-mail), compte affiché sur la fiche et sur la liste (« Aucun compte relié » en orange) ; `components/commercial/ChoixCompte.tsx` (nouveau).
+- **Fiche client plus claire** : le nom est celui de l'entreprise (ou « Nom et prénom » pour un particulier) ; « Coordonnées principales » de l'entreprise ou de la personne ; « Personnes à contacter » (plusieurs, une principale) juste en dessous, avec une aide selon le type ; « Suivi commercial » ensuite.
+- `tests/crm.test.ts` (nouveau) : 23 contrôles (étapes, passage automatique avec une fausse base, changement à la main, commercial relié au compte, historique de la fiche, doublons).
+
+**Erreurs rencontrées & solutions**
+- Trois attentes de test étaient fausses, pas le code (reprise d'un perdu dont le devis est encore ouvert ; sigle seul reconnu comme doublon ; identifiant du client dans l'historique) → tests corrigés.
+- `app/api/budget-config/route.ts` a des fins de ligne mélangées : modifications faites une à une.
+
+**Vérifications**
+- Types (`tsc`) : aucune erreur. Contrôle du code : aucune remarque. Tests : 93 réussis sur 93.
+- Reprise essayée en lecture seule sur la base de test (voir ci-dessus).
+
+**À tester / points d'attention**
+- **La migration n'est pas appliquée** : à lancer sur la base de test (`pnpm prisma migrate deploy`). Sans elle, la fiche client et les changements de statut des proformas échouent : code et migration doivent partir ensemble. Rien n'est en production ; la mise en production se fera avec le DevOps.
+- **Relier chaque commercial à son compte** (Commerciaux → fiche → Modifier → Compte utilisateur) : sans ce lien, un commercial ne retrouve « ses » proformas et clients que si son e-mail est le même que celui de son compte.
+- Pour que les commerciaux ne voient que leurs clients : décocher « Voir tous les clients et prospects » pour le rôle Commercial (Paramètres → Rôles). Par défaut, rien ne change.
+- Les personnes à contacter sont encore remplacées en bloc à chaque enregistrement de la fiche : à revoir à l'étape 1, pour qu'une activité garde son contact.
+- À essayer à l'écran : envoi d'une proforma d'un prospect (→ Devis envoyé), validation (→ Client), marquer perdu puis reprendre, alerte de doublon, filtre par étape.
+
+## 2026-12-21 (suite 3) — Plan du CRM (suivi commercial)
+
+**Demande / Contexte**
+Passer au CRM pour les commerciaux (prospects, discussions, devis, relances, rendez-vous) : préparer le terrain puis enchaîner sur les fonctions importantes. Fil d'Ariane voulu : prospect → en discussion → devis → client (proforma validée) → fidélisé (à partir d'un nombre de proformas validées). Garder la table des clients avec un statut, et des tables annexes pour les appels, rappels et rendez-vous.
+
+**Modifications apportées**
+- `docs/plan-crm.md` (nouveau) : principe, étapes et règles de passage, données à ajouter, écrans, automatismes, droits, décisions à prendre, ordre de réalisation (étape 0 préparation, étape 1 fonctions indispensables, étape 2 pilotage). Aucun code modifié.
+
+**Vérifications**
+- Mesure en lecture seule sur la base de test : 119 clients ; 70 sans proforma validée, 33 avec une, 10 avec deux, 6 avec trois ou plus ; aucun contact enregistré ; 4 commerciaux actifs.
+
+**À tester / points d'attention**
+- Décisions attendues avant l'étape 0 : seuil de fidélisation, période de calcul, délai de relance des devis (voir le plan, § 7).
+
+## 2026-12-21 (suite 2) — Tests automatiques en local, lancement avant déploiement proposé au DevOps (audit général G1)
+
+**Demande / Contexte**
+Reprendre l'audit par la priorité n° 1 de l'audit général : des tests automatiques lancés avant chaque déploiement, pour qu'une modification ne casse plus une règle d'argent sans que personne ne le voie.
+Avant cela, revérification (sans modification) de la catégorie des paiements CampTrack : CampTrack envoie le code `PRESTATION`, Proforma l'enregistre sur la sortie de caisse dans les trois cas (caisse seule, proforma, ligne de budget) et l'affiche « Prestations / sous-traitance » ; builds de Proforma et de CampTrack réussis, 315 tests CampTrack réussis.
+
+**Modifications apportées**
+- `tests/` (nouveau) : 70 contrôles, avec le lanceur de tests intégré à Node.js via `tsx` (déjà installé, aucune dépendance ajoutée) :
+  - `caisse.test.ts` : solde jamais négatif, période clôturée (jour à l'heure du Bénin), arrondi au centime, catégorie seulement sur une sortie, apport, transfert ;
+  - `budget.test.ts` : plafond = accordé + dépassements approuvés, dépenses annulées exclues, tolérance d'arrondi, ligne non accordée ou retirée, budget fermé, séparation des tâches, dates, alertes 80 / 100 % ;
+  - `vente.test.ts` : encaissement (reste à payer, solde, paiement total), échéancier, remise encadrée (plafond, prix sous le catalogue), verrou et validité de la proforma, conversion en FCFA ;
+  - `achats.test.ts` : TVA / AIB / m² d'un bon, changement de statut et retard des factures prestataires, double paiement et catégorie des paiements CampTrack ;
+  - `droitsRoutes.test.ts` : chaque route de `app/api` (118) appelle une fonction de contrôle des droits ;
+  - `aides/fausseBase.ts` : fausse base en mémoire (aucun accès à une vraie base) ; `README.md` : lancer et écrire un test.
+- `package.json` : commandes `test` et `verifier` (types + contrôle du code + tests). Seuls les scripts changent : aucun fichier de versions modifié.
+- **Déploiement non modifié** : un lancement des tests par GitHub avant chaque déploiement avait été préparé (`.github/workflows/tests.yml` et un job dans `deploy.yml`), puis retiré à la demande de l'utilisateur — rien ne touche la production ni le déploiement sans l'accord du DevOps. La proposition est rangée dans `docs/proposition-devops-verifications.md` (nouveau), pour le DevOps.
+- `docs/audit-general-2026-12.md` (G1 fait en local, lancement avant déploiement et I2 proposés au DevOps), `docs/dette-technique.md` (points 1 et 6), `docs/audit-gestion-financiere.md` (feuille de route, étape 1).
+
+**Erreurs rencontrées & solutions**
+- Vitest (l'outil de CampTrack) installé d'abord, puis retiré : npm 10, celui de l'image de production, plante en l'ajoutant à `package-lock.json` (« edgesOut ») ; npm 11 y arrive, mais `npm ci` de npm 10 refuse ensuite le fichier (« Missing: esbuild… »). Le déploiement aurait échoué. Remplacé par le lanceur intégré à Node.js, sans nouvelle dépendance. Projet remis exactement à l'état d'avant (`package.json`, `pnpm-lock.yaml`, modules).
+- PowerShell lit `[id]` comme un motif dans les chemins : utiliser `-LiteralPath` pour lire les routes à crochets.
+
+**Vérifications**
+- 70 / 70 avec Node 24 et avec Node 20 (celui de GitHub et de l'image), et dans une copie du projet sans `.env` (comme sur GitHub).
+- Règle du solde et règle du plafond cassées volontairement : exactement les 3 tests concernés échouent ; code remis.
+- `pnpm verifier` : types sans erreur, contrôle du code sans avertissement, 70 tests réussis.
+- Tout a tourné sur la machine de développement uniquement : rien sur GitHub, rien sur le VPS. `.github/` identique à git.
+
+**À tester / points d'attention**
+- Lancer `pnpm test` (ou `pnpm verifier`) avant chaque envoi : pas encore automatique.
+- À soumettre au DevOps : `docs/proposition-devops-verifications.md` (tests avant déploiement) et le passage à un seul outil d'installation (I2), à essayer avec Docker.
+- Les fichiers de tests sont vérifiés (types, contrôle du code) par la construction de l'image comme le reste du projet : ils passent.
+- Toute nouvelle règle d'argent arrive avec son test (voir `tests/README.md`).
+
+## 2026-12-21 (suite) — Catégorie automatique des paiements CampTrack dans la caisse
+
+**Demande / Contexte**
+Les sorties de caisse créées par CampTrack (paiements de prestataires, de superviseurs, lots Mobile Money) arrivaient sans catégorie : elles n'étaient pas classées dans les états de dépenses par catégorie.
+
+**Modifications apportées**
+- `lib/depenses/paiementCampTrack.ts` : `categorieCampTrackSchema` (catégorie facultative ; une valeur inconnue est ignorée, jamais refusée) et `categorieCampTrack()` (« Prestation / sous-traitance » par défaut, CampTrack payant des prestataires).
+- `app/api/integration/cash-journal/depenses/route.ts` (paiements individuels), `app/api/integration/cash-journal/lots-paiement/route.ts` et `depenses-groupees/route.ts` (lots), `lib/depenses/enregistrerLotPaiement.ts` : champ `categorie` accepté et transmis aux trois chemins d'écriture (ligne de budget, proforma sans budget, caisse seule).
+- Une ligne de budget qui a sa propre catégorie la garde (règle déjà en place dans `enregistrerDepense`).
+- La catégorie ne fait pas partie du contrôle anti-doublon : un paiement repris avec la même référence, envoyé avant ce changement, reste reconnu comme « déjà payé ».
+
+**Erreurs rencontrées & solutions**
+- Une coupure (vers 4 h 20–5 h 50) a rempli de zéros plusieurs fichiers en cours d'écriture : ce fichier HISTORIQUE.md, côté CampTrack son HISTORIQUE.md, `package.json`, `docs/INTEGRATION_FINANCE_PAIEMENTS_GROUPES.md` et deux fichiers de tests, ainsi que le cache `tsconfig.tsbuildinfo`. Le code des deux projets était intact. Fichiers remis depuis git, puis ajouts refaits (cette entrée, tests et document CampTrack). Contrôle du contenu de tous les fichiers des deux projets (et des `.env`) : plus aucun fichier abîmé ; git intact (`git fsck`).
+- Attention : git ne voyait pas `package.json` de CampTrack comme modifié (même taille, même date) ; seul un contrôle du contenu l'a révélé.
+
+**Vérifications**
+- Types sur tout le projet : aucune erreur.
+
+**À tester / points d'attention**
+- Après déploiement des deux applications : un paiement CampTrack doit apparaître dans la caisse avec la catégorie « Prestation / sous-traitance ».
+
+## 2026-12-21 — Historique de la fiche prestataire, audit général et deux régressions corrigées
+
+**Demande / Contexte**
+1. Suivre l'historique de la fiche prestataire (comme le statut et le département).
+2. Refaire un audit complet de l'application : défauts, régressions, améliorations au regard des outils courants de finance et de CRM (le chantier CRM viendra plus tard).
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20261220180000_historique_fiche_prestataire` : table `FournisseurFicheHistorique` (champ, ancienne et nouvelle valeur, source CREATION / SAISIE / FACTURE, référence de la facture, auteur, date).
+- `lib/ficheFournisseurHistorique.ts` (nouveau) : champs suivis (entreprise, nom, prénom, IFU, téléphone, e-mail, adresse, domaine, type, dates de contrat), comparaison avant / après, écriture.
+- `app/api/fournisseurs/route.ts` : création tracée. `app/api/fournisseurs/[id]/route.ts` : chaque champ modifié tracé ; historique renvoyé avec la fiche.
+- `lib/miseAJourFicheServeur.ts`, `app/api/factures-fournisseurs/route.ts` : mise à jour d'après une facture tracée avec sa référence et l'auteur, dans la même transaction.
+- `components/fournisseurs/FicheHistoriqueCard.tsx` (nouveau), `app/(main)/fournisseur/[id]/page.tsx` : coordonnées de la fiche (IFU, téléphone, e-mail, adresse, domaine) et « Historique de la fiche » sur la page du prestataire.
+- `docs/audit-general-2026-12.md` (nouveau) : audit général.
+- **Régression corrigée** : `package-lock.json` — l'outil de lecture des PDF (`unpdf`) n'y figurait pas ; l'image de production (`npm ci`) n'aurait pas pu se construire. Ajouté avec `npm install --package-lock-only` ; aucune autre version modifiée.
+- **Régression corrigée** : `components/FactureFournisseurModal.tsx` — date affichée en anglais, maintenant en français.
+
+**Erreurs rencontrées & solutions**
+- Base de test momentanément injoignable et machine chargée → essais relancés.
+- Nettoyage de l'essai d'historique interrompu par une coupure → fiche d'essai supprimée ensuite (historique supprimé avec elle).
+
+**Vérifications**
+- Essai réel (7/7) : création tracée ; seuls les champs modifiés tracés, ancienne → nouvelle valeur ; réenregistrement sans changement → rien ; mise à jour d'après une facture tracée avec référence et auteur ; historique renvoyé du plus récent au plus ancien.
+- Types et contrôle du code sur tout le projet : aucune erreur. Les 118 routes contrôlent les droits.
+- Compilation de production (dossier séparé `.next-verif`, supprimé ensuite) : compilation, types, contrôle du code et 59 pages réussis ; dernière étape (paquet autonome) coupée par la limite de temps de l'essai → à confirmer au premier déploiement.
+- `docs/dette-technique.md` : point 3 (droits sur les routes) coché.
+
+**À tester / points d'attention**
+- Voir `docs/audit-general-2026-12.md`, partie 7 (priorités).
+- En production : migrations `20261220150000` à `20261220180000` (`migrate deploy`).
+
+## 2026-12-20 (suite 9) — Fiches client et prestataire complétées d'après les factures lues
+
+**Demande / Contexte**
+Chaque fois qu'une facture normalisée passe (facture de vente pour un client, facture reçue d'un prestataire ou fournisseur), proposer de mettre à jour la fiche avec ce qu'elle porte (IFU, etc.), pour enrichir la base au fil de l'eau.
+
+**Règles retenues**
+- Informations reprises : IFU, téléphone, adresse, e-mail (lus sur la facture, pour l'émetteur comme pour le client).
+- Une case par information, dans l'aperçu de la lecture : champ vide sur la fiche → coché d'office ; valeur différente → proposée en remplacement, décochée d'office.
+- Compléter un champ vide : permis à quiconque enregistre la facture. Remplacer une valeur : droit « Modifier un client » / « Modifier un prestataire » (sinon case grisée).
+- L'IFU n'est jamais remplacé (un autre IFU = une autre entreprise) ; IFU ou e-mail déjà sur une autre fiche → signalé, non repris.
+- Client : seulement si le client de la facture est celui de la proforma (même nom ou même IFU).
+- Même téléphone reconnu malgré l'ancien format (8 chiffres) et le nouveau (10 chiffres avec « 01 ») ; même adresse si l'une contient l'autre.
+- Le serveur recalcule la proposition à l'enregistrement : seuls les champs cochés ET encore proposés sont écrits.
+
+**Modifications apportées**
+- `lib/factureNormalisee.ts` : coordonnées (adresse, téléphone, e-mail) lues aussi pour le client ; lecture commune `lireCoordonnees`.
+- `lib/miseAJourFiche.ts` (nouveau, écran et serveur) : comparaison fiche / facture, champs proposés, cases par défaut.
+- `lib/miseAJourFicheServeur.ts` (nouveau) : propositions pour un client ou un prestataire, écriture des champs cochés, ligne d'historique « Fiche client complétée » sur la proforma.
+- `lib/proformaHistorique.ts` : action d'historique `FICHE_CLIENT`.
+- `lib/factureNormaliseeServeur.ts` : la lecture renvoie la fiche à compléter (client de la proforma / prestataire choisi ou reconnu) ; l'avertissement « fiche sans IFU » laisse place à la proposition.
+- Routes : `factures-normalisees/lire`, `factures/[id]/documents`, `factures/[id]/paiements`, `factures-fournisseurs/lire`, `factures-fournisseurs` (POST) : champ `majFiche` (cases cochées) appliqué après l'enregistrement. L'IFU du prestataire n'est plus ajouté d'office sans la case.
+- `components/MiseAJourFicheChoix.tsx` (nouveau) : encadré « Mettre à jour la fiche … avec la facture » et ses cases.
+- `components/proforma/LectureFactureNormalisee.tsx`, `PiecesProformaCard.tsx`, `caisse/EncaissementClientDialog.tsx`, `FactureFournisseurModal.tsx` : encadré affiché dans l'aperçu de lecture, cases envoyées avec le formulaire.
+
+**Erreurs rencontrées & solutions**
+- Base de test momentanément injoignable → essai relancé après quelques secondes.
+
+**Vérifications**
+- Lecture : 100 % sur les deux exemples ; coordonnées du client lues (essai avec un bloc client rempli).
+- Essai réel (base de test, 14/14) : IFU du client proposé seul ; case décochée → fiche inchangée ; cochée → IFU ajouté, historique de la proforma ; relue → plus rien à proposer. Prestataire : IFU et téléphone vides proposés, adresse en remplacement, e-mail déjà sur une autre fiche signalé ; sans droit, remplacement refusé ; enregistrement → champs cochés écrits, adresse gardée ; avec droit, adresse remplacée. Données supprimées.
+- Essai précédent des factures prestataires relancé (21/21).
+- Écran : cases et envoi vérifiés sur la facture prestataire et l'encaissement client.
+- Types : 0 erreur ; lint : aucun avertissement.
+
+**À tester / points d'attention**
+- L'encaissement réussi n'a pas été rejoué en base (il crée des écritures de caisse) : même code que les pièces de la proforma, vérifié à l'écran.
+- Les fiches prestataire n'ont pas d'historique de modification : la mise à jour n'y laisse pas de trace (celle du client est notée sur la proforma).
+
+## 2026-12-20 (suite 8) — Lecture automatique des factures prestataires et IFU des prestataires (audit 4.4)
+
+**Demande / Contexte**
+Même principe que pour les factures normalisées émises : on dépose la facture du prestataire et le formulaire se remplit. Décisions prises :
+- facture au nom d'une autre entreprise que Reseaupub → refusée, demander une facture au nom de Reseaupub ;
+- facture d'un bon de commande : même montant que le bon (l'AIB est toujours à la charge de celui qui émet ; s'il l'a payé en ligne, la facture garde le montant du bon) ;
+- prestataire introuvable → proposer les fiches au nom ressemblant (ex. « Bryan » / « Brayan ») ou créer une fiche préremplie (nom, IFU, téléphone, adresse, e-mail) ; l'IFU manquant d'une fiche est complété d'office ;
+- bon de commande proposé automatiquement ;
+- scan ou photo illisible → formulaire à remplir à la main.
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20261220170000_lecture_facture_prestataire` : IFU sur la fiche prestataire (unique) ; sur la facture prestataire : lue automatiquement, code MECeF, total du document, AIB déjà payé en ligne ; index sur la référence.
+- `lib/factureNormalisee.ts` : lecture de l'adresse, du téléphone et de l'e-mail de l'émetteur (pour préremplir une fiche) ; ressemblance de deux noms (`similariteNoms`, seuil 75 %).
+- `lib/factureNormaliseeServeur.ts` : `lireFacturePrestataire` — contrôles : au nom de l'entreprise, pas une facture de Reseaupub, facture de vente, déjà enregistrée (même référence, fichier renommé compris) ; prestataire par IFU, sinon noms ressemblants ; IFU du prestataire choisi différent ou déjà pris par une autre fiche → refus ; bons sans facture du prestataire, ceux du même montant en premier ; montant différent du bon → refus ; AIB payé en ligne alors que le bon en retient → avertissement.
+- `app/api/factures-fournisseurs/lire/route.ts` (nouveau) : lecture sans enregistrement.
+- `app/api/factures-fournisseurs/route.ts` : à l'enregistrement, contrôles refaits ; référence et date du document ; montant du bon (sinon total du document) ; IFU ajouté à la fiche s'il manquait.
+- `app/api/factures-fournisseurs/[id]/route.ts` : facture lue → référence, montant, date et prestataire non modifiables.
+- `app/api/fournisseurs/route.ts`, `app/api/fournisseurs/[id]/route.ts` : champ IFU (espaces retirés, contrôlé ; « IFU déjà pris » en clair) ; en modification, l'IFU n'est touché que s'il est envoyé.
+- `components/FournisseurForm.tsx`, `components/FournisseurModal.tsx` : champ IFU ; fiche préremplie possible à la création.
+- `components/FactureFournisseurModal.tsx` : la facture se dépose en premier ; lecture et contrôles affichés ; prestataire choisi d'office (IFU) ou proposé (« Est-ce l'un de ces prestataires ? ») avec « Créer sa fiche (préremplie) » ; bon du même montant choisi d'office et marqué « ✓ montant de la facture » ; référence, date, montant verrouillés ; bouton bloqué en cas de refus ; scan → saisie à la main.
+- `components/proforma/LectureFactureNormalisee.tsx` : textes de l'aperçu adaptables.
+- `docs/audit-gestion-financiere.md` : 4.4, IFU de la fiche et saisie de la facture prestataire marqués faits.
+
+**Erreurs rencontrées & solutions**
+- Le bloc de coordonnées de l'émetteur coupe l'e-mail en fin de ligne (« …@GMAIL.CO » puis « M ») → morceaux recollés.
+- Essai : la base de test contient déjà une fiche au nom très proche de celui de l'exemple ; elle est proposée en premier, ce qui est le bon comportement → vérification de l'essai ajustée.
+
+**Vérifications**
+- Lecture : 100 % sur les deux exemples ; adresse, téléphone, e-mail de l'émetteur lus.
+- Essai réel sur la base de test (21/21) : exemple refusé (au nom d'une autre société) ; IFU créé, doublon d'IFU et IFU invalide refusés ; noms ressemblants proposés ; bon du même montant proposé, autre montant refusé ; prestataire d'un autre IFU refusé ; enregistrement (référence et date du document, montant du bon, AIB payé gardé, IFU ajouté à la fiche) ; relue : reconnue par IFU et doublon refusé (fichier renommé compris) ; modification verrouillée ; IFU gardé si non envoyé ; photo → saisie à la main. Données d'essai supprimées.
+- Écran (faux serveur) : prestataire proposé puis bon choisi d'office ; prestataire reconnu par IFU ; refus (bouton bloqué) ; scan (saisie libre) ; fiche préremplie.
+- Types : 0 erreur ; lint : aucun avertissement.
+
+**À tester / points d'attention**
+- En production : appliquer les migrations (`migrate deploy`) et installer `unpdf`.
+- Exemple d'une facture liée à un bon de commande attendu : vérifier si le numéro du bon y figure, pour le retrouver par son numéro.
+- Seules les factures de vente (FV) sont prises ; les factures d'avoir ne le sont pas encore.
+
+## 2026-12-20 (suite 7) — Lecture automatique des factures normalisées (audit 4.2)
+
+**Demande / Contexte**
+Ne plus saisir la facture normalisée à la main : on la dépose, tout se remplit, on vérifie et on corrige ce qui n'est pas sensible. Deux exemples fournis dans `docs/exemples/` : une facture de vente de ReseauPub et une facture d'un prestataire. Choix de l'utilisateur :
+- refus (avec message clair) si l'IFU de l'émetteur n'est pas celui de l'entreprise (Paramètres) ;
+- client différent : simple avertissement ;
+- lecture aux deux endroits : pièces de la proforma et encaissement client (fiche proforma et journal de caisse).
+
+**Modifications apportées**
+- `package.json` : outil de lecture de PDF `unpdf` (sans dépendance système, fonctionne dans Next.js).
+- `lib/factureNormalisee.ts` (nouveau, écran et serveur) : lecture du texte d'une facture e-MECeF :
+  - référence (tiret reconstruit, nom du fichier en appui), date, heure et code MECeF, compteurs ;
+  - émetteur et IFU, client et IFU, numéro de proforma (« RP-PRO-AA/MM-NNNN » reconstruit) ;
+  - total, lignes, taxes (groupe, HT, TVA), modes de paiement (reliés aux moyens de l'application), AIB déjà payé ;
+  - taux de détection sur 12 informations principales ; comparaison de noms tolérante.
+- `lib/factureNormaliseeServeur.ts` (nouveau) :
+  - contrôles : émetteur (IFU obligatoire), facture de vente seulement, proforma indiquée, client et IFU, montant comparé au total et au reste, TVA, doublon (même référence, tirets ignorés) ;
+  - `preparerFactureDeposee` : appelé à chaque enregistrement ; facture lue → numéro, montant et date pris du document ; scan ou photo → numéro et montant obligatoires, doublon refusé.
+- `app/api/factures-normalisees/lire/route.ts` (nouveau) : lecture sans enregistrement, pour les écrans (droit « pièces » ou « encaisser », portée respectée).
+- `prisma/schema.prisma` + migration `20261220160000_lecture_facture_normalisee` : sur la pièce, « lue automatiquement », code MECeF, avertissements du dépôt ; index sur le numéro. Appliquée sur la base de test seulement.
+- `app/api/factures/[id]/documents/route.ts`, `[documentId]/route.ts`, `app/api/factures/[id]/paiements/route.ts` : mêmes contrôles à l'enregistrement ; numéro, montant et date d'une facture lue non modifiables ; à l'encaissement, une facture déjà jointe à la proforma est reprise au lieu d'être rangée deux fois.
+- `components/proforma/LectureFactureNormalisee.tsx` (nouveau) : résultat de la lecture (taux, contrôles en vert / orange / rouge).
+- `components/proforma/PiecesProformaCard.tsx` : lecture dès le choix du fichier, champs remplis et verrouillés, enregistrement bloqué en cas de refus ; mention « lue automatiquement » et avertissements sur la liste des pièces.
+- `components/caisse/EncaissementClientDialog.tsx` : la facture passe en premier ; au journal de caisse, zone « Déposez la facture normalisée » qui choisit la proforma indiquée ; nature, montant, moyen de paiement (donc la caisse) et facture préremplis ; relecture si l'on choisit une autre proforma.
+- `docs/audit-gestion-financiere.md` : étape simple de la 4.2 marquée faite.
+
+**Erreurs rencontrées & solutions**
+- Le texte lu perd des tirets (« EM01019631734 », « RPPRO26/110383 ») et sort parfois lettre par lettre → reconstruction d'après le format fixe ; vérifié aussi avec un fichier renommé.
+- Montage d'essai : module de connexion et nom du fichier d'essai manquants, fausse caisse sans le champ « visible » → corrigés (rien à voir avec l'application).
+- Deux fichiers en fins de ligne Windows : mes remplacements ne les trouvaient pas → scripts adaptés.
+
+**Vérifications**
+- Lecture des deux exemples : 100 % des 12 informations, avec ou sans le nom d'origine du fichier.
+- 15 essais réels sur la base de test, tous bons :
+  - lecture, proforma retrouvée d'office, contrôles concordants ;
+  - autre proforma : avertissements sans refus ;
+  - facture du prestataire refusée (lecture, pièces, encaissement : rien d'enregistré) ;
+  - pièce jointe avec numéro, montant et date du document même si la saisie dit autre chose ;
+  - doublons refusés (même proforma, autre proforma, fichier renommé, numéro écrit autrement) ;
+  - modification : numéro, montant et date verrouillés, envoi et relance modifiables ;
+  - photo : numéro et montant exigés, puis jointe ;
+  - données et fichiers d'essai supprimés.
+- Essai d'écran dans un navigateur (fenêtre d'encaissement depuis le journal de caisse) : proforma choisie d'office, « Paiement total » 106 200, Mobile Money et sa caisse, champs verrouillés, envoi correct ; cas refusé : bouton bloqué.
+- Vérification du code : 0 erreur. Contrôle de style : propre.
+
+**À tester / points d'attention**
+- Mettre à jour la base de production (`migrate deploy`) au prochain déploiement, et installer les dépendances (`unpdf`).
+- Les anciennes factures jointes ne sont pas relues.
+- Le taux de 100 % vaut pour les PDF d'origine de la plateforme e-MECeF ; un scan ou une photo n'a pas de texte à lire (saisie à la main).
+- Factures d'avoir : refusées pour l'instant (à prévoir avec l'avoir de la 4.2).
+- Suite possible : même lecteur pour les factures des prestataires (IFU du prestataire, client = ReseauPub, AIB déjà payé).
+
+## 2026-12-20 (suite 6) — Motif de perte des proformas (audit 4.1, ligne 6)
+
+**Demande / Contexte**
+Savoir pourquoi les affaires sont perdues : un motif demandé quand une proforma est archivée ou annulée. Sur la base de test, 265 proformas archivées ou annulées n'avaient aucun motif ni trace. Choix retenus (les mêmes que d'habitude, recommandés) :
+- liste fixe : prix trop élevé, délai ne convient pas, concurrent retenu (nom facultatif), sans réponse du client, projet abandonné ou reporté, erreur ou doublon, autre (précision obligatoire) ;
+- même liste pour l'archivage et l'annulation ;
+- pas de motif pour ranger une proforma soldée (ce n'est pas une perte), ni pour archiver une proforma déjà annulée ;
+- les anciennes restent « non renseigné », sauf celles archivées automatiquement avec une trace (« sans réponse du client »).
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20261220150000_motif_perte` : motif, précision, date et auteur de la perte sur la proforma. Appliquée sur la base de test seulement (0 ancienne proforma avec trace d'archivage automatique : rien n'a été repris).
+- `lib/motifPerte.ts` (nouveau, écran et serveur) : liste et libellés, quand le motif est demandé, contrôle de la précision, résumé.
+- `app/api/factures/[id]/route.ts` :
+  - archivage (sauf proforma soldée) ou annulation sans motif → réponse « motif demandé » ; « Autre » sans précision → refus ;
+  - motif, date et auteur enregistrés, ajoutés à la ligne « Statut » de l'historique ;
+  - proforma reprise (repasse dans un autre statut) → motif effacé, l'historique le garde.
+- `lib/archive-service.ts` : l'archivage automatique des offres expirées note « Sans réponse du client » (offre expirée le …).
+- `components/proforma/MotifPerteDialog.tsx` (nouveau) : fenêtre de choix du motif, et rappel du motif sur la fiche.
+- `app/(main)/facture/[id]/page.tsx` : la fenêtre s'ouvre avant d'archiver ou d'annuler ; rappel « Motif de perte » sur la fiche d'une proforma archivée ou annulée.
+- `app/(main)/facture/page.tsx` : cartes « Annulée » / « Archivée » → répartition par motif cliquable (avec « Non renseigné ») ; motif sous le statut de chaque ligne ; colonne « Motif de perte » dans l'export Excel.
+- `docs/audit-gestion-financiere.md` : ligne « Motif de perte » marquée faite.
+
+**Erreurs rencontrées & solutions**
+- Première série d'essais coupée par mon délai d'attente (base de test lente) → relancée sans limite.
+- Dans mon montage d'essai, le bloc « lancement direct » de `lib/archive-service.ts` s'est déclenché et a arrêté l'essai : aucune proforma n'a été archivée (vérifié dans l'historique), rien n'est resté. Montage corrigé (bloc neutralisé pour l'essai seulement).
+- Une coupure de la base de test au démarrage d'un essai → relancé.
+- Vérification du code : 2 erreurs (filtre par motif déclaré avant le filtre d'alerte dont il dépend sur la liste, statut possiblement vide sur la fiche) → corrigées. Message d'erreur en anglais pour un motif inconnu → en français.
+
+**Vérifications**
+- 15 essais réels sur la base de test, tous bons :
+  - règles (quand le motif est demandé, précision de « Autre », résumé) ;
+  - archiver sans motif → motif demandé ; « Autre » sans précision et motif inconnu → refusés ;
+  - archivée avec « Concurrent retenu (Agence X) » : motif, auteur, date et ligne d'historique ;
+  - reprise en brouillon : motif effacé, historique conservé ;
+  - annuler sans motif → motif demandé ; annulée « Prix trop élevé » ; puis archivée sans nouveau motif ;
+  - archivage automatique d'une offre expirée : « Sans réponse du client » ;
+  - données d'essai supprimées.
+- Vérification du code : 0 erreur. Contrôle de style : propre.
+
+**À tester / points d'attention**
+- Mettre à jour la base de production (`migrate deploy`) au prochain déploiement.
+- La liste des motifs est fixe pour garder des chiffres comparables ; on pourra la rendre réglable dans Paramètres si besoin.
+- Un rapport « Affaires perdues » (montants par motif, par client, par commercial, taux de transformation) pourra venir avec le suivi commercial (CRM).
+
+## 2026-12-20 (suite 5) — Remise encadrée des proformas (audit 4.1, ligne 5)
+
+**Demande / Contexte**
+Encadrer les remises, avec tous les réglages dans les paramètres, et pouvoir donner à certains comptes (comme l'administrateur) le droit de faire des remises hors limite. Choix de l'utilisateur :
+- seuil d'accord 10 %, plafond 30 % (modifiables) ;
+- les prix unitaires baissés sous le prix du catalogue comptent comme une remise ;
+- droit « hors limite » : ni seuil ni plafond, motif quand même demandé ;
+- en attente d'accord : la proforma s'enregistre, mais ne peut être ni envoyée ni validée ; PDF marqué « projet » ;
+- au départ, les deux droits vont à l'administrateur et à la direction ;
+- on peut approuver sa propre demande.
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20261220140000_remise_encadree` :
+  - réglages : seuil d'accord, plafond (vide = aucun), prix baissés comptés ;
+  - proforma : taux effectif, motif, état de l'accord (en attente, accordée, refusée), taux accordé, demandé par, décidé par / le, commentaire ;
+  - droits `proforma.remiseHorsLimite` et `proforma.approuverRemise` donnés aux rôles qui ont la page Proforma et sont administrateurs ou direction (sur la base de test : « Admin » et « informatique »).
+  - Les proformas existantes ne changent pas : la règle s'applique à leur prochaine modification de prix ou de remise.
+  - Appliquée sur la base de test seulement.
+- `lib/remiseProforma.ts` (nouveau, écran et serveur) : calcul du taux effectif (remise + baisses sous le catalogue, rapportées au total au prix du catalogue ; proformas en FCFA seulement pour le catalogue) et décision (libre, accord, hors limite, au-dessus du plafond).
+- `lib/remiseProformaServeur.ts` (nouveau) :
+  - lecture des réglages, prix du catalogue ;
+  - application de la règle :
+    - motif obligatoire au-dessus du seuil ;
+    - une remise déjà accordée n'est pas redemandée tant qu'elle ne monte pas ;
+    - le même taux déjà en attente ne relance pas la demande ;
+    - retour sous le seuil : plus d'accord ;
+  - notifications « remise à approuver » (aux personnes qui ont le droit, sauf l'auteur) et « remise accordée / refusée » (à l'auteur).
+- `app/api/factures/route.ts` (création) et `app/api/factures/[id]/route.ts` (modification) :
+  - règle appliquée quand les prix, la remise ou la devise changent ;
+  - passage à Envoyée ou Validée refusé tant que la remise attend un accord ou a été refusée ;
+  - historique « Remise ».
+- `app/api/factures/[id]/remise/route.ts` (nouveau) : accorder ou refuser (commentaire obligatoire pour un refus), droit « Approuver les remises ».
+- `app/api/factures/[id]/send-email/route.ts` : envoi par e-mail refusé tant que la remise n'est pas accordée.
+- `app/api/factures/[id]/pdf/route.ts` : mention « PROJET — remise en attente d'accord » sur le PDF.
+- `app/api/budget-config/route.ts` et `app/(main)/parametres/roles/page.tsx` : carte « Remises sur les proformas » (seuil, plafond, prix baissés comptés), plafond au moins égal au seuil.
+- `app/api/remises/regles/route.ts` (nouveau) : règles lues par les écrans de proforma.
+- `lib/permissions.ts` : deux nouveaux droits dans la grille des rôles (module Proforma).
+- `lib/notifications/evenements.ts` : deux nouveaux événements (canal réglable dans Paramètres → Notifications).
+- `lib/proformaHistorique.ts` : action « Remise ».
+- `lib/entreprise.ts` : valeurs par défaut des trois réglages.
+- `components/proforma/RemiseControle.tsx` (nouveau) : pendant la saisie, taux total de la remise (avec la part des prix baissés), avertissement (accord à venir, plafond dépassé, droit hors limite) et motif.
+- `components/proforma/RemiseAccordBanniere.tsx` (nouveau) : sur la fiche, remise en attente (boutons Accorder / Refuser pour qui a le droit), accordée ou refusée, avec le motif.
+- `components/FactureForm.tsx` et `app/(main)/facture/[id]/page.tsx` : contrôle de la remise et motif envoyé ; bannière d'accord sur la fiche ; message clair si l'envoi par e-mail est refusé.
+- `app/(main)/facture/page.tsx` : filtre « Remise à approuver (n) » (lien `?alerte=remise`) et mention sur la ligne.
+
+**Erreurs rencontrées & solutions**
+- Première mise à jour de la base de test : serveur injoignable → appliquée au 2e essai.
+- Vérification du code : champs de la remise typés trop largement à la création, ligne sans prix pas acceptée par le contrôle, valeurs par défaut des réglages manquantes → corrigé.
+- 2 essais de calcul faux à cause de mes propres résultats attendus (base sans catalogue = prix saisis) → refaits avec les bons chiffres : bons.
+
+**Vérifications**
+- 32 essais réels sur la base de test, notifications et e-mails neutralisés (rien n'est parti) :
+  - réglages et droits de départ ;
+  - calcul ;
+  - remise libre ; motif demandé ; en attente avec approbateurs prévenus ; plafond refusé ; hors limite accordée d'office ;
+  - envoi et e-mail bloqués, PDF « projet » ;
+  - décision : sans droit refusée, refus sans commentaire refusé, accord, auteur prévenu, double décision refusée ;
+  - envoi possible après accord ;
+  - remise plus forte → nouvelle version et nouvel accord ; retour à 8 % → plus d'accord ;
+  - prix à 85 % du catalogue → motif demandé ;
+  - réglages (plafond sous le seuil refusé, seuil sans plafond appliqué) ;
+  - réglages remis à 10 % / 30 % et données d'essai supprimées.
+- 3 essais de calcul refaits à part (sans catalogue, remise en montant bornée, proforma à 0) : bons.
+- PDF regardé : mention « PROJET — remise en attente d'accord ».
+- Essai d'écran dans un navigateur : les trois cas de la boîte de contrôle (sous le seuil, accord, plafond), le cas « hors limite », et le refus depuis la bannière (commentaire exigé, envoi correct).
+- Vérification du code : 0 erreur. Contrôle de style : propre.
+
+**À tester / points d'attention**
+- Mettre à jour la base de production (`migrate deploy`) au prochain déploiement.
+- Sur la base de test, 4 comptes peuvent approuver (rôles « Admin » et « informatique »), dont « agent-ia@reseaupub.com » : à vérifier dans Paramètres → Rôles.
+- 61 lignes de proformas sur 966 sont sous le prix du catalogue : avec ces règles, une baisse de plus de 10 % sur une nouvelle proforma demandera un accord.
+- Un produit dont le prix du catalogue est 0 n'a pas de référence : son prix saisi ne compte jamais comme une baisse.
+
+## 2026-12-20 (suite 4) — Fiche client complète (audit 4.1, ligne 4)
+
+**Demande / Contexte**
+Compléter la fiche client, sans rien rendre obligatoire, et préparer le futur suivi commercial (CRM). Le CRM sera construit sur ce même client plutôt que dans un module à part, pour ne pas avoir deux listes de clients à garder en accord. Choix de l'utilisateur :
+- plusieurs contacts par client, dont un principal ;
+- le délai de paiement habituel remplit l'échéancier d'une nouvelle proforma ;
+- IFU et RCCM imprimés sous le nom du client sur le PDF ;
+- un IFU déjà pris par un autre client est refusé.
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20261220130000_fiche_client` :
+  - client : type (entreprise, institution / ONG, particulier), IFU (unique), RCCM, secteur, ville, remarques, délai de paiement habituel, date d'entrée ;
+  - table `ContactClient` (nom, fonction, téléphone, e-mail, principal, ordre) ;
+  - reprise : date d'entrée = date de la première proforma ; e-mail, téléphone ou adresse vides remis à « non renseigné ».
+  - Appliquée sur la base de test seulement.
+- `lib/ficheClient.ts` (nouveau, écran et serveur) : règles de la fiche (seul le nom est obligatoire ; e-mails vérifiés ; IFU sans espaces ni tirets ; un seul contact principal ; lignes de contact vides ignorées ; délai habituel = échéancier à 100 % sans date fixe), résumé lisible du délai habituel.
+- `lib/ficheClientServeur.ts` (nouveau) : enregistrement d'une fiche (création ou modification partielle, contacts remplacés) ; refus d'un nom déjà pris (sans tenir compte des majuscules) ou d'un IFU déjà pris, avec le nom de l'autre client.
+- `app/api/clients/route.ts` et `app/api/clients/[id]/route.ts` :
+  - la création et la modification n'acceptaient pas seulement les champs de la fiche, mais n'importe quel contenu, sans contrôle. Elles passent maintenant par les règles ci-dessus ; erreurs claires (400 / 409) au lieu d'une erreur interne ;
+  - la fiche renvoie ses contacts ;
+  - la liste renvoie IFU, ville, secteur, contact principal et délai habituel.
+- `app/api/factures/route.ts` : une proforma créée sans échéancier ni acompte (par exemple depuis une autre application) prend le délai habituel du client.
+- `lib/pdf.ts` : IFU et RCCM sous « Facturé à » ; la ville complète l'adresse. Une information absente n'est plus imprimée : avant, le PDF affichait de fausses valeurs (« destinataire@mail.com », « +229 01 XX XX XX XX ») quand le client n'avait pas d'e-mail ou de téléphone.
+- `lib/comptesTiersServeur.ts` : IFU et RCCM sur le relevé de compte client.
+- `components/client/FicheClientFormulaire.tsx` (nouveau) : formulaire commun (identité, coordonnées, contacts avec étoile du contact principal, délai habituel, remarques).
+- `components/ClientModal.tsx` : création d'un client avec la fiche complète ; messages d'erreur du serveur affichés.
+- `components/ClientCombobox.tsx` : le « Nouveau client » du formulaire de proforma ouvre la même fenêtre. `components/NewClientDialog.tsx` supprimé : il exigeait l'e-mail.
+- `components/proforma/EcheancierEditeur.tsx` : utilisable sans montant et sans date fixe (délai habituel).
+- `components/FactureForm.tsx` :
+  - choisir un client remplit l'échéancier avec son délai habituel, avec un message sous l'échéancier ;
+  - le lien « Créer une facture » d'une fiche client choisit déjà ce client. Avant, ce lien ne le faisait pas.
+- `app/(main)/client/[id]/page.tsx` : cartes « Informations » (IFU, RCCM, ville, type, secteur, client depuis, délai habituel, remarques) et « Personnes à contacter » ; modification avec le formulaire complet.
+- `app/(main)/client/page.tsx` : ville, secteur, IFU et contact principal dans la liste ; recherche sur ces informations.
+
+**Erreurs rencontrées & solutions**
+- Première mise à jour de la base de test : serveur injoignable, et ma boucle de reprise s'arrêtait au premier essai (le résultat de `tail` masquait l'échec) → relancée avec `pipefail` ; appliquée au 2e passage.
+- Message « type inconnu » en anglais, et ancienne écriture du message « nom requis » refusée par la vérification du code (version 4 de la bibliothèque de contrôle) → messages en français avec la nouvelle écriture.
+- Fichier de la fiche client en fins de ligne Windows : script de modification adapté.
+
+**Vérifications**
+- 27 essais réels sur la base de test, tous bons :
+  - reprise : 119 clients ; aucun champ vide laissé ; date d'entrée = première proforma ;
+  - création : nom seul, homonyme en minuscules refusé, champs étrangers ignorés, IFU normalisé, contacts dans l'ordre avec un seul principal ;
+  - refus : IFU en double, e-mail invalide, contact sans nom, délai habituel avec date fixe ou à 90 %, type inconnu ;
+  - modification partielle, renommage ou IFU d'un autre client refusés ;
+  - liste ;
+  - proforma créée avec le délai habituel 30 % / 70 % à 30 jours ;
+  - relevé de compte avec IFU ;
+  - données d'essai supprimées.
+- PDF regardé : IFU et RCCM sous le client, téléphone absent non imprimé, conditions de paiement d'après le délai habituel.
+- Essais d'écran dans un navigateur :
+  - fiche client : affichage, changement du contact principal, ajout d'un contact, enregistrement ;
+  - fenêtre « Nouveau client » : nom seul, message d'IFU en double, délai habituel sans date fixe ;
+  - formulaire de proforma : choisir un client avec délai habituel remplit l'échéancier, avec le message ; passer ensuite à un client sans délai habituel ramène au modèle standard (ce dernier point a été corrigé pendant l'essai, l'échéancier du client précédent restait).
+- Vérification du code : 0 erreur. Contrôle de style : propre.
+
+**À tester / points d'attention**
+- Mettre à jour la base de production (`migrate deploy`) au prochain déploiement.
+- Les 119 clients existants n'ont ni IFU, ni contact, ni délai habituel : à compléter au fil de l'eau.
+- L'application des campagnes crée encore ses clients avec nom, e-mail, téléphone et adresse seulement. Le domaine d'activité, le contact et la fonction qu'elle connaît pourront être envoyés plus tard.
+- Le futur CRM s'appuiera sur cette fiche : prospects, journal des échanges, relances à faire.
+
+## 2026-12-20 (suite 3) — Échéancier de paiement des proformas (audit 4.1, ligne 3)
+
+**Demande / Contexte**
+Remplacer le seul pourcentage d'acompte par un vrai échéancier, avec des dates et le suivi des retards. Choix de l'utilisateur :
+- quatre types d'échéance : à la commande, X jours après validation, fin de prestation + X jours, date fixe ;
+- retards signalés à l'écran et dans l'alerte du matin ;
+- état « Encaissements attendus » à 30, 60 et 90 jours dans les Rapports.
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20261220120000_echeancier_proforma` :
+  - table `EcheanceProforma` (tranches : nom, %, type, jours, date fixe, retard déjà signalé) ;
+  - champ `dateFinPrestation` sur la proforma.
+  - Reprise des proformas existantes d'après leur acompte, comme leur PDF : 100 % → paiement intégral à la commande ; 1 à 99 % → acompte à la commande et solde à la fin de la prestation ; 0 % → tout à la fin de la prestation.
+  - Appliquée sur la base de test seulement.
+- `lib/echeancier.ts` (nouveau, écran et serveur) :
+  - contrôles : 1 à 6 tranches, total 100 %, date fixe obligatoire ;
+  - date de chaque tranche ;
+  - répartition de ce qui est encaissé dans l'ordre des tranches ;
+  - état de chaque tranche : payée, payée en partie, à venir, en retard, date à préciser ;
+  - texte du PDF.
+- `lib/echeancierServeur.ts` (nouveau) : enregistrement de l'échéancier, état « Encaissements attendus » (en FCFA, client par client), alerte du matin des tranches en retard (une seule fois par tranche, aux comptables et à la direction, notée dans l'historique).
+- `lib/taches/planificateur.ts` : tâche « echeances-clients » à 8 h les jours ouvrés.
+- `app/api/factures/route.ts` : la création enregistre l'échéancier saisi (sinon celui de l'acompte) ; l'acompte de la proforma suit les tranches « à la commande ».
+- `app/api/factures/[id]/route.ts` :
+  - l'échéancier fait partie du contenu (refusé si la proforma est verrouillée ; nouvelle version avec motif si le client l'a vu) ;
+  - la date de fin de prestation se saisit à tout moment, sans nouvelle version, et est notée dans l'historique ;
+  - les tranches qui en dépendent pourront de nouveau être signalées.
+  - La fiche reçoit les tranches.
+- `lib/pdf.ts` : les conditions de paiement du PDF sont écrites d'après l'échéancier (tranches, échéances, montants). Le PDF d'une ancienne version reprend son échéancier.
+- `components/proforma/EcheancierEditeur.tsx` (nouveau) : saisie des tranches, modèles en un clic (100 %, 50/50, 50 % + 30 jours, 30/40/30), montant de chaque tranche, total à 100 %.
+- `components/proforma/EcheancierCard.tsx` (nouveau) : carte de la fiche (tranches, échéance, reste, état ; retard en rouge) et saisie de la fin de prestation.
+- `components/FactureForm.tsx` : carte « Échéancier de paiement » à la place du choix d'acompte.
+- `app/(main)/facture/[id]/page.tsx` : carte d'échéancier ; l'ancien choix d'acompte et la ligne « Acompte requis » sont retirés.
+- `app/(main)/facture/page.tsx` : filtre « Échéance en retard (n) » et mention sur la ligne.
+- `app/api/rapports/encaissements-attendus/route.ts` + `app/(main)/dashboard/rapports/encaissements-attendus/page.tsx` (nouveaux) et carte dans Rapports.
+- `lib/proformaVerrou.ts` : l'ancienne version garde son échéancier. `lib/proformaHistorique.ts` : action « Fin de prestation ».
+
+**Erreurs rencontrées & solutions**
+- Les libellés des périodes du rapport étaient dans un fichier serveur → déplacés dans le fichier commun pour l'écran.
+- Vérification des types : la copie de l'échéancier dans l'historique n'était pas acceptée comme donnée enregistrable → déclaration de l'échéancier changée (même contenu).
+
+**À tester / points d'attention**
+- Essais réels sur la base de test (24 contrôles réussis) :
+  - reprise : 367 proformas, toutes à 100 % ;
+  - calculs : retard, part payée, date à préciser, arrondis ;
+  - modification : total faux refusé, enregistrement, date fixe, historique ;
+  - fin de prestation saisie sans nouvelle version ;
+  - changement d'échéancier d'une proforma validée → motif demandé ;
+  - rapport : total = total des restes à payer, 143 111 515 FCFA ;
+  - PDF.
+- Sur la base de test, 141 218 795 FCFA sont « date à préciser » : les soldes « à la fin de la prestation » des proformas existantes attendent leur date de fin de prestation.
+- Le premier matin après la mise en ligne, l'alerte listera d'un coup tous les acomptes déjà en retard (une seule notification).
+- L'alerte du matin n'a pas été déclenchée pendant les essais (elle envoie de vrais e-mails).
+
+## 2026-12-20 (suite 2) — Versions des proformas (audit 4.1, ligne 2)
+
+**Demande / Contexte**
+Un devis vu par le client ne doit plus changer en silence : on fait une nouvelle version. Choix de l'utilisateur : nouvelle version dès que la proforma a été envoyée ou validée ; une proforma validée qu'on modifie doit être validée de nouveau ; PDF des anciennes versions téléchargeable.
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20261220110000_versions_proforma` :
+  - `version` (1 au départ) ;
+  - `versionPartagee` (vrai quand le client a vu la version en cours). Reprise : vrai pour les proformas envoyées, validées, payées, soldées ou déjà envoyées par e-mail.
+  - Appliquée sur la base de test seulement.
+- `lib/proformaVersion.ts` (nouveau) : numéro affiché « RP-PRO-26/12-0191 v2 » (rien à ajouter tant qu'on est en v1), et règle « le client a vu cette version ».
+- `app/api/factures/[id]/route.ts` :
+  - **Quand une nouvelle version se crée** : modifier le contenu chiffré d'une proforma vue par le client crée une version v+1. Le motif est obligatoire : sans motif, le serveur répond « motif demandé » et rien n'est enregistré.
+  - **Ce qui change pour la proforma** : elle repasse en « Brouillon », date de validation effacée, à renvoyer ou à faire valider de nouveau. Si son offre avait expiré, elle reçoit 30 jours de plus.
+  - **Ce qui est gardé dans l'historique** : l'ancienne version complète (lignes, totaux, remise, conditions, exonération, notes, date de validité, numéro de version), avec le motif et une alerte si un budget est lié.
+  - **Ce qui est refusé** : modifier et changer de statut en même temps.
+  - **Ce qui ne crée pas de version** : en brouillon pas encore vu, on corrige librement.
+- `app/api/factures/[id]/send-email/route.ts` : l'envoi par e-mail marque la version comme vue ; le numéro avec version figure dans l'objet, le texte et le nom du PDF.
+- `app/api/factures/[id]/historique/[entreeId]/pdf/route.ts` (nouveau) : PDF d'une ancienne version, avec la mention « Ancienne version, remplacée le … ».
+- `lib/pdf.ts` : numéro avec version ; mention facultative en rouge. `app/api/factures/[id]/pdf/route.ts` : nom du fichier avec la version.
+- `components/proforma/MotifRevisionDialog.tsx` (nouveau) : fenêtre « Nouvelle version v2 » avec motif obligatoire, rappel de la revalidation et alerte si un budget est lié.
+- `app/(main)/facture/[id]/page.tsx` : numéro avec version dans le titre ; ouvre la fenêtre du motif quand le serveur le demande, puis renvoie la modification.
+- `app/(main)/facture/page.tsx` : numéro avec version dans la liste et l'export.
+- `components/proforma/HistoriqueProformaCard.tsx` : « Voir la version d'avant (v1) » et lien « PDF de cette version ».
+- `lib/proformaVerrou.ts` : la copie d'une version garde aussi conditions, exonération, remise, notes, date de validité et numéro.
+
+**Erreurs rencontrées & solutions**
+- Écriture du script de modification cassée (guillemets) → rien n'avait été modifié ; refait en deux temps.
+- Suppression des proformas d'essai refusée (lignes rattachées) → lignes supprimées d'abord ; 3 restes d'essai supprimés.
+
+**À tester / points d'attention**
+- Essai réel de la modification sur la base de test (connexion simulée) : 14 contrôles réussis :
+  - motif demandé, et rien changé sans lui ;
+  - v2 en brouillon, nouveau total et nouvelle date ;
+  - historique complet et statut expliqué ;
+  - correction libre d'un brouillon pas encore vu ;
+  - « Envoyée » marquée vue ;
+  - v3 demandée ensuite ;
+  - PDF de l'ancienne version.
+- Essai écran de la fenêtre du motif réussi.
+- Une proforma envoyée au client « à la main » (PDF par WhatsApp) sans passer par « Envoyée » ni l'e-mail n'est pas reconnue comme vue : passer son statut à « Envoyée ».
+- Les copies d'historique antérieures au 20/12/2026 n'ont pas les conditions de paiement : leur PDF reprend celles d'aujourd'hui.
+
+## 2026-12-20 (suite) — Date de validité des proformas (audit 4.1, ligne 1)
+
+**Demande / Contexte**
+Première ligne du tableau 4.1 : le devis doit avoir une date de validité. Choix de l'utilisateur : 30 jours par défaut, modifiable ; à l'expiration, la proforma est archivée avec le motif « expirée sans réponse », tracé dans l'historique.
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20261220100000_validite_proforma` : champ `dateValidite` sur la proforma. Reprise : 30 jours après la création pour toutes ; les proformas « Envoyées » reçoivent au moins 15 jours après la mise en ligne (avant, elles n'expiraient jamais : aucune n'est archivée par surprise). Appliquée sur la base de test seulement.
+- `lib/validiteProforma.ts` (nouveau) : règles communes (30 jours, jour du Bénin, expirée le lendemain de la date, date jamais déjà passée).
+- `app/api/factures/route.ts` : la création enregistre la date saisie, sinon 30 jours.
+- `app/api/factures/[id]/route.ts` :
+  - on peut prolonger la date tant que la proforma n'est pas validée ;
+  - une proforma expirée ne peut être ni modifiée, ni validée, ni reprise sans nouvelle date (message clair) ;
+  - une proforma archivée se reprend en la repassant en brouillon avec une nouvelle date ;
+  - chaque changement de date est noté dans l'historique (« Date de validité ») ;
+  - droit : modifier la proforma, ou changer son statut en donnant la nouvelle date.
+- `lib/archive-service.ts` : l'archivage automatique ne vise plus « brouillon de plus de 30 jours » mais toute proforma Brouillon ou Envoyée dont la date est passée, avec une ligne dans l'historique : « Statut : Envoyée → Archivée (offre expirée le … sans réponse du client) ».
+- `lib/pdf.ts` : « Valable jusqu'au : JJ/MM/AAAA » sous la date du PDF.
+- `components/FactureForm.tsx` : champ « Offre valable jusqu'au » (30 jours proposés).
+- `app/(main)/facture/[id]/page.tsx` : « Valable jusqu'au … » ou « Offre expirée le … » (en rouge) sous la date de création ; champ date en mode modification ; une proforma expirée qu'on reprend reçoit d'office 30 jours de plus (modifiable).
+- `lib/proformaHistorique.ts` : nouvelle action d'historique « Date de validité ».
+- `docs/audit-gestion-financiere.md` : ligne « date de validité » marquée faite.
+
+**Erreurs rencontrées & solutions**
+- La fiche renvoyait toute la proforma, date comprise sous forme complète : elle aurait été refusée comme « date invalide ». → la fiche n'envoie que la nouvelle date si elle a changé, et le serveur ne garde que le jour.
+- Base de test injoignable par moments → essais relancés.
+
+**À tester / points d'attention**
+- Essais réussis sur la base de test : règles de date, toutes les proformas ont une date, une proforma d'essai expirée la veille est archivée avec sa trace, celle valable jusqu'au jour même ne l'est pas (essais supprimés ensuite). PDF vérifié.
+- À la mise en ligne : la migration remplit les dates ; vérifier le lendemain les proformas archivées automatiquement.
+
+## 2026-12-20 — Audit partie 4.1 (proforma et vente) : état des lieux revu
+
+**Demande / Contexte**
+Passer à la partie 4 de l'audit, processus par processus, en commençant par 4.1, et revoir d'abord ce qui existe.
+
+**Modifications apportées**
+- `docs/audit-gestion-financiere.md` : colonne « Aujourd'hui » du tableau 4.1 réécrite d'après le code actuel et la base de test (mesure en lecture seule).
+- Constat principal : les 246 proformas archivées n'ont jamais été validées. Ce sont des brouillons archivés automatiquement après 30 jours (`lib/archive-service.ts`, lancé depuis `app/layout.tsx`), sans trace dans l'historique ni motif.
+- Autres constats : aucune proforma « Envoyée » sur la base de test ; remise sans plafond ; 19 clients sur 119 sans e-mail ; une proforma validée sans pièce reste modifiable.
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Choix à faire avec l'utilisateur avant de coder la date de validité (durée, ce qui se passe à l'expiration, sort de l'archivage automatique).
+
+## 2026-12-19 — Revérification des corrections de la partie 3 de l'audit
+
+**Demande / Contexte**
+Revérifier que toutes les corrections de la partie 3 de l'audit (3.1 à 3.7) sont bien faites et sans erreur.
+
+**Modifications apportées**
+- Relecture point par point : une seule porte d'écriture de la caisse (3.1), accès au journal réservé à la finance (3.2), proforma verrouillée après encaissement, facture normalisée ou bon de commande (3.3), annulations par contre-écriture (3.4), encaissements simultanés (3.5), montant en FCFA exigé pour une devise étrangère (3.6), taux de taxe uniques, montants agrandis et numéro de facture unique par prestataire (3.7). Tout est en place.
+- `app/api/factures/[id]/send-email/route.ts` : l'envoi par e-mail ne passe plus le statut à « Envoyée » que pour un brouillon. Avant, renvoyer une proforma validée, payée ou soldée la faisait reculer en « Envoyée » : elle sortait des ventes, des créances et des encaissements possibles.
+- `app/(main)/facture/[id]/page.tsx` : la fiche se recharge après l'envoi de l'e-mail (le nouveau statut s'affiche tout de suite).
+- `lib/annulationEcriture.ts` : à l'annulation d'un transfert, les deux caisses sont verrouillées par numéro croissant, comme au transfert lui-même (évite un blocage si deux opérations touchent les mêmes caisses en même temps).
+
+**Erreurs rencontrées & solutions**
+- Recul de statut à l'envoi d'un e-mail (défaut ancien, non signalé par l'audit) → corrigé comme ci-dessus.
+
+**À tester / points d'attention**
+- Envoyer par e-mail une proforma validée : elle doit rester « Validée ».
+- Les champs quantité / largeur / hauteur / surface des lignes de bon de commande restent en Decimal(10, 2) : normal, ce ne sont pas des montants.
+
+## 2026-12-14 (suite 3) — Défauts de l'audit corrigés, annulations, documents PDF, arrêté de caisse et clôture
+
+**Demande / Contexte**
+Corriger les défauts relevés par l'audit et compléter la gestion financière pour se rapprocher d'Odoo.
+
+**Modifications apportées**
+- **Base de données** : migration `20261214100000_audit_caisse_annulation_cloture` (annulations, transferts liés, clôture, arrêtés, montant FCFA d'un encaissement en devise, numéro de facture unique par prestataire, montants jusqu'à 999 milliards). Trois droits ajoutés : annuler une écriture, clôturer une période, faire un arrêté de caisse.
+- **Caisse** : `lib/cashJournal.ts` est le seul endroit qui écrit au journal (solde de départ = celui de la caisse, contrôle du solde et de la période clôturée). Recalcul en une seule opération. Le journal n'est plus lisible sans l'accès Finance.
+- **Annulation** (`lib/annulationEcriture.ts`, fenêtre `AnnulerEcritureDialog`) : encaissement client, dépense hors budget, recette, transfert, facture payée par la caisse. Écriture inverse datée du jour, motif obligatoire, rien n'est effacé ; la proforma, la facture et le bon reviennent en arrière. Une dépense de budget s'annule toujours depuis son budget.
+- **Proforma** : contenu bloqué aussi par le serveur dès qu'il y a un paiement, un bon du client ou une facture normalisée (`lib/proformaVerrou.ts`). « Payée » et « Soldée » ne se choisissent plus à la main. La version d'avant est gardée et consultable dans l'historique. Deux encaissements simultanés ne peuvent plus dépasser le reste. Encaissement en devise : montant FCFA reçu obligatoire.
+- **PDF** (`lib/pdf/`) : reçu du client, pièce de caisse, arrêté de caisse, relevé de compte client et prestataire, créances et dettes par ancienneté.
+- **Écrans** : menu « … » sur chaque écriture du journal ; page « Contrôle et clôture » (comptage des billets, écart, clôture d'un mois avec points à vérifier, réouverture motivée) ; rapports « Ventes à percevoir » et « Achats fournisseurs » ; bouton « Relevé de compte » sur les fiches client et prestataire.
+- **Chiffres** : une seule définition. Chiffre d'affaires = HT après remise, à la date de validation (à défaut, de création) ; marge = ce chiffre moins les dépenses ; recettes et dépenses sans les transferts ni les écritures annulées ; une proforma soldée puis archivée reste comptée. Taux de TVA et d'AIB dans `lib/taxes.ts`, taux de change dans `lib/devises.ts`.
+
+**Erreurs rencontrées & solutions**
+- Connexion à la base de test coupée plusieurs fois pendant les essais → essais séparés en deux parties et relancés jusqu'au bout.
+- Le rapport par département comptait mal les dépenses hors budget après le changement de la recherche des annulations (erreur vue au contrôle du code) → corrigé.
+
+**À tester / points d'attention**
+- Essais sur la base de test, tout annulé à la fin : encaissement puis annulation, transfert, dépense libre, facture de prestataire, double annulation refusée, sortie au-delà du solde refusée, date clôturée refusée. Les 10 caisses sont justes ; total des créances égal à la somme des restes (142 993 515 F) ; relevés de 8 clients et 8 prestataires égaux à leur solde. Cinq PDF relus. Écrans du journal, du contrôle, du rapport, de l'encaissement et de l'historique essayés avec de fausses données. Contrôle du code : aucune erreur.
+- Non essayé : la fiche proforma en vrai, les routes avec un compte connecté, deux encaissements réellement simultanés.
+- **Mise en ligne** : la migration passera toute seule ; sauvegarder la base de production avant.
+- Les chiffres du tableau de bord et des statistiques vont changer (nouvelles définitions) : ce n'est pas une erreur.
+- Avant d'envoyer un relevé à un client, vérifier que ses anciens paiements ont bien été saisis sur ses proformas : sur la base de test, presque toutes les créances ont plus de 90 jours.
+- Reste à faire : rapprochement bancaire, échéancier et validité des proformas, retenues, taxes, export comptable, tests automatiques (voir `docs/audit-gestion-financiere.md`, partie 6).
+
+## 2026-12-14 (suite 2) — Audit de la gestion financière (comparaison avec Odoo)
+
+**Demande / Contexte**
+Audit complet de l'application par rapport à Odoo et aux grands logiciels de finance : processus, états, documents, rapports, enregistrements, proforma.
+
+**Modifications apportées**
+- `docs/audit-gestion-financiere.md` (nouveau) : points solides, défauts à corriger d'abord, comparaison processus par processus, documents à produire, feuille de route en 7 étapes, points à confirmer avec le comptable. Aucun code modifié.
+
+**Erreurs rencontrées & solutions**
+- Connexion à la base de test coupée pendant les mesures → mesures relancées, toutes obtenues.
+
+**À tester / points d'attention**
+- Mesures faites sur la base de test seulement. Règles fiscales (TVA, AIB) à confirmer avec le comptable.
+- Choisir l'étape de départ (conseillé : étape 1, corriger les défauts).
+
+## 2026-12-14 (suite) — Facture d'un bon : son paiement consomme d'un coup toutes les lignes de budget du bon
+
+**Demande / Contexte**
+Règle rappelée par l'utilisateur : on ne paie jamais un bon, on paie la facture qui lui est liée ; si le bon a plusieurs lignes de budget, toutes sont consommées directement par ce paiement.
+
+**Modifications apportées**
+- Déjà en place, vérifié : une facture par bon, de même montant ; « Appliquer le paiement » solde le bon et crée une dépense par ligne de budget, dans une seule transaction (avances déduites).
+- `app/api/demandes-budget/[id]/depenses/route.ts` : un bon de commande ne peut plus être payé depuis une ligne de budget (aucun écran ne le proposait, mais le serveur l'acceptait encore).
+- `lib/depenses/payerBon.ts` : `blocagesLignesDuBon` — toutes les lignes du bon sont contrôlées avant le paiement (budget ouvert et signé, reste suffisant), et pas seulement la première ; `DUREE_PAIEMENT_BON` (60 s au lieu de 30 s).
+- `payer/route.ts` et `avance/route.ts` : utilisent ces contrôles. `PayerFactureDialog.tsx` : montant pris sur chaque ligne affiché avant de payer, nombre de lignes rappelé après.
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Essai sur la base de test, entièrement annulé : bon de 400 F sur trois lignes (220 / 80 / 100) ; un paiement de 400 F → trois dépenses, reste nul sur chaque part, facture et bon « payés ». Base inchangée ensuite.
+- Le paiement écrit une sortie de caisse par ligne de budget (trois lignes au journal pour un seul virement).
+- L'avance reste un paiement fait sur le bon, avant sa facture : à confirmer par l'utilisateur.
+- Durée du paiement à surveiller en production pour un bon réparti sur beaucoup de lignes.
+
+## 2026-12-14 — Bon de commande : lignes de budget choisies produit par produit, sans « ligne du bon » obligatoire
+
+**Demande / Contexte**
+L'utilisateur ne trouvait pas en ligne comment lier un bon à plusieurs lignes de budget, et ne voyait pas pourquoi la « Ligne de budget du bon » restait obligatoire en haut. La production était pourtant à jour (fichiers servis du 11/12 à 11 h 18) : la colonne était cachée tant que cette ligne n'était pas choisie, la répartition était au bas d'une liste déroulante, et la fenêtre de la page des bons était trop étroite.
+
+**Modifications apportées**
+- `components/fournisseurs/RattachementCommandeField.tsx` : le champ « Ligne de budget du bon » est retiré (il ne reste que pour un ancien bon dont la ligne n'est plus proposée) ; les lignes du budget sont proposées dès que la campagne ou le budget est choisi ; la première ligne choisie est proposée d'office aux autres produits ; bouton visible « Répartir sur plusieurs lignes » sous chaque choix ; récapitulatif par ligne avec le reste à engager.
+- `CommandeFournisseurModal.tsx` (page des bons), `NewCommandeForm.tsx` (détail du prestataire), `EditCommandeFournisseurModal.tsx` (modification) : colonne « Ligne de budget » toujours affichée, avec la raison quand rien n'est à choisir ; fenêtres élargies.
+- `RattachementCommandeDialog.tsx` (fiche du bon) : même fonctionnement.
+- Aucun changement de base ni de règle côté serveur : toutes les lignes d'un bon restent dans le même budget.
+
+**Erreurs rencontrées & solutions**
+- Prix unitaire coupé dans la fenêtre → largeur minimale.
+
+**À tester / points d'attention**
+- Testé dans Chrome avec des données d'exemple (page des bons et détail du prestataire, hors campagne) : deux produits sur des lignes différentes, un produit réparti sur deux lignes, refus si la répartition est incomplète. À refaire en ligne avec un vrai bon, y compris pour une campagne et en modification.
+- Un bon déjà validé ne peut pas être réparti après coup : « Modifier » n'existe que pour un brouillon.
+
 ## 2026-12-11 — Bon de commande : colonne « Ligne de budget » dans le tableau des produits
 
 **Demande / Contexte**

@@ -89,6 +89,8 @@ const PAGE_DEFAULT_URLS: Record<PageKey, string> = {
  * coche désormais comme les autres et n'est plus un repli sûr).
  */
 export function resolveLandingUrl(pages: PageKey[] | undefined | null): string {
+  // Commerciaux (page Clients sans le tableau de bord général) : leur tableau de bord commercial.
+  if (pages?.includes("client") && !pages.includes("dashboard")) return "/client/tableau-de-bord";
   if (pages) {
     for (const key of PAGE_KEYS) {
       if (pages.includes(key)) return PAGE_DEFAULT_URLS[key];
@@ -178,6 +180,16 @@ export const MODULES_DROITS: ModuleDroits[] = [
       },
       { key: "proforma.creer", label: "Créer une proforma" },
       { key: "proforma.modifier", label: "Modifier le contenu", description: "Client, objet, lignes, remise, commerciaux…" },
+      {
+        key: "proforma.remiseHorsLimite",
+        label: "Accorder une remise hors limite",
+        description: "Remise au-dessus du seuil et du plafond (Paramètres → Rôles → Remises) sans attendre d'accord ; le motif reste demandé.",
+      },
+      {
+        key: "proforma.approuverRemise",
+        label: "Approuver les remises",
+        description: "Accepter ou refuser une remise au-dessus du seuil ; reçoit les demandes.",
+      },
       { key: "proforma.changerStatut", label: "Changer le statut", description: "Brouillon, Envoyée, Archivée." },
       { key: "proforma.valider", label: "Valider une proforma", description: "Passage au statut « Validée »." },
       { key: "proforma.annuler", label: "Annuler une proforma", description: "Passage au statut « Annulée » (garde l'historique)." },
@@ -190,16 +202,60 @@ export const MODULES_DROITS: ModuleDroits[] = [
   },
   {
     id: "client",
-    label: "Clients",
+    label: "Clients et prospects",
     page: "client",
+    note: "L'étape du client (Devis envoyé, Client, Fidélisé) avance toute seule avec ses proformas.",
     actions: [
       {
+        key: "client.voirTout",
+        label: "Voir tous les clients et prospects",
+        description: "Sinon, seulement ceux dont on est le commercial attitré, qu'on a créés, ou qui n'ont pas encore de commercial.",
+      },
+      {
         key: "client.creer",
-        label: "Créer un client",
+        label: "Créer un client ou un prospect",
         description: "Depuis le formulaire de proforma, le droit « Créer une proforma » ou « Modifier le contenu » suffit.",
       },
       { key: "client.modifier", label: "Modifier un client" },
-      { key: "client.supprimer", label: "Supprimer un client", description: "Seulement s'il n'a aucune proforma." },
+      {
+        key: "client.changerEtape",
+        label: "Changer l'étape à la main",
+        description: "Passer en discussion, marquer perdu (avec motif), reprendre un client perdu.",
+      },
+      {
+        key: "client.reculerEtape",
+        label: "Faire reculer l'étape",
+        description: "Revenir à une étape précédente, quand les proformas ne la prouvent plus.",
+      },
+      { key: "client.reattribuer", label: "Changer le commercial attitré" },
+      {
+        key: "client.activites",
+        label: "Noter et planifier les activités",
+        description: "Appels, rendez-vous, relances, notes ; « Ma journée » et le pipeline. Chacun modifie les siennes (créées ou assignées), sauf « Voir tous les clients ».",
+      },
+      {
+        key: "client.rapportsEquipe",
+        label: "Voir les rapports de toute l'équipe",
+        description: "Sinon, la page Rapports ne montre que ses propres chiffres.",
+      },
+      { key: "client.objectifs", label: "Fixer les objectifs des commerciaux" },
+      { key: "client.importer", label: "Importer des prospects (Excel)" },
+      { key: "client.etiquettes", label: "Créer et gérer les étiquettes", description: "Poser une étiquette existante sur un client relève de « Modifier un client »." },
+      {
+        key: "client.supprimer",
+        label: "Supprimer un client ou un prospect",
+        description: "Seulement s'il n'a aucune proforma ; ses activités et contacts sont supprimés avec lui.",
+      },
+      {
+        key: "client.fusionner",
+        label: "Fusionner des doublons",
+        description: "Réunir deux fiches du même client : proformas, contacts, activités et historiques passent sur la fiche gardée ; l'autre disparaît.",
+      },
+      {
+        key: "client.supprimerContact",
+        label: "Supprimer un contact",
+        description: "Effacer pour de bon (erreur de saisie). Sinon, un contact qui part devient « ancien contact » et garde ses échanges.",
+      },
     ],
   },
   {
@@ -284,6 +340,24 @@ export const MODULES_DROITS: ModuleDroits[] = [
         label: "Activer / désactiver un moyen de paiement",
         description: "Un moyen inactif n'est plus proposé, mais reste affiché sur les anciennes opérations.",
         groupe: "Moyens de paiement",
+      },
+      {
+        key: "finance.annuler",
+        label: "Annuler une écriture",
+        description: "Encaissement, dépense hors budget, recette ou transfert saisi par erreur : contre-écriture du jour, rien n'est effacé.",
+        groupe: "Contrôle et clôture",
+      },
+      {
+        key: "finance.arrete",
+        label: "Faire un arrêté de caisse",
+        description: "Compter l'argent, le comparer au solde et imprimer le procès-verbal.",
+        groupe: "Contrôle et clôture",
+      },
+      {
+        key: "finance.cloturer",
+        label: "Clôturer ou rouvrir une période",
+        description: "Plus aucune opération de caisse à une date clôturée.",
+        groupe: "Contrôle et clôture",
       },
       { key: "finance.recalculer", label: "Recalculer les soldes" },
       { key: "finance.justificatifs", label: "Joindre un justificatif à une écriture" },
@@ -420,6 +494,14 @@ export function permissionsAvantGrille(pages: string[], flags: Record<RoleFlag, 
         case "finance.recalculer":
           if (set.has("finance") && flags.canSaisirCaisse) cles.push(a.key);
           break;
+        // Miroir de la reprise de la migration 20261214100000_audit_caisse_annulation_cloture.
+        case "finance.annuler":
+        case "finance.cloturer":
+          if (set.has("finance") && flags.canValidateBudgetMensuel) cles.push(a.key);
+          break;
+        case "finance.arrete":
+          if (set.has("finance") && (flags.canSaisirCaisse || flags.canValidateBudgetMensuel)) cles.push(a.key);
+          break;
         case "parametres.reglages":
         case "parametres.notifications":
         case "parametres.servicesCampagne":
@@ -436,11 +518,25 @@ export function permissionsAvantGrille(pages: string[], flags: Record<RoleFlag, 
           if (flags.canPayBudget) cles.push(a.key);
           break;
         // Avant la grille : « payée » à la main = case direction ; statut libre = administrateur.
+        // Miroir de la reprise de la migration 20261220140000_remise_encadree.
+        case "proforma.remiseHorsLimite":
+        case "proforma.approuverRemise":
+          if (set.has("proforma") && (flags.canManageUsers || flags.canValidateBudgetMensuel)) cles.push(a.key);
+          break;
         case "fournisseurs.facturePayeeHorsPlateforme":
           if (set.has("fournisseurs") && flags.canValidateBudgetMensuel) cles.push(a.key);
           break;
         case "fournisseurs.factureStatutLibre":
           if (set.has("fournisseurs") && flags.canManageUsers) cles.push(a.key);
+          break;
+        // Miroir de la reprise de la migration 20261221100000_crm_etapes_client.
+        case "client.reculerEtape":
+        // Miroir de la reprise de la migration 20261222100000_crm_pilotage.
+        case "client.rapportsEquipe":
+        case "client.objectifs":
+        case "client.importer":
+        case "client.etiquettes":
+          if (set.has("client") && flags.canManageUsers) cles.push(a.key);
           break;
         default:
           if (m.page && set.has(m.page)) cles.push(a.key);
@@ -451,12 +547,14 @@ export function permissionsAvantGrille(pages: string[], flags: Record<RoleFlag, 
 }
 
 /**
+ * « Payée » et « Soldée » sont posés par les encaissements : aucun droit ne permet de les choisir.
  * Droit exigé pour faire passer une proforma du statut `actuel` au statut `cible` (null = aucun).
  * Validée → « Valider » ; Annulée, ou sortir d'Annulée → « Annuler » ; autres → « Changer le
  * statut ». Partagé par l'écran (liste des statuts proposés) et la route PUT/PATCH.
  */
 export function droitChangementStatutProforma(actuel: string, cible: string): string | null {
   if (cible === actuel) return null;
+  if (cible === "Payer" || cible === "Solde") return "statut-automatique";
   if (cible === "Valider") return "proforma.valider";
   if (cible === "Annuler" || actuel === "Annuler") return "proforma.annuler";
   return "proforma.changerStatut";

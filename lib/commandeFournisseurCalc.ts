@@ -1,5 +1,6 @@
-export const TAUX_TVA = 0.18;
-export const TAUX_AIB = 0.03;
+import { TAUX_AIB, TAUX_TVA } from "@/lib/taxes";
+
+export { TAUX_AIB, TAUX_TVA };
 
 // Une proforma ne peut être associée à un bon de commande que si elle est confirmée
 // côté client (validée, payée ou soldée) — pas un brouillon, une proforma envoyée,

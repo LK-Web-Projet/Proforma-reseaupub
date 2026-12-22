@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma";
+import { ENCAISSEMENT_ACTIF } from "@/lib/annulationEcriture";
 import { toDateJour } from "@/lib/budgetSchema";
 import { LIBELLES_DOCUMENT_PROFORMA, type TypeDocumentProformaValue } from "@/lib/proformaPieces";
 import { fcfa } from "@/lib/proformaHistorique";
@@ -74,7 +75,7 @@ export function validerChampsDocument(
 export async function chargerProforma(invoiceId: string) {
   const invoice = await prisma.invoice.findUnique({
     where: { id: invoiceId },
-    select: { numero: true, statut: true, resteAPayer: true, _count: { select: { paiements: { where: { type: "PAIEMENT" } } } } },
+    select: { numero: true, statut: true, resteAPayer: true, _count: { select: { paiements: { where: ENCAISSEMENT_ACTIF } } } },
   });
   if (!invoice) return null;
   return { numero: invoice.numero, statut: invoice.statut as string, resteAPayer: Number(invoice.resteAPayer), aRecette: invoice._count.paiements > 0 };

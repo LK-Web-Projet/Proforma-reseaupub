@@ -70,6 +70,19 @@ export function repartitionInitiale(
   return bs;
 }
 
+/**
+ * Ce que la colonne « Ligne de budget » du tableau des produits doit proposer. La colonne est TOUJOURS
+ * affichée : sans ligne à proposer, `raison` dit pourquoi (budget pas encore choisi, proforma sans budget…).
+ */
+export interface LignesBudgetDuBon {
+  lignes: LigneBudgetCommandeOption[];
+  /** Ligne par défaut des produits sans choix propre ; vide tant qu'aucune ligne n'est choisie. */
+  ligneDuBon: string;
+  raison: string;
+}
+
+export const LIGNES_BUDGET_VIDES: LignesBudgetDuBon = { lignes: [], ligneDuBon: '', raison: 'Choisissez d’abord la campagne ou le budget, plus haut' };
+
 interface Reponse {
   aBudget: boolean;
   budgets: { id: string; numero: string; statut: string; ouvert: boolean }[];
@@ -92,6 +105,8 @@ export function rattachementInitial(c?: { proformaId?: string | null; ligneBudge
  *   encore validé : le bon ne peut pas être émis). Proforma sans budget : validation directe par la
  *   direction depuis la fiche du bon.
  * - « Hors campagne » → un budget mensuel ou ponctuel validé, lié à une proforma ou non, puis sa ligne.
+ * La ligne se choisit produit par produit, dans la colonne « Ligne de budget » (LigneBudgetProduitCell) :
+ * la première choisie est proposée d'office aux autres produits.
  * Avec une ligne accordée, le bon est validé dès son enregistrement. `onEtat` reçoit ce qui manque
  * (message) ou null quand le rattachement est complet.
  */
@@ -121,10 +136,9 @@ export function RattachementCommandeField({
   onRepartitionProduit?: (index: number, budgets: RepartitionBudget[] | undefined) => void;
   /**
    * Lignes du budget du bon proposées pour ses produits (colonne « Ligne de budget » du tableau des
-   * produits, voir LigneBudgetProduitCell) et ligne du bon (choix par défaut). Vides tant que la ligne
-   * du bon n'est pas choisie.
+   * produits, voir LigneBudgetProduitCell), dès que le budget est connu.
    */
-  onLignesBudget?: (info: { lignes: LigneBudgetCommandeOption[]; ligneDuBon: string }) => void;
+  onLignesBudget?: (info: LignesBudgetDuBon) => void;
 }) {
   const { campagne, proformaId, ligneBudgetId } = valeur;
   const [donnees, setDonnees] = useState<Reponse | null>(null);
@@ -199,13 +213,33 @@ export function RattachementCommandeField({
   const numeros = (donnees?.budgets ?? []).map((b) => b.numero).join(', ');
   const budgetFerme = campagne === true && !!donnees?.aBudget && !donnees.budgets.some((b) => b.ouvert);
   const directe = campagne === true && !!proformaId && !!donnees && !donnees.aBudget;
-  // Lignes proposées pour répartir les produits : celles du budget de la ligne du bon.
-  const lignesDuBudget = choisie ? (donnees?.lignes ?? []).filter((l) => l.budgetId === choisie.budgetId) : [];
+  // Lignes proposées aux produits : celles du budget de la ligne du bon, ou du budget choisi si aucune
+  // ligne ne l'est encore (la première ligne choisie dans le tableau devient alors la ligne du bon).
+  const lignesDuBudget = choisie
+    ? (donnees?.lignes ?? []).filter((l) => l.budgetId === choisie.budgetId)
+    : ligneHorsListe || budgetFerme || directe
+      ? []
+      : lignesAffichees;
   const aRepartition = (produits ?? []).some((p) => p.budgets && p.budgets.length > 0);
   // Lignes proposées aux produits, communiquées au formulaire (colonne du tableau des produits).
-  const cleLignes = choisie ? `${choisie.id}|${lignesDuBudget.map((l) => `${l.id}:${l.reste}`).join(',')}` : '';
+  const raison = directe
+    ? 'Cette proforma n’a pas de budget'
+    : budgetFerme
+      ? 'Budget pas encore validé'
+      : ligneHorsListe
+        ? 'Ligne actuelle du bon (n’est plus proposée)'
+        : campagne === null
+          ? LIGNES_BUDGET_VIDES.raison
+          : campagne && !proformaId
+            ? 'Choisissez d’abord la proforma, plus haut'
+            : !donnees
+              ? (erreurChargement ? 'Budgets non chargés : réessayez' : 'Chargement…')
+              : campagne === false && !budgetChoisi
+                ? 'Choisissez d’abord le budget, plus haut'
+                : 'Aucune ligne accordée sur ce budget';
+  const cleLignes = `${choisie?.id ?? ''}|${lignesDuBudget.map((l) => `${l.id}:${l.reste}`).join(',')}|${raison}`;
   useEffect(() => {
-    onLignesBudget?.({ lignes: choisie ? lignesDuBudget : [], ligneDuBon: choisie?.id ?? '' });
+    onLignesBudget?.({ lignes: lignesDuBudget, ligneDuBon: choisie?.id ?? '', raison });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cleLignes]);
   // Montant net du bon sur chaque ligne de budget (TVA et AIB au prorata), comparé à ce qui reste à engager.
@@ -250,7 +284,10 @@ export function RattachementCommandeField({
     if (!donnees) return erreurChargement ? 'Impossible de charger les budgets : réessayez.' : 'Chargement des budgets…';
     if (budgetFerme) return `Le budget ${numeros} de cette proforma n'est pas encore validé : attendez sa validation pour émettre le bon.`;
     if (directe) return null;
-    if (!ligneBudgetId) return campagne ? `Choisissez la ligne du budget ${numeros} qui finance le bon.` : 'Choisissez le budget, puis la ligne qui finance le bon.';
+    if (!ligneBudgetId) {
+      if (campagne === false && !budgetChoisi) return 'Choisissez le budget qui finance le bon.';
+      return 'Choisissez la ligne de budget de chaque produit (colonne « Ligne de budget » du tableau des produits).';
+    }
     if (repartitionIncomplete >= 0) {
       const p = produits![repartitionIncomplete];
       return `Répartition du produit « ${p.designation || `n° ${repartitionIncomplete + 1}`} » : choisissez chaque ligne et des montants dont la somme fait ${fcfa(p.montantHT)} H.T.`;
@@ -260,7 +297,7 @@ export function RattachementCommandeField({
       return `Le bon dépasse ce qui reste à engager sur la ligne « ${d.ligne!.designation} » (${fcfa(d.montant)} pour ${fcfa(d.ligne!.reste)}) : réduisez le bon, répartissez-le autrement ou demandez un dépassement.`;
     }
     return null;
-  }, [campagne, proformaId, donnees, erreurChargement, budgetFerme, directe, ligneBudgetId, tropJuste, numeros, repartitionIncomplete, produits, depassements]);
+  }, [campagne, proformaId, donnees, erreurChargement, budgetFerme, directe, ligneBudgetId, budgetChoisi, tropJuste, numeros, repartitionIncomplete, produits, depassements]);
 
   useEffect(() => {
     onEtat(message);
@@ -401,13 +438,14 @@ export function RattachementCommandeField({
         )
       )}
 
-      {donnees && !budgetFerme && !directe && (campagne === true || budgetChoisi || ligneHorsListe) && (
+      {/* Ancien bon dont la ligne n'est plus proposée : la seule situation où la ligne du bon se change ici. */}
+      {ligneHorsListe && !budgetFerme && !directe && (
         <div className="space-y-1.5">
-          <Label>Ligne de budget du bon *{campagne && numeros ? ` (budget ${numeros})` : ''}</Label>
+          <Label>Ligne de budget actuelle du bon</Label>
           <Select value={ligneBudgetId} onValueChange={(id) => onChange({ ...valeur, ligneBudgetId: id })}>
-            <SelectTrigger><SelectValue placeholder="Choisir la ligne" /></SelectTrigger>
+            <SelectTrigger><SelectValue /></SelectTrigger>
             <SelectContent>
-              {ligneHorsListe && <SelectItem value={ligneBudgetId}>Ligne actuelle (n&apos;est plus proposée)</SelectItem>}
+              <SelectItem value={ligneBudgetId}>Ligne actuelle (n&apos;est plus proposée)</SelectItem>
               {lignesAffichees.map((l) => (
                 <SelectItem key={l.id} value={l.id}>
                   {campagne ? `${l.budgetNumero} — ` : ''}{l.designation} · reste à engager {fcfa(l.reste)}
@@ -415,98 +453,120 @@ export function RattachementCommandeField({
               ))}
             </SelectContent>
           </Select>
-          {campagne && lignesAffichees.length === 0 && !ligneHorsListe && (
-            <p className="text-xs text-destructive">Aucune ligne accordée n&apos;est ouverte sur ce budget.</p>
-          )}
-          {choisie &&
-            (tropJuste ? (
-              <p className="text-xs text-destructive">
-                {depassements
-                  .map((d) => `« ${d.ligne!.designation} » : ${fcfa(d.montant)} pour ${fcfa(d.ligne!.reste)} restant à engager`)
-                  .join(' ; ')}
-                . Réduisez le bon, répartissez-le autrement ou demandez un dépassement.
-              </p>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                Plafond {fcfa(choisie.plafond)} · dépensé {fcfa(choisie.consomme)} · autres bons et factures en attente {fcfa(choisie.engage)}. Le bon sera{' '}
-                <strong>validé dès son enregistrement</strong> ; joignez ensuite le scan du bon signé (aucun paiement sans lui).
-              </p>
-            ))}
-          {choisie && onLignesBudget && lignesDuBudget.length > 1 && (
-            <p className="rounded-md bg-blue-50 px-2 py-1.5 text-xs text-blue-900">
-              Tous les produits vont sur cette ligne. Pour mettre un produit sur une autre ligne du budget {choisie.budgetNumero}, ou le répartir
-              entre plusieurs lignes : colonne <strong>« Ligne de budget »</strong> du tableau des produits.
-            </p>
-          )}
         </div>
       )}
 
-      {parLigne.length > 1 && (
-        <p className="rounded-md border border-dashed px-2 py-1.5 text-xs text-muted-foreground">
-          Montant net du bon par ligne de budget :{' '}
-          {parLigne.map((pl) => `${donnees?.lignes.find((l) => l.id === pl.ligneBudgetId)?.designation ?? 'ligne'} ${fcfa(pl.montant)}`).join(' · ')}
-        </p>
+      {donnees && !budgetFerme && !directe && !ligneHorsListe && (campagne === true || budgetChoisi) && (
+        lignesDuBudget.length === 0 ? (
+          <p className="text-xs text-destructive">Aucune ligne accordée n&apos;est ouverte sur ce budget.</p>
+        ) : (
+          <p className="rounded-md bg-blue-50 px-2 py-1.5 text-xs text-blue-900">
+            {campagne && numeros ? <>Budget {numeros}. </> : null}
+            Choisissez la ou les lignes de budget de chaque produit dans la colonne <strong>« Ligne de budget »</strong> des produits, plus bas.
+          </p>
+        )
+      )}
+
+      {choisie && (
+        <div className="space-y-1 rounded-md border border-dashed px-2 py-1.5 text-xs text-muted-foreground">
+          <p>Montant net du bon par ligne de budget :</p>
+          <ul className="space-y-0.5">
+            {parLigne.map((pl) => {
+              const l = donnees?.lignes.find((x) => x.id === pl.ligneBudgetId);
+              const depasse = !!l && pl.montant > l.reste + 0.5;
+              return (
+                <li key={pl.ligneBudgetId} className={cn(depasse && 'font-medium text-destructive')}>
+                  {l?.designation ?? 'ligne à choisir'} : {fcfa(pl.montant)}
+                  {l ? ` (reste à engager ${fcfa(l.reste)}${depasse ? ' : dépassé' : ''})` : ''}
+                </li>
+              );
+            })}
+          </ul>
+          <p>
+            {tropJuste ? (
+              <span className="text-destructive">Réduisez le bon, répartissez-le autrement ou demandez un dépassement.</span>
+            ) : (
+              <>
+                Le bon sera <strong>validé dès son enregistrement</strong> ; joignez ensuite le scan du bon signé (aucun paiement sans lui).
+              </>
+            )}
+          </p>
+        </div>
       )}
     </div>
   );
 }
 
-const PLUSIEURS = '__plusieurs__';
-
 /**
  * Ligne(s) de budget d'un produit du bon (colonne « Ligne de budget » du tableau des produits) : une
  * ligne du budget du bon (par défaut, celle du bon), ou « Répartir sur plusieurs lignes » avec le montant
- * H.T. pris sur chacune (somme = total du produit).
+ * H.T. pris sur chacune (somme = total du produit). Aucune ligne encore choisie pour le bon : la première
+ * choisie ici devient sa ligne par défaut (`onLigneDuBon`).
  */
 export function LigneBudgetProduitCell({
-  lignes,
-  ligneDuBon,
+  info,
   montantHT,
   budgets,
   onChange,
+  onLigneDuBon,
 }: {
-  lignes: LigneBudgetCommandeOption[];
-  ligneDuBon: string;
+  info: LignesBudgetDuBon;
   montantHT: number;
   budgets?: RepartitionBudget[];
   onChange: (budgets: RepartitionBudget[] | undefined) => void;
+  onLigneDuBon: (ligneBudgetId: string) => void;
 }) {
-  if (!ligneDuBon || lignes.length === 0) {
-    return <span className="text-xs italic text-muted-foreground">Choisissez d&apos;abord la ligne de budget du bon</span>;
-  }
+  const { lignes, ligneDuBon, raison } = info;
+  if (lignes.length === 0) return <span className="block min-w-[140px] text-xs italic text-muted-foreground">{raison}</span>;
   const bs = budgets ?? [];
   if (bs.length <= 1) {
     const actuelle = bs[0]?.ligneBudgetId || ligneDuBon;
     return (
-      <Select
-        value={actuelle}
-        onValueChange={(v) => {
-          if (v === PLUSIEURS) onChange([{ ligneBudgetId: actuelle, montantHT }, { ligneBudgetId: '', montantHT: 0 }]);
-          else onChange(v === ligneDuBon ? undefined : [{ ligneBudgetId: v, montantHT }]);
-        }}
-      >
-        <SelectTrigger className="h-9 min-w-[170px] text-xs"><SelectValue /></SelectTrigger>
-        <SelectContent>
-          {lignes.map((l) => (
-            <SelectItem key={l.id} value={l.id}>
-              {l.designation} · reste {fcfa(l.reste)}
-            </SelectItem>
-          ))}
-          <SelectItem value={PLUSIEURS} disabled={lignes.length < 2 || !(montantHT > 0)}>
-            Répartir sur plusieurs lignes…
-          </SelectItem>
-        </SelectContent>
-      </Select>
+      <div className="min-w-[190px] space-y-1">
+        <Select
+          value={actuelle}
+          onValueChange={(v) => {
+            if (!ligneDuBon) onLigneDuBon(v);
+            onChange(!ligneDuBon || v === ligneDuBon ? undefined : [{ ligneBudgetId: v, montantHT }]);
+          }}
+        >
+          <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="Choisir la ligne" /></SelectTrigger>
+          <SelectContent>
+            {lignes.map((l) => (
+              <SelectItem key={l.id} value={l.id}>
+                {l.designation} · reste {fcfa(l.reste)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {lignes.length > 1 ? (
+          <button
+            type="button"
+            className="flex items-center text-[11px] font-medium text-primary underline-offset-2 hover:underline"
+            onClick={() => onChange([{ ligneBudgetId: actuelle, montantHT }, { ligneBudgetId: '', montantHT: 0 }])}
+          >
+            <Plus className="mr-1 h-3 w-3" /> Répartir sur plusieurs lignes
+          </button>
+        ) : (
+          <p className="text-[11px] text-muted-foreground">Ce budget n&apos;a qu&apos;une ligne accordée.</p>
+        )}
+      </div>
     );
   }
   const somme = bs.reduce((s, b) => s + (b.montantHT || 0), 0);
   const resteARepartir = Math.round((montantHT - somme) * 100) / 100;
   const modifier = (k: number, maj: Partial<RepartitionBudget>) => onChange(bs.map((b, j) => (j === k ? { ...b, ...maj } : b)));
   return (
-    <div className="min-w-[240px] space-y-1">
+    <div className="min-w-[270px] space-y-1">
       {bs.map((b, k) => (
         <div key={k} className="flex items-center gap-1">
-          <Select value={b.ligneBudgetId} onValueChange={(id) => modifier(k, { ligneBudgetId: id })}>
+          <Select
+            value={b.ligneBudgetId}
+            onValueChange={(id) => {
+              if (!ligneDuBon) onLigneDuBon(id);
+              modifier(k, { ligneBudgetId: id });
+            }}
+          >
             <SelectTrigger className="h-8 flex-1 text-xs"><SelectValue placeholder="Ligne" /></SelectTrigger>
             <SelectContent>
               {lignes.map((l) => (

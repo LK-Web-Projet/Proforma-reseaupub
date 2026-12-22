@@ -1,5 +1,6 @@
 "use client";
 
+import { TAUX_TVA } from "@/lib/taxes";
 import React, { useState, useEffect } from "react";
 import {
   useForm,
@@ -38,14 +39,21 @@ import { Textarea } from "./ui/textarea";
 import { 
     User, Info, Settings, Package, 
     Plus, Calculator, Receipt, 
-    Coins, Percent, Tag, ShieldCheck
+    Coins, Tag, ShieldCheck, CalendarClock
 } from "lucide-react";
+import { EcheancierEditeur } from "./proforma/EcheancierEditeur";
+import { RemiseControle } from "./proforma/RemiseControle";
+import { echeancierParDefaut, refusEcheancier, type Echeance } from "@/lib/echeancier";
+import { resumeEcheancier } from "@/lib/ficheClient";
+import { DUREE_VALIDITE_JOURS, dateValiditeParDefaut, estExpiree, jourValidite, lireJour } from "@/lib/validiteProforma";
 import { Badge } from "./ui/badge";
 
 // --- Définition des types pour les données ---
 interface Client {
   id: string;
   nom: string;
+  /** Délai de paiement habituel du client : repris dans l'échéancier quand on le choisit. */
+  echeancierHabituel?: Echeance[] | null;
 }
 
 interface Produit {
@@ -84,6 +92,13 @@ const schema = z.object({
   gestionnaireId: z.string().optional(),
   devise: z.enum(deviseKeys).default("XOF"),
   paymentConditionPercentage: z.number().optional(),
+  echeancier: z
+    .array(z.object({ libelle: z.string(), pourcentage: z.number(), type: z.enum(["COMMANDE", "JOURS_APRES_VALIDATION", "FIN_PRESTATION", "DATE_FIXE"]), jours: z.number(), dateFixe: z.string().nullable() }))
+    .superRefine((e, ctx) => { const refus = refusEcheancier(e); if (refus) ctx.addIssue({ code: z.ZodIssueCode.custom, message: refus }); }),
+  dateValidite: z
+    .string()
+    .refine((j) => lireJour(j) !== null, "Indiquez la date de validité de l'offre.")
+    .refine((j) => { const d = lireJour(j); return !d || !estExpiree(d); }, "La date de validité ne peut pas être déjà passée."),
 });
 
 type FactureFormInput = z.input<typeof schema>;
@@ -108,6 +123,10 @@ export default function FactureForm() {
   const [loading, setLoading] = useState(false);
   const [isProduitModalOpen, setIsProduitModalOpen] = useState(false);
   const [activeProductRowIndex, setActiveProductRowIndex] = useState<number | null>(null);
+  // Client dont le délai de paiement habituel a été repris dans l'échéancier (message sous l'échéancier).
+  const [habituelDe, setHabituelDe] = useState<string | null>(null);
+  // Motif d'une remise au-dessus du seuil des réglages (remise encadrée).
+  const [motifRemise, setMotifRemise] = useState("");
   const router = useRouter();
 
   // --- Chargement des données initiales ---
@@ -164,6 +183,8 @@ export default function FactureForm() {
       gestionnaireId: "",
       devise: "XOF",
       paymentConditionPercentage: 50,
+      echeancier: echeancierParDefaut(50),
+      dateValidite: jourValidite(dateValiditeParDefaut()),
       isTaxExempt: false,
       isDiscountEnabled: false,
       discountType: "POURCENTAGE",
@@ -182,10 +203,34 @@ export default function FactureForm() {
   const watchedDiscountType = watch("discountType");
   const watchedDiscountValue = watch("discountValue");
 
-  const handleClientCreated = (newClient: Client) => {
-    setClients((prevClients) => [...prevClients, newClient]);
-    setValue("clientNom", newClient.nom, { shouldValidate: true });
+  // Choix du client : son délai de paiement habituel, s'il en a un, remplit l'échéancier (modifiable).
+  const choisirClient = (nom: string, liste: Client[] = clients) => {
+    setValue("clientNom", nom, { shouldValidate: isSubmitted });
+    const habituel = liste.find((c) => c.nom === nom)?.echeancierHabituel;
+    if (habituel && habituel.length > 0) {
+      setValue("echeancier", habituel.map((t) => ({ ...t })), { shouldValidate: isSubmitted });
+      setHabituelDe(nom);
+    } else {
+      // L'échéancier venait du client précédent : on revient au modèle standard.
+      if (habituelDe) setValue("echeancier", echeancierParDefaut(50), { shouldValidate: isSubmitted });
+      setHabituelDe(null);
+    }
   };
+
+  const handleClientCreated = (newClient: Client) => {
+    const liste = [...clients, newClient];
+    setClients(liste);
+    choisirClient(newClient.nom, liste);
+  };
+
+  // Lien « Créer une facture » depuis une fiche client (?clientId=…) : le client est déjà choisi.
+  useEffect(() => {
+    const clientId = new URLSearchParams(window.location.search).get("clientId");
+    if (!clientId || clients.length === 0 || watch("clientNom")) return;
+    const c = clients.find((x) => x.id === clientId);
+    if (c) choisirClient(c.nom);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- une seule fois, quand la liste des clients arrive
+  }, [clients]);
 
   // --- Calculs des totaux ---
   const totalHT = watchedProduits.reduce((acc, p) => acc + montantLigneProduit(p), 0);
@@ -199,7 +244,7 @@ export default function FactureForm() {
       )
     : 0;
   const totalHTApresRemise = totalHT - discountAmount;
-  const tva = watchedIsTaxExempt ? 0 : totalHTApresRemise * 0.18;
+  const tva = watchedIsTaxExempt ? 0 : totalHTApresRemise * TAUX_TVA;
   const totalTTC = totalHTApresRemise + tva;
 
   const onSubmit: SubmitHandler<FactureFormInput> = async (data) => {
@@ -211,7 +256,7 @@ export default function FactureForm() {
       const res = await fetch("/api/factures", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(validatedData),
+        body: JSON.stringify({ ...validatedData, ...(motifRemise.trim() ? { motifRemise: motifRemise.trim() } : {}) }),
       });
 
       if (!res.ok) {
@@ -311,7 +356,7 @@ export default function FactureForm() {
                       <ClientCombobox
                         clients={clients}
                         value={field.value}
-                        onChange={field.onChange}
+                        onChange={(nom) => choisirClient(nom)}
                         onClientCreated={handleClientCreated}
                       />
                     )}
@@ -367,7 +412,7 @@ export default function FactureForm() {
                   )} />
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4">
                 <div className="space-y-2">
                     <label className="text-sm font-bold uppercase text-muted-foreground flex items-center gap-2">
                     <Coins className="w-3 h-3" /> Devise
@@ -383,23 +428,20 @@ export default function FactureForm() {
                     )}
                     />
                 </div>
-                <div className="space-y-2">
-                    <label className="text-sm font-bold uppercase text-muted-foreground flex items-center gap-2">
-                    <Percent className="w-3 h-3" /> Acompte
-                    </label>
-                    <Controller
-                    name="paymentConditionPercentage"
-                    control={control}
-                    render={({ field }) => (
-                        <Select onValueChange={(v) => field.onChange(Number(v))} defaultValue={String(field.value)}>
-                        <SelectTrigger><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                            {[0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map((v) => <SelectItem key={v} value={String(v)}>{v}%</SelectItem>)}
-                        </SelectContent>
-                        </Select>
-                    )}
-                    />
-                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-sm font-bold uppercase text-muted-foreground flex items-center gap-2">
+                  <CalendarClock className="w-3 h-3" /> Offre valable jusqu&apos;au
+                </label>
+                <Input type="date" {...register("dateValidite")} />
+                {errors.dateValidite ? (
+                  <p className="text-xs text-destructive">{errors.dateValidite.message}</p>
+                ) : (
+                  <p className="text-[10px] text-muted-foreground">
+                    {DUREE_VALIDITE_JOURS} jours par défaut. Sans validation à cette date, la proforma est archivée automatiquement.
+                  </p>
+                )}
               </div>
 
               <div className="p-3 bg-slate-50 rounded-xl flex items-center justify-between border">
@@ -465,6 +507,7 @@ export default function FactureForm() {
       </div>
 
           {/* Section Produits */}
+
           <Card className="border-none shadow-md overflow-hidden">
             <CardHeader className="bg-slate-50 border-b flex flex-row items-center justify-between">
               <div>
@@ -494,6 +537,41 @@ export default function FactureForm() {
               />
             </CardContent>
           </Card>
+
+          {/* Échéancier de paiement */}
+          <Card className="border-none shadow-md overflow-hidden">
+            <CardHeader className="bg-slate-50 border-b">
+              <CardTitle className="flex items-center gap-2 text-lg">
+                <CalendarClock className="w-5 h-5 text-primary" /> Échéancier de paiement
+              </CardTitle>
+              <CardDescription>Tranches attendues du client (acompte, tranches, solde) : imprimées sur la proforma et suivies après validation.</CardDescription>
+            </CardHeader>
+            <CardContent className="p-4 md:p-6 bg-slate-50/40">
+              <Controller
+                name="echeancier"
+                control={control}
+                render={({ field }) => (
+                  <EcheancierEditeur value={field.value ?? []} onChange={field.onChange} totalTTC={totalTTC} devise={watchedDevise ?? "XOF"} />
+                )}
+              />
+              {habituelDe && (() => {
+                const h = clients.find((c) => c.nom === habituelDe)?.echeancierHabituel;
+                return h ? (
+                  <p className="mt-2 text-xs text-blue-700">
+                    Délai de paiement habituel de {habituelDe} repris : {resumeEcheancier(h)}.
+                  </p>
+                ) : null;
+              })()}
+            </CardContent>
+          </Card>
+
+      <RemiseControle
+        lignes={watchedProduits.map((p) => ({ ...p, prixCatalogue: produits.find((x) => x.id === p.produitId)?.prixUnitaire }))}
+        remise={{ active: watchedIsDiscountEnabled, type: watchedDiscountType, valeur: watchedDiscountValue }}
+        devise={watchedDevise ?? "XOF"}
+        motif={motifRemise}
+        onMotif={setMotifRemise}
+      />
 
       <div className="flex justify-end">
         <div className="w-full max-w-md">

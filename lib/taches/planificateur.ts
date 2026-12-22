@@ -4,7 +4,9 @@ import { cloturerBudgetsMensuelsEchus } from "@/lib/budgetSuivi";
 import { construireEtatSoir, envoyerEtatSoir } from "@/lib/rapports/etatSoir";
 import { notifierRetardsPaiement } from "@/lib/retardPaiementServeur";
 import { notifierRelancesProforma } from "@/lib/relanceProformaServeur";
+import { notifierEcheancesEnRetard } from "@/lib/echeancierServeur";
 import { notifierRappelsSaisie } from "@/lib/budgetCollectifServeur";
+import { creerRelancesDevis, envoyerRappelsActivites, envoyerResumesMatin } from "@/lib/crmTachesServeur";
 
 /**
  * Minuterie interne : l'application déclenche elle-même ses tâches à heure fixe, sans crontab.
@@ -39,6 +41,21 @@ const TACHES: Tache[] = [
     },
   },
   {
+    // Suivi commercial : une activité « Relancer » pour chaque devis envoyé resté sans réponse
+    // (délai des réglages), avant le résumé du matin pour qu'elle y figure.
+    nom: "relances-devis",
+    heure: 7,
+    joursOuvresSeulement: true,
+    executer: () => creerRelancesDevis(),
+  },
+  {
+    // Suivi commercial : à chacun, ses activités du jour et en retard.
+    nom: "resume-matin-crm",
+    heure: 7,
+    joursOuvresSeulement: true,
+    executer: () => envoyerResumesMatin(),
+  },
+  {
     // Factures prestataires passées en retard de paiement (délai selon le type, Paramètres > Rôles) :
     // une notification aux comptables et à la direction, une seule fois par facture.
     nom: "retards-paiement",
@@ -52,6 +69,13 @@ const TACHES: Tache[] = [
     heure: 8,
     joursOuvresSeulement: true,
     executer: () => notifierRelancesProforma(),
+  },
+  {
+    // Tranches d'échéancier client passées en retard : une notification, une seule fois par tranche.
+    nom: "echeances-clients",
+    heure: 8,
+    joursOuvresSeulement: true,
+    executer: () => notifierEcheancesEnRetard(),
   },
   {
     // Budgets collectifs : rappel aux départements invités la veille de la date limite de saisie.
@@ -110,6 +134,14 @@ export async function prendreVerrou(cle: string): Promise<boolean> {
 }
 
 async function tick() {
+  // Rappels des activités commerciales (15 min avant) : à chaque passage, sans verrou du jour
+  // (chaque rappel est « pris » une seule fois en base).
+  try {
+    const n = await envoyerRappelsActivites();
+    if (n > 0) console.log(`[planificateur] ${n} rappel(s) d'activité envoyé(s)`);
+  } catch (error) {
+    console.error("[planificateur] rappels d'activité :", error);
+  }
   for (const tache of TACHES) {
     const cle = cleSiDue(tache);
     if (!cle) continue;

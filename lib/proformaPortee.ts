@@ -2,11 +2,12 @@ import type { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { peut, type DroitsServeur } from "@/lib/authz";
+import { filtreCommercialDuCompte } from "@/lib/commercialDuCompte";
 
 /**
  * Portée des proformas : sans le droit « Voir toutes les proformas », un utilisateur ne voit que
- * les siennes — celles qu'il a créées, ou dont il est l'un des commerciaux (rapprochement par
- * email : Gestionnaire.email = email du compte). Renvoie le filtre Prisma à ajouter, ou null si
+ * les siennes — celles qu'il a créées, ou dont il est l'un des commerciaux (commercial relié à son
+ * compte ; à défaut de lien, même e-mail). Renvoie le filtre Prisma à ajouter, ou null si
  * l'utilisateur voit tout.
  */
 export function filtrePorteeProformas(droits: DroitsServeur): Prisma.InvoiceWhereInput | null {
@@ -14,7 +15,7 @@ export function filtrePorteeProformas(droits: DroitsServeur): Prisma.InvoiceWher
   return {
     OR: [
       { createdById: droits.userId },
-      { gestionnaires: { some: { gestionnaire: { email: { equals: droits.email, mode: "insensitive" } } } } },
+      { gestionnaires: { some: { gestionnaire: filtreCommercialDuCompte(droits) } } },
     ],
   };
 }

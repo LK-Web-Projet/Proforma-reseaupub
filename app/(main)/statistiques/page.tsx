@@ -48,6 +48,7 @@ type Stats = {
   };
   outstandingPayments: number;
   revenueRealized: number;
+  nbVentes: number;
   topClients: Array<{ name: string; amount: number; count: number }>;
   topProducts: Array<{ name: string; amount: number; quantity: number }>;
   monthlyEvolution: Array<{ month: string; revenue: number; expenses: number }>;
@@ -295,30 +296,30 @@ export default function StatistiquesPage() {
           <TabsContent value="overview" className="space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               <StatCard 
-                title="CA Réalisé" 
+                title="Chiffre d'affaires HT" 
                 value={formatCurrency(stats.revenueRealized)} 
-                subValue="Factures Validées/Payées"
+                subValue="Proformas validées, après remise, à la date de validation"
                 icon={TrendingUp}
                 colorClass="bg-green-100 text-green-700"
               />
               <StatCard 
                 title="Encours Client" 
                 value={formatCurrency(stats.outstandingPayments)} 
-                subValue="Reste à recouvrer"
+                subValue="Reste à recevoir (TTC)"
                 icon={AlertCircle}
                 colorClass="bg-orange-100 text-orange-700"
               />
               <StatCard 
                 title="Recettes (Caisse)" 
                 value={formatCurrency(stats.cashStats.recettes)} 
-                subValue="Encaissements réels"
+                subValue="Hors transferts et écritures annulées"
                 icon={Wallet}
                 colorClass="bg-blue-100 text-blue-700"
               />
               <StatCard 
                 title="Dépenses" 
                 value={formatCurrency(stats.cashStats.depenses)} 
-                subValue="Décaissements réels"
+                subValue="Hors transferts et écritures annulées"
                 icon={TrendingDown}
                 colorClass="bg-red-100 text-red-700"
               />
@@ -388,8 +389,8 @@ export default function StatistiquesPage() {
                 icon={FileText}
               />
               <StatCard 
-                title="Moyenne par Facture" 
-                value={formatCurrency(stats.totalInvoices > 0 ? stats.revenueRealized / stats.totalInvoices : 0)} 
+                title="Vente moyenne (HT)" 
+                value={formatCurrency(stats.nbVentes > 0 ? stats.revenueRealized / stats.nbVentes : 0)} 
                 icon={CreditCard}
               />
             </div>
@@ -419,21 +420,21 @@ export default function StatistiquesPage() {
               <StatCard 
                 title="Ventes Validées" 
                 value={formatCurrency(stats.invoiceStats.validées.sum)} 
-                subValue={`${stats.invoiceStats.validées.count} factures (Total TTC)`}
+                subValue={`${stats.invoiceStats.validées.count} proformas (Total TTC)`}
                 icon={CheckCircle2}
                 colorClass="bg-blue-100 text-blue-700"
               />
               <StatCard 
                 title="Ventes Payées" 
                 value={formatCurrency(stats.invoiceStats.payées.sum)} 
-                subValue={`${stats.invoiceStats.payées.count} factures (Encaissements)`}
+                subValue={`${stats.invoiceStats.payées.count} proformas en paiement (Total TTC)`}
                 icon={Wallet}
                 colorClass="bg-indigo-100 text-indigo-700"
               />
               <StatCard 
                 title="Ventes Soldées" 
                 value={formatCurrency(stats.invoiceStats.soldées.sum)} 
-                subValue={`${stats.invoiceStats.soldées.count} factures (Encaissées)`}
+                subValue={`${stats.invoiceStats.soldées.count} proformas soldées (Total TTC)`}
                 icon={TrendingUp}
                 colorClass="bg-green-100 text-green-700"
               />
@@ -443,7 +444,7 @@ export default function StatistiquesPage() {
               <Card>
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
-                    <Users className="w-5 h-5 text-blue-500" /> Top 5 Clients (CA Réalisé)
+                    <Users className="w-5 h-5 text-blue-500" /> Top 5 Clients (CA HT)
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
@@ -465,7 +466,7 @@ export default function StatistiquesPage() {
               <Card>
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
-                    <Package className="w-5 h-5 text-purple-500" /> Top 5 Produits (CA Réalisé)
+                    <Package className="w-5 h-5 text-purple-500" /> Top 5 Produits (CA HT)
                   </CardTitle>
                 </CardHeader>
                 <CardContent>

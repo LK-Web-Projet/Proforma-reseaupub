@@ -1,7 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import { EntrepriseConfig, Prisma, TypeBudget } from "@prisma/client";
 
-export const DEFAULT_ENTREPRISE: Omit<EntrepriseConfig, "updatedAt"> = {
+// Les champs JSON facultatifs (probabilités du pipeline, suite des relances) restent vides : leurs valeurs par défaut vivent dans le code.
+export const DEFAULT_ENTREPRISE: Omit<EntrepriseConfig, "updatedAt" | "probabilitesEtapes" | "sequenceRelanceDevis"> = {
     id: "singleton",
     nom: "Reseaupub",
     slogan: null,
@@ -22,6 +23,11 @@ export const DEFAULT_ENTREPRISE: Omit<EntrepriseConfig, "updatedAt"> = {
     delaiPaiementInterne: 7,
     delaiPaiementExterne: 3,
     delaiRelanceFactureClient: 30,
+    remiseSeuilAccord: new Prisma.Decimal(10),
+    remisePlafond: new Prisma.Decimal(30),
+    remiseCompterBaissePrix: true,
+    seuilFidelisation: 3,
+    delaiRelanceDevis: 7,
 };
 
 /**

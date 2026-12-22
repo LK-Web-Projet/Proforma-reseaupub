@@ -1,12 +1,15 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { getDroits, reponseMigrationManquante, requirePermission } from "@/lib/authz";
+import { getDroits, peut, reponseMigrationManquante, requirePermission } from "@/lib/authz";
+import { lireChampsFiche } from "@/lib/miseAJourFiche";
+import { completerFicheClient } from "@/lib/miseAJourFicheServeur";
 import { proformaDansPortee, refusHorsPortee } from "@/lib/proformaPortee";
 import { getEntrepriseConfig } from "@/lib/entreprise";
 import { isTypeDocumentProforma, proformaSoldee } from "@/lib/proformaPieces";
 import { chargerProforma, descriptionDocument, validerChampsDocument } from "@/lib/documentProformaServeur";
 import { journaliserProforma } from "@/lib/proformaHistoriqueServeur";
 import { saveDocumentProforma } from "@/lib/uploadDocumentProforma";
+import { preparerFactureDeposee, type FactureDeposee } from "@/lib/factureNormaliseeServeur";
 import { UploadRejectedError } from "@/lib/uploadSecurity";
 
 /** Réponse commune : les pièces (plus récentes d'abord) et le délai de relance proposé. */
@@ -63,8 +66,20 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const invoice = await chargerProforma(id);
     if (!invoice) return NextResponse.json({ error: "Proforma introuvable." }, { status: 404 });
 
+    // Facture normalisée : lue dans le PDF (émetteur, doublon, numéro, montant, date) ; saisie complète sinon.
+    let brut: Record<string, unknown> = Object.fromEntries(form.entries());
+    let lecture: FactureDeposee["extra"] | null = null;
+    let ficheClient: FactureDeposee["ficheClient"] = null;
+    if (type === "FACTURE_NORMALISEE") {
+      const depot = await preparerFactureDeposee(file, id, brut, { peutModifierClient: peut(droits, "client.modifier") });
+      if ("erreur" in depot) return NextResponse.json({ error: depot.erreur }, { status: 400 });
+      if (depot.documentExistantId) return NextResponse.json({ error: "Cette facture est déjà jointe à cette proforma." }, { status: 400 });
+      brut = depot.brut;
+      lecture = depot.extra;
+      ficheClient = depot.ficheClient;
+    }
     const config = await getEntrepriseConfig();
-    const champs = validerChampsDocument(type, Object.fromEntries(form.entries()), config.delaiRelanceFactureClient, {
+    const champs = validerChampsDocument(type, brut, config.delaiRelanceFactureClient, {
       soldee: proformaSoldee(invoice),
     });
     if ("erreur" in champs) return NextResponse.json({ error: champs.erreur }, { status: 400 });
@@ -73,10 +88,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const fichier = await saveDocumentProforma(file, type, invoice.numero);
     await prisma.$transaction(async (tx) => {
       const doc = await tx.documentProforma.create({
-        data: { invoiceId: id, type, ...fichier, ...champs, ajouteParEmail: droits.email, ajouteParNom: auteur?.nom ?? null },
+        data: { invoiceId: id, type, ...fichier, ...champs, ...(lecture ?? {}), ajouteParEmail: droits.email, ajouteParNom: auteur?.nom ?? null },
       });
       await journaliserProforma(tx, id, "PIECE_AJOUTEE", `${descriptionDocument(type, doc)} ajoutée`, { email: droits.email, nom: auteur?.nom }, { documentId: doc.id, type, url: doc.url });
     });
+    // Fiche du client complétée d'après la facture (champs cochés à l'écran, recontrôlés ici).
+    await completerFicheClient(id, ficheClient, lireChampsFiche(form.get("majFiche")), { email: droits.email, nom: auteur?.nom });
     return NextResponse.json(await pieces(id), { status: 201 });
   } catch (error) {
     if (error instanceof UploadRejectedError) return NextResponse.json({ error: error.message }, { status: 400 });

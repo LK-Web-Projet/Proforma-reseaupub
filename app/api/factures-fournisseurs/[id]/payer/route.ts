@@ -10,8 +10,8 @@ import { etatDepensable, getLigneDisponible, seuilsFranchis } from "@/lib/budget
 import { etatLiasse, payeSurCommande } from "@/lib/commandeFournisseurLiasse";
 import { PaiementCommandeError } from "@/lib/commandeFournisseurSuivi";
 import { budgetsDeLaProforma, DepenseError, enregistrerDepense } from "@/lib/depenses/enregistrerDepense";
-import { lignesBudgetDuBonDetail, payerBonSurSesLignes } from "@/lib/depenses/payerBon";
-import { isSoldeInsuffisantError } from "@/lib/cashJournal";
+import { blocagesLignesDuBon, DUREE_PAIEMENT_BON, lignesBudgetDuBonDetail, payerBonSurSesLignes } from "@/lib/depenses/payerBon";
+import { isErreurCaisse } from "@/lib/cashJournal";
 import { describeFsError, saveDemandeBudgetFiles, UploadRejectedError } from "@/lib/uploadDemandeBudget";
 import { assertAllowedUpload, safeUploadFileName } from "@/lib/uploadSecurity";
 import { sendAlerteConsommationNotification } from "@/lib/email/demandeBudget";
@@ -27,8 +27,9 @@ import { sendAlerteConsommationNotification } from "@/lib/email/demandeBudget";
  * - `CAISSE` — rien de rattaché au budget (pas de bon ni de ligne, ou bon sans ligne ni proforma) :
  *   sortie de la caisse choisie et facture « payée », rien sur un budget.
  * Le montant est fixé au reste à payer, la preuve de paiement est obligatoire. Avec un bon de commande,
- * ses contrôles restent : bon validé, scan signé, liasse complète pour le solde. Bon réparti sur
- * plusieurs lignes de budget : une dépense par ligne, chacune pour le reste de sa part.
+ * ses contrôles restent : bon validé, scan signé, liasse complète pour le solde.
+ * On ne paie jamais un bon, mais SA facture : elle consomme d'un coup toutes les lignes de budget du
+ * bon, une dépense par ligne pour le reste de sa part — tout passe, ou rien (une seule transaction).
  */
 
 type ModePaiementFacture = "BUDGET" | "PROFORMA" | "CAISSE";
@@ -131,8 +132,11 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
       include: { demandeBudget: { select: { id: true, numero: true, type: true, statut: true, validatedAt: true, proformas: { select: { invoice: { select: { numero: true } } } } } } },
     });
     const d = await getLigneDisponible(prisma, l);
-    const etat = await etatDepensable(prisma, l.demandeBudget, l);
-    if (!etat.depensable && etat.motif) a.blocages.push(etat.motif);
+    // Facture d'un bon : toutes ses lignes de budget sont contrôlées plus bas.
+    if (!facture.commande) {
+      const etat = await etatDepensable(prisma, l.demandeBudget, l);
+      if (!etat.depensable && etat.motif) a.blocages.push(etat.motif);
+    }
     ligne = {
       id: l.id,
       designation: l.designation,
@@ -145,6 +149,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
   }
   // Bon réparti sur plusieurs lignes de budget : ce que chaque ligne paiera.
   const lignesBon = facture.commande && a.mode === "BUDGET" ? await lignesBudgetDuBonDetail(prisma, facture.commande.id) : [];
+  a.blocages.push(...(await blocagesLignesDuBon(prisma, lignesBon, { solde: true })));
   return NextResponse.json({
     lignesBon: lignesBon.length > 1 ? lignesBon : [],
     facture: { id: facture.id, reference: facture.reference, montant: Number(facture.montant), fournisseur: facture.fournisseur.entreprise },
@@ -322,7 +327,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
           justificatifs: savedFiles,
         }),
       ];
-    });
+    }, DUREE_PAIEMENT_BON);
 
     // Alertes 80 % / 100 % de chaque ligne payée — hors transaction.
     for (const resultat of resultats) {
@@ -346,7 +351,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       { status: 201 }
     );
   } catch (error) {
-    if (error instanceof DepenseError || error instanceof UploadRejectedError || error instanceof PaiementCommandeError || isSoldeInsuffisantError(error)) {
+    if (error instanceof DepenseError || error instanceof UploadRejectedError || error instanceof PaiementCommandeError || isErreurCaisse(error)) {
       return NextResponse.json({ error: (error as Error).message }, { status: 400 });
     }
     console.error(`Erreur lors du paiement de la facture fournisseur ${id}:`, error);

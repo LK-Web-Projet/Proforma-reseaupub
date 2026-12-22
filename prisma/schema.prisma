@@ -58,6 +58,12 @@ model User {
   createdAt DateTime @default(now())
 
   facturesCreees                   Invoice[]                     @relation("InvoiceCreatedBy")
+  clientsCrees                     Client[]                      @relation("ClientCreatedBy")
+  commercial                       Gestionnaire?                 @relation("CommercialDuCompte")
+  activitesAssignees               ActiviteCommerciale[]         @relation("ActiviteAssignee")
+  activitesCreees                  ActiviteCommerciale[]         @relation("ActiviteCreatedBy")
+  ouverturesContact                OuvertureContact[]
+  preuvesActivite                  PreuveActivite[]
   paiementsCrees                   Paiement[]                    @relation("PaiementCreatedBy")
   cashJournalEntriesCrees          CashJournal[]                 @relation("CashJournalCreatedBy")
   facturesFournisseurCrees         FactureFournisseur[]          @relation("FactureFournisseurCreatedBy")
@@ -96,16 +102,346 @@ model EntrepriseConfig {
   // Délai de relance d'une facture normalisée envoyée au client (jours, proposé à l'ajout de la
   // facture et modifiable pour chacune) : au-delà, le paiement est « à réclamer ».
   delaiRelanceFactureClient Int          @default(30)
+  // Remise encadrée des proformas : au-dessus du seuil (%), motif + accord d'un responsable ; au-dessus
+  // du plafond (%, vide = aucun), refusée — sauf droit « hors limite ». Les prix baissés sous le
+  // catalogue comptent comme une remise si remiseCompterBaissePrix.
+  remiseSeuilAccord         Decimal      @default(10) @db.Decimal(5, 2)
+  remisePlafond             Decimal?     @default(30) @db.Decimal(5, 2)
+  remiseCompterBaissePrix   Boolean      @default(true)
+  // Suivi commercial (lib/crmEtapes.ts) : un client passe « Fidélisé » à partir de ce nombre de
+  // proformas validées ; une proforma envoyée sans réponse depuis ce nombre de jours est à relancer.
+  seuilFidelisation         Int          @default(3)
+  delaiRelanceDevis         Int          @default(7)
+  // Prévision pondérée : chance de signer selon l'étape, en % ({"PROSPECT":10,"DISCUSSION":25,"DEVIS":50}).
+  // Vide = valeurs par défaut (lib/crmRapports.ts).
+  probabilitesEtapes        Json?
+  // Relances d'un devis sans réponse, en plusieurs temps (lib/crmRelances.ts) :
+  // [{"jours":3,"type":"APPEL","objet":"…","alerter":false}, …]. Vide = suite par défaut.
+  // delaiRelanceDevis reste le délai de la première relance (liste « devis sans réponse »).
+  sequenceRelanceDevis      Json?
   updatedAt                 DateTime     @updatedAt
 }
 
+// Fiche client : seul le nom est obligatoire ; tout le reste se complète quand on le connaît
+// (lib/ficheClient.ts). Un prospect est un client qui n'a pas encore commandé : même fiche.
 model Client {
-  id        String    @id @default(uuid())
-  nom       String    @unique
-  email     String?
-  telephone String?
-  adresse   String?
-  factures  Invoice[]
+  id                 String                  @id @default(uuid())
+  nom                String                  @unique
+  email              String?
+  telephone          String?
+  adresse            String?
+  type               TypeClient?
+  // Identifiant fiscal unique : un même IFU ne peut appartenir qu'à un seul client.
+  ifu                String?                 @unique
+  rccm               String?
+  secteur            String?
+  ville              String?
+  remarques          String?
+  // Délai de paiement habituel (tranches au format de l'échéancier, sans date fixe) : repris par
+  // défaut dans l'échéancier d'une nouvelle proforma de ce client.
+  echeancierHabituel Json?
+  createdAt          DateTime                @default(now())
+  // Suivi commercial (docs/plan-crm.md, lib/crmEtapes.ts) : étape du fil d'Ariane, qui avance toute
+  // seule avec les proformas (envoyée → Devis, validée → Client, N validées → Fidélisé) et ne recule
+  // qu'à la main. Chaque changement est gardé dans ClientEtapeHistorique.
+  statut             EtapeClient             @default(PROSPECT)
+  statutDepuis       DateTime                @default(now())
+  // Commercial attitré (liste des commerciaux des proformas, relié au compte par l'e-mail).
+  responsableId      String?
+  origine            OrigineClient?
+  // Montant annuel espéré (facultatif, utile pour un prospect) et besoin exprimé.
+  potentiel          Decimal?                @db.Decimal(14, 2)
+  besoin             String?
+  // Étape « Perdu » : motif (mêmes motifs que la perte d'une proforma) et précision.
+  motifPerte         MotifPerte?
+  motifPerteDetail   String?
+  createdById        String?
+  factures           Invoice[]
+  contacts           ContactClient[]
+  responsable        Gestionnaire?           @relation(fields: [responsableId], references: [id], onDelete: SetNull)
+  createdBy          User?                   @relation("ClientCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  etapesHistorique   ClientEtapeHistorique[]
+  ficheHistorique    ClientFicheHistorique[]
+  activites          ActiviteCommerciale[]
+  etiquettes         EtiquetteClient[]
+  // Fiches fusionnées dans celle-ci (doublons), et paires marquées « pas un doublon ».
+  fusions            ClientFusion[]
+  nonDoublonsA       ClientNonDoublon[]      @relation("NonDoublonA")
+  nonDoublonsB       ClientNonDoublon[]      @relation("NonDoublonB")
+  ouverturesContact  OuvertureContact[]
+
+  @@index([statut])
+  @@index([responsableId])
+}
+
+// Étapes du fil d'Ariane d'un client (dans l'ordre), et « Perdu » à part.
+enum EtapeClient {
+  PROSPECT
+  DISCUSSION
+  DEVIS
+  CLIENT
+  FIDELE
+  PERDU
+}
+
+// D'où vient le prospect.
+enum OrigineClient {
+  RECOMMANDATION
+  EVENEMENT
+  RESEAUX_SOCIAUX
+  SITE_WEB
+  PROSPECTION
+  APPEL_ENTRANT
+  ANCIEN_CLIENT
+  AUTRE
+}
+
+// Chaque changement d'étape d'un client : automatique (proforma envoyée, validée…, avec son numéro en
+// référence) ou à la main (avec motif). Sert à mesurer la durée des étapes et la transformation.
+model ClientEtapeHistorique {
+  id          String       @id @default(uuid())
+  clientId    String
+  ancienne    EtapeClient?
+  nouvelle    EtapeClient
+  automatique Boolean      @default(false)
+  motif       String?
+  motifPerte  MotifPerte?
+  reference   String?
+  auteurEmail String?
+  auteurNom   String?
+  createdAt   DateTime     @default(now())
+  client      Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId, createdAt])
+}
+
+// Historique de la fiche client : un champ par ligne (ancienne → nouvelle valeur), avec la source
+// (CREATION, SAISIE à la main, FACTURE lue) et l'auteur — sur le modèle de la fiche prestataire.
+model ClientFicheHistorique {
+  id             String   @id @default(uuid())
+  clientId       String
+  champ          String
+  ancienneValeur String?
+  nouvelleValeur String?
+  source         String
+  reference      String?
+  auteurEmail    String?
+  auteurNom      String?
+  createdAt      DateTime @default(now())
+  client         Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId, createdAt])
+}
+
+enum TypeActivite {
+  APPEL
+  RENDEZ_VOUS
+  EMAIL
+  WHATSAPP
+  VISITE
+  NOTE
+  RELANCE
+}
+
+enum StatutActivite {
+  PLANIFIEE
+  FAITE
+  ANNULEE
+}
+
+enum ResultatActivite {
+  JOINT
+  PAS_DE_REPONSE
+  A_RAPPELER
+  INTERESSE
+  PAS_INTERESSE
+}
+
+// Activités commerciales (appel, rendez-vous, relance…) : une même table pour ce qui est prévu
+// (PLANIFIEE, date et personne assignée) et ce qui est fait (FAITE, compte rendu et résultat), comme
+// Pipedrive. Rattachée au client, éventuellement à un contact et à une proforma. `automatique` : créée
+// par l'application (relance d'un devis sans réponse) ; `rappelNotifieAt` : rappel déjà envoyé.
+model ActiviteCommerciale {
+  id              String             @id @default(uuid())
+  clientId        String
+  type            TypeActivite
+  statut          StatutActivite     @default(PLANIFIEE)
+  objet           String
+  dateDebut       DateTime
+  dureeMinutes    Int?
+  lieu            String?
+  resultat        ResultatActivite?
+  compteRendu     String?
+  faiteLe         DateTime?
+  assigneId       String?
+  contactId       String?
+  invoiceId       String?
+  automatique     Boolean            @default(false)
+  // Relance automatique d'un devis : numéro de l'étape de la suite (1, 2, 3…), une seule fois chacune.
+  etapeRelance    Int?
+  rappelNotifieAt DateTime?
+  createdById     String?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  client          Client             @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  assigne         User?              @relation("ActiviteAssignee", fields: [assigneId], references: [id], onDelete: SetNull)
+  contact         ContactClient?     @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  invoice         Invoice?           @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  createdBy       User?              @relation("ActiviteCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  // Preuves de l'échange : WhatsApp ou appel lancé depuis l'application, captures jointes.
+  ouvertures      OuvertureContact[]
+  preuves         PreuveActivite[]
+
+  @@index([clientId, dateDebut])
+  @@index([assigneId, statut, dateDebut])
+  @@index([statut, dateDebut])
+  @@index([invoiceId])
+}
+
+// Personnes à contacter chez un client ; au plus une est le contact principal (parmi les actifs).
+// Parcours (lib/crmContactsServeur.ts) : une personne qui quitte le client n'est pas effacée — elle passe
+// « ancien contact » (actif = false) avec ses échanges ; si elle part chez un autre client, une nouvelle
+// fiche contact y est créée, reliée à l'ancienne (precedentId). Supprimer vraiment demande un droit.
+model ContactClient {
+  id          String                @id @default(uuid())
+  clientId    String
+  ordre       Int                   @default(0)
+  nom         String
+  fonction    String?
+  telephone   String?
+  email       String?
+  principal   Boolean               @default(false)
+  actif       Boolean               @default(true)
+  quitteLe    DateTime?
+  motifDepart String?
+  precedentId String?               @unique
+  createdAt   DateTime              @default(now())
+  client      Client                @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  precedent   ContactClient?        @relation("ContactParcours", fields: [precedentId], references: [id], onDelete: SetNull)
+  suivant     ContactClient?        @relation("ContactParcours")
+  activites   ActiviteCommerciale[]
+  ouvertures  OuvertureContact[]
+
+  @@index([clientId, ordre])
+}
+
+// Étiquettes libres des clients et prospects (« Grand compte », « Salon 2026 », « Relancer en janvier »…),
+// pour filtrer la liste et le pipeline. Créées par qui a le droit « client.etiquettes ».
+// Fiche absorbée par une fusion de doublons (lib/crmFusionServeur.ts) : son ancien identifiant (les liens
+// vers /client/<ancien> mènent à la fiche gardée), son ancien nom (l'application des campagnes, qui
+// retrouve un client par son nom, retombe sur la fiche gardée) et une copie de la fiche telle qu'elle était.
+model ClientFusion {
+  id          String   @id @default(uuid())
+  clientId    String
+  ancienId    String   @unique
+  ancienNom   String
+  donnees     Json
+  auteurEmail String?
+  auteurNom   String?
+  createdAt   DateTime @default(now())
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId])
+  @@index([ancienNom])
+}
+
+// Deux fiches qui se ressemblent mais ne sont pas le même client : la paire n'est plus proposée dans
+// « Doublons probables » (clientAId < clientBId).
+// WhatsApp ou appel lancé depuis l'application (bouton de la fiche, de l'agenda…) : qui, quand, vers
+// quel numéro. Trace automatique, rattachée ensuite à l'activité qui en rend compte (lib/crmPreuves.ts).
+model OuvertureContact {
+  id         String               @id @default(uuid())
+  clientId   String
+  contactId  String?
+  activiteId String?
+  userId     String?
+  canal      TypeActivite
+  numero     String
+  createdAt  DateTime             @default(now())
+  client     Client               @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  contact    ContactClient?       @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  activite   ActiviteCommerciale? @relation(fields: [activiteId], references: [id], onDelete: SetNull)
+  user       User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([clientId, createdAt])
+  @@index([userId, createdAt])
+  @@index([activiteId])
+}
+
+// Capture d'écran ou photo jointe à une activité faite (preuve de l'échange). Le fichier est rangé hors
+// du site public (lib/stockagePrive.ts) et ne s'ouvre que par l'application, pour qui voit le client.
+model PreuveActivite {
+  id          String              @id @default(uuid())
+  activiteId  String
+  chemin      String
+  nomFichier  String
+  typeFichier String
+  taille      Int
+  auteurId    String?
+  createdAt   DateTime            @default(now())
+  activite    ActiviteCommerciale @relation(fields: [activiteId], references: [id], onDelete: Cascade)
+  auteur      User?               @relation(fields: [auteurId], references: [id], onDelete: SetNull)
+
+  @@index([activiteId])
+}
+
+model ClientNonDoublon {
+  clientAId   String
+  clientBId   String
+  auteurEmail String?
+  createdAt   DateTime @default(now())
+  clientA     Client   @relation("NonDoublonA", fields: [clientAId], references: [id], onDelete: Cascade)
+  clientB     Client   @relation("NonDoublonB", fields: [clientBId], references: [id], onDelete: Cascade)
+
+  @@id([clientAId, clientBId])
+  @@index([clientBId])
+}
+
+model EtiquetteClient {
+  id        String   @id @default(uuid())
+  nom       String   @unique
+  couleur   String   @default("slate")
+  createdAt DateTime @default(now())
+  clients   Client[]
+}
+
+// Objectifs mensuels d'un commercial (fixés par la direction commerciale) : montant et nombre de
+// ventes, nouveaux clients, activités faites. Vide = pas d'objectif sur ce critère.
+model ObjectifCommercial {
+  id                String       @id @default(uuid())
+  gestionnaireId    String
+  annee             Int
+  mois              Int
+  montantVentes     Decimal?     @db.Decimal(14, 2)
+  nbVentes          Int?
+  nbNouveauxClients Int?
+  nbActivites       Int?
+  updatedAt         DateTime     @updatedAt
+  gestionnaire      Gestionnaire @relation(fields: [gestionnaireId], references: [id], onDelete: Cascade)
+
+  @@unique([gestionnaireId, annee, mois])
+}
+
+enum AccordRemise {
+  EN_ATTENTE
+  ACCORDEE
+  REFUSEE
+}
+
+enum MotifPerte {
+  PRIX
+  DELAI
+  CONCURRENT
+  SANS_REPONSE
+  ABANDON
+  ERREUR
+  AUTRE
+}
+
+enum TypeClient {
+  ENTREPRISE
+  INSTITUTION
+  PARTICULIER
 }
 
 model Produit {
@@ -121,6 +457,18 @@ model Invoice {
   numero                     String                        @unique
   dateCreation               DateTime                      @default(now())
   dateValidation             DateTime?
+  // Offre valable jusqu'à ce jour inclus (minuit UTC du jour). Le lendemain, une proforma Brouillon ou
+  // Envoyée est archivée automatiquement (lib/validiteProforma.ts, lib/archive-service.ts).
+  dateValidite               DateTime?
+  // Version de la proforma (v1, v2…) : une modification du contenu après envoi ou validation crée
+  // une nouvelle version, avec motif ; l'ancienne est copiée dans l'historique (lib/proformaVersion.ts).
+  version                    Int                           @default(1)
+  // Vrai quand le client a pu voir la version en cours (envoyée par e-mail, Envoyée ou Validée).
+  versionPartagee            Boolean                       @default(false)
+  // Fin de la prestation (rapport d'exécution remis), saisie sur la fiche quand elle est connue : point
+  // de départ des tranches « fin de prestation + X jours » de l'échéancier.
+  dateFinPrestation          DateTime?
+  echeances                  EcheanceProforma[]
   objet                      String
   clientId                   String
   totalHT                    Decimal
@@ -138,8 +486,25 @@ model Invoice {
   isTaxExempt                Boolean                       @default(false)
   isDiscountEnabled          Boolean                       @default(false)
   discountType               DiscountType                  @default(POURCENTAGE)
-  discountValue              Decimal                       @default(0) @db.Decimal(10, 2)
-  discountAmount             Decimal                       @default(0) @db.Decimal(10, 2)
+  discountValue              Decimal                       @default(0) @db.Decimal(14, 2)
+  discountAmount             Decimal                       @default(0) @db.Decimal(14, 2)
+  // Remise encadrée (lib/remiseProforma.ts) : taux effectif (remise + prix baissés sous le catalogue)
+  // au dernier enregistrement, motif, et accord quand le taux dépasse le seuil des réglages.
+  remiseTaux                 Decimal?                      @db.Decimal(5, 2)
+  remiseMotif                String?
+  remiseAccord               AccordRemise?
+  // Taux accordé : une remise plus forte ensuite redemande un accord.
+  remiseAccordTaux           Decimal?                      @db.Decimal(5, 2)
+  remiseDemandeePar          String?
+  remiseDecidePar            String?
+  remiseDecideLe             DateTime?
+  remiseDecisionCommentaire  String?
+  // Motif de perte (lib/motifPerte.ts) : demandé quand la proforma est archivée ou annulée sans avoir
+  // été soldée. Effacé si elle est reprise ; l'historique garde la trace. Null sur les anciennes.
+  motifPerte                 MotifPerte?
+  motifPerteDetail           String?
+  perteLe                    DateTime?
+  perteParNom                String?
   // Nom de la campagne, demandé à la validation (fenêtre obligatoire, refus du serveur sans lui) avec
   // ses services (au moins un, pris dans la liste ServiceCampagne). Null sur les proformas validées
   // avant le 2026-12-07 : il s'ajoute depuis la fiche, ou à la création d'un budget de campagne.
@@ -158,11 +523,40 @@ model Invoice {
   budgetDepenses             BudgetDepense[]
   documents                  DocumentProforma[]
   historique                 InvoiceHistorique[]
+  activites                  ActiviteCommerciale[]
 }
 
 // Anciennes tables des pièces de la proforma (une seule pièce par sorte) : reprises dans
 // DocumentProforma par la mise à jour 20261125100000_pieces_historique_proforma. Plus écrites ni
 // lues par l'application ; à supprimer par une mise à jour suivante, après vérification en ligne.
+/// Échéancier de paiement d'une proforma : tranches dans l'ordre (acompte, tranches, solde), en
+/// pourcentage du total TTC (somme = 100). Les encaissements remplissent les tranches dans l'ordre
+/// (lib/echeancier.ts) ; une tranche dont l'échéance est passée sans être payée est « en retard ».
+model EcheanceProforma {
+  id              String       @id @default(uuid())
+  invoiceId       String
+  ordre           Int
+  libelle         String
+  pourcentage     Decimal      @db.Decimal(5, 2)
+  type            TypeEcheance
+  // Jours après la validation ou après la fin de prestation (selon le type).
+  jours           Int          @default(0)
+  // Date fixe (minuit UTC du jour), pour le type DATE_FIXE.
+  dateFixe        DateTime?
+  // Retard déjà signalé dans l'alerte du matin (une seule fois par tranche).
+  retardNotifieAt DateTime?
+  invoice         Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId, ordre])
+}
+
+enum TypeEcheance {
+  COMMANDE
+  JOURS_APRES_VALIDATION
+  FIN_PRESTATION
+  DATE_FIXE
+}
+
 model BonCommande {
   id        String   @id @default(uuid())
   invoiceId String   @unique
@@ -191,32 +585,38 @@ enum TypeDocumentProforma {
 // sorte possibles (ex. facture d'acompte puis de solde). Les fichiers restent rangés par sorte dans
 // public/Upload/Bon|Facture|Attestation|Autre/<numéro de proforma>/ ; `url` est l'adresse publique.
 model DocumentProforma {
-  id                String               @id @default(uuid())
-  invoiceId         String
-  type              TypeDocumentProforma
-  url               String
-  fileName          String?
-  fileType          String?
+  id                 String               @id @default(uuid())
+  invoiceId          String
+  type               TypeDocumentProforma
+  url                String
+  fileName           String?
+  fileType           String?
   // Précision libre (ex. « Acompte 50 % », « Solde »).
-  precision         String?
+  precision          String?
   // Facture normalisée : numéro, montant facturé, date d'émission, date d'envoi au client et délai
   // de relance (jours). Échéance = date d'envoi + délai ; au-delà, s'il reste à encaisser : « à
   // réclamer » (rouge, notification une seule fois : relanceNotifieeAt).
-  numeroFacture     String?
-  montant           Decimal?             @db.Decimal(14, 2)
-  dateEmission      DateTime?
-  dateEnvoiClient   DateTime?
-  delaiRelanceJours Int?
-  relanceNotifieeAt DateTime?
-  ajouteParEmail    String?
-  ajouteParNom      String?
-  createdAt         DateTime             @default(now())
-  updatedAt         DateTime             @updatedAt
-  invoice           Invoice              @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  numeroFacture      String?
+  montant            Decimal?             @db.Decimal(14, 2)
+  dateEmission       DateTime?
+  dateEnvoiClient    DateTime?
+  delaiRelanceJours  Int?
+  relanceNotifieeAt  DateTime?
+  // Lecture automatique du PDF (lib/factureNormalisee.ts) : numéro, montant et date d'émission viennent
+  // alors du document et ne se modifient plus ; code MECeF et avertissements du dépôt gardés.
+  lueAutomatiquement Boolean              @default(false)
+  codeMecef          String?
+  controlesLecture   Json?
+  ajouteParEmail     String?
+  ajouteParNom       String?
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  invoice            Invoice              @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
   // Encaissements couverts par cette facture normalisée (une facture peut en couvrir plusieurs).
-  encaissements     Paiement[]           @relation("EncaissementFacture")
+  encaissements      Paiement[]           @relation("EncaissementFacture")
 
   @@index([invoiceId, type])
+  @@index([numeroFacture])
 }
 
 // Services de campagne : copie de la liste des services de CampTrack, seule source (2026-12-07).
@@ -278,14 +678,21 @@ model InvoiceProduit {
 }
 
 model Gestionnaire {
-  id        String                @id @default(uuid())
-  nom       String
-  prenom    String
-  email     String                @unique
-  telephone String?
+  id            String                @id @default(uuid())
+  nom           String
+  prenom        String
+  email         String                @unique
+  telephone     String?
   // Inactif : n'est plus proposé sur les nouvelles proformas, reste affiché sur les anciennes.
-  actif     Boolean               @default(true)
-  factures  InvoiceGestionnaire[]
+  actif         Boolean               @default(true)
+  factures      InvoiceGestionnaire[]
+  // Clients et prospects dont il est le commercial attitré.
+  clientsSuivis Client[]
+  // Compte utilisateur de ce commercial (un compte = au plus un commercial) : c'est par lui qu'un
+  // utilisateur « est » ce commercial (portée des proformas et des clients). Repris par l'e-mail.
+  userId        String?               @unique
+  user          User?                 @relation("CommercialDuCompte", fields: [userId], references: [id], onDelete: SetNull)
+  objectifs     ObjectifCommercial[]
 }
 
 model InvoiceGestionnaire {
@@ -298,27 +705,34 @@ model InvoiceGestionnaire {
 }
 
 model Paiement {
-  id                 String       @id @default(uuid())
+  id                 String              @id @default(uuid())
   montant            Decimal
-  datePaiement       DateTime     @default(now())
+  datePaiement       DateTime            @default(now())
   methode            String?
   reference          String?
   notes              String?
   invoiceId          String
-  cashJournalEntryId Int?         @unique
-  type               PaiementType @default(PAIEMENT)
+  cashJournalEntryId Int?                @unique
+  type               PaiementType        @default(PAIEMENT)
   createdById        String?
-  cashJournalEntry   CashJournal? @relation(fields: [cashJournalEntryId], references: [id])
-  invoice            Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
-  createdBy          User?        @relation("PaiementCreatedBy", fields: [createdById], references: [id])
+  cashJournalEntry   CashJournal?        @relation(fields: [cashJournalEntryId], references: [id])
+  invoice            Invoice             @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  createdBy          User?               @relation("PaiementCreatedBy", fields: [createdById], references: [id])
   // Dépense reçue de Camptrack (ancien appel, sans ligne de budget) sur une proforma qui a un
   // budget : à rattacher à une ligne de budget par le comptable (crée alors la BudgetDepense).
-  aRattacherBudget   Boolean      @default(false)
+  aRattacherBudget   Boolean             @default(false)
   // Encaissement d'un client : nature (paiement total, acompte, tranche, solde) et facture
   // normalisée correspondante (obligatoire depuis le 2026-12-02 ; null = encaissements antérieurs).
   natureEncaissement NatureEncaissement?
   factureDocumentId  String?
-  factureDocument    DocumentProforma? @relation("EncaissementFacture", fields: [factureDocumentId], references: [id], onDelete: SetNull)
+  factureDocument    DocumentProforma?   @relation("EncaissementFacture", fields: [factureDocumentId], references: [id], onDelete: SetNull)
+  // Encaissement d'une proforma en devise : montant réellement entré en caisse, en FCFA (null = FCFA,
+  // égal à `montant`).
+  montantFcfa        Decimal?            @db.Decimal(14, 2)
+  // Ligne de sens contraire (montant négatif) qui annule `paiementAnnule`.
+  paiementAnnuleId   String?             @unique
+  paiementAnnule     Paiement?           @relation("PaiementAnnulation", fields: [paiementAnnuleId], references: [id], onDelete: Cascade)
+  annulation         Paiement?           @relation("PaiementAnnulation")
 
   @@index([factureDocumentId])
   @@map("paiements")
@@ -333,6 +747,7 @@ model CashRegister {
   journals       CashJournal[]
   budgetDepenses BudgetDepense[]
   moyensPaiement MoyenPaiementCaisse[]
+  arretes        ArreteCaisse[]
 }
 
 model CashJournal {
@@ -360,6 +775,49 @@ model CashJournal {
   imputationsCommande  ImputationCommande[]
   lotPaiement          LotPaiement?
   paiementCampTrack    PaiementCampTrack?
+  // Transfert entre caisses : même valeur sur la sortie et sur l'entrée (null = pas un transfert).
+  transfertId          String?
+  // Contre-écriture : cette écriture annule `ecritureAnnulee` (même montant, sens inverse). Une
+  // écriture n'est jamais modifiée ni supprimée ; le couple est ignoré dans les rapports.
+  ecritureAnnuleeId    Int?                    @unique
+  ecritureAnnulee      CashJournal?            @relation("EcritureAnnulation", fields: [ecritureAnnuleeId], references: [id])
+  annulation           CashJournal?            @relation("EcritureAnnulation")
+  motifAnnulation      String?
+
+  @@index([transfertId])
+}
+
+// Clôture de période : aucune écriture de caisse datée du jour `dateVerrouillage` ou d'avant ne peut
+// être ajoutée. La dernière ligne fait foi (null = période rouverte) ; les précédentes sont
+// l'historique des clôtures et réouvertures.
+model VerrouillagePeriode {
+  id               Int       @id @default(autoincrement())
+  dateVerrouillage DateTime?
+  motif            String?
+  auteurEmail      String
+  auteurNom        String?
+  createdAt        DateTime  @default(now())
+}
+
+// Arrêté de caisse : argent compté à un moment donné, comparé au solde de l'application.
+model ArreteCaisse {
+  id                 Int          @id @default(autoincrement())
+  cashRegisterId     Int
+  soldeTheorique     Float
+  montantCompte      Float
+  // montantCompte − soldeTheorique (négatif = il manque de l'argent).
+  ecart              Float
+  // Billets et pièces comptés : { "10000": 12, "5000": 3, … } (vide pour une banque ou Mobile Money).
+  billets            Json?
+  commentaire        String?
+  // Dernière écriture prise en compte dans le solde théorique.
+  derniereEcritureId Int?
+  auteurEmail        String
+  auteurNom          String?
+  createdAt          DateTime     @default(now())
+  cashRegister       CashRegister @relation(fields: [cashRegisterId], references: [id])
+
+  @@index([cashRegisterId, createdAt])
 }
 
 model CashJournalAttachment {
@@ -377,6 +835,8 @@ model Fournisseur {
   nom                   String?
   prenom                String?
   entreprise            String                             @unique
+  // IFU (13 chiffres) : sert à reconnaître le prestataire sur ses factures normalisées (lib/factureNormalisee.ts).
+  ifu                   String?                            @unique
   contact               String
   domaineActivite       String
   adresse               String
@@ -399,8 +859,29 @@ model Fournisseur {
   departement           Departement?                       @relation(fields: [departementId], references: [id])
   posteDepartement      String?
   departementHistorique FournisseurDepartementHistorique[]
+  // Chaque modification de la fiche (saisie, ou mise à jour d'après une facture normalisée lue).
+  ficheHistorique       FournisseurFicheHistorique[]
 
   @@index([departementId])
+}
+
+// Historique de la fiche d'un prestataire : un champ par ligne (ancienne → nouvelle valeur), avec la
+// source (SAISIE à la main, FACTURE lue — référence de la facture —, CREATION de la fiche) et l'auteur.
+// Statut actif/inactif et département ont leurs propres historiques.
+model FournisseurFicheHistorique {
+  id             String      @id @default(uuid())
+  fournisseurId  String
+  champ          String
+  ancienneValeur String?
+  nouvelleValeur String?
+  source         String
+  reference      String?
+  auteurEmail    String?
+  auteurNom      String?
+  createdAt      DateTime    @default(now())
+  fournisseur    Fournisseur @relation(fields: [fournisseurId], references: [id], onDelete: Cascade)
+
+  @@index([fournisseurId, createdAt])
 }
 
 // Départements (services) de l'entreprise : chaque ligne de budget est rattachée à un département,
@@ -477,8 +958,8 @@ model FournisseurDocument {
 
 model FactureFournisseur {
   id                      String                               @id @default(cuid())
-  reference               String                               @unique
-  montant                 Decimal                              @db.Decimal(10, 2)
+  reference               String
+  montant                 Decimal                              @db.Decimal(14, 2)
   date                    DateTime
   pieceJointe             String?
   status                  StatutFactureFournisseur             @default(EN_ATTENTE)
@@ -514,6 +995,16 @@ model FactureFournisseur {
   // seule, ou campagne sans budget) : l'écriture de caisse qui l'a payée. Protège son statut.
   paiementCaisseId        Int?                                 @unique
   paiementCaisse          CashJournal?                         @relation("FacturePaiementCaisse", fields: [paiementCaisseId], references: [id])
+  // Lecture automatique du PDF e-MECeF : référence et date viennent du document (non modifiables) ;
+  // total du document (TTC) et AIB que le prestataire a déjà payé en ligne, gardés pour contrôle.
+  lueAutomatiquement      Boolean                              @default(false)
+  codeMecef               String?
+  totalDocument           Decimal?                             @db.Decimal(14, 2)
+  aibPayeEnLigne          Decimal?                             @db.Decimal(14, 2)
+
+  // Deux prestataires peuvent avoir le même numéro de facture ; le même prestataire, non.
+  @@unique([fournisseurId, reference])
+  @@index([reference])
 }
 
 // Changements de statut faits à la main sur une facture de prestataire (marquée payée hors
@@ -543,7 +1034,7 @@ model ProduitFournisseur {
   id             String                     @id @default(uuid())
   designation    String
   description    String?
-  prixUnitaire   Decimal                    @db.Decimal(10, 2)
+  prixUnitaire   Decimal                    @db.Decimal(14, 2)
   typeUnite      TypeUnite
   fournisseurId  String
   createdAt      DateTime                   @default(now())
@@ -569,13 +1060,13 @@ model CommandeFournisseur {
   dateCommande   DateTime                      @default(now())
   statut         StatutCommandeFournisseur     @default(BROUILLON)
   fournisseurId  String
-  totalHT        Decimal                       @db.Decimal(10, 2)
+  totalHT        Decimal                       @db.Decimal(14, 2)
   appliquerTva   Boolean                       @default(false)
-  tva            Decimal                       @default(0) @db.Decimal(10, 2)
+  tva            Decimal                       @default(0) @db.Decimal(14, 2)
   appliquerAib   Boolean                       @default(false)
-  montantAib     Decimal                       @default(0) @db.Decimal(10, 2)
-  totalTTC       Decimal                       @default(0) @db.Decimal(10, 2)
-  montantNet     Decimal                       @default(0) @db.Decimal(10, 2)
+  montantAib     Decimal                       @default(0) @db.Decimal(14, 2)
+  totalTTC       Decimal                       @default(0) @db.Decimal(14, 2)
+  montantNet     Decimal                       @default(0) @db.Decimal(14, 2)
   createdAt      DateTime                      @default(now())
   updatedAt      DateTime                      @updatedAt
   fournisseur    Fournisseur                   @relation(fields: [fournisseurId], references: [id])
@@ -632,18 +1123,18 @@ model CommandeFournisseurProforma {
 }
 
 model LigneCommandeFournisseur {
-  id                   String               @id @default(uuid())
+  id                   String                @id @default(uuid())
   commandeId           String
   produitFournisseurId String
   designation          String
-  quantite             Decimal              @db.Decimal(10, 2)
-  largeur              Decimal?             @db.Decimal(10, 2)
-  hauteur              Decimal?             @db.Decimal(10, 2)
-  surface              Decimal?             @db.Decimal(10, 2)
-  prixUnitaire         Decimal              @db.Decimal(10, 2)
-  prixTotal            Decimal              @db.Decimal(10, 2)
-  commande             CommandeFournisseur  @relation(fields: [commandeId], references: [id], onDelete: Cascade)
-  produitFournisseur   ProduitFournisseur   @relation(fields: [produitFournisseurId], references: [id])
+  quantite             Decimal               @db.Decimal(10, 2)
+  largeur              Decimal?              @db.Decimal(10, 2)
+  hauteur              Decimal?              @db.Decimal(10, 2)
+  surface              Decimal?              @db.Decimal(10, 2)
+  prixUnitaire         Decimal               @db.Decimal(14, 2)
+  prixTotal            Decimal               @db.Decimal(14, 2)
+  commande             CommandeFournisseur   @relation(fields: [commandeId], references: [id], onDelete: Cascade)
+  produitFournisseur   ProduitFournisseur    @relation(fields: [produitFournisseurId], references: [id])
   imputations          ImputationCommande[]
   // Lignes de budget qui financent ce produit, avec le montant H.T. pris sur chacune (règle du
   // 2026-12-10). Aucune : bon sans budget, ou produit enregistré avant (financé par la ligne du bon).

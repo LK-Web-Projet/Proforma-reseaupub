@@ -18,6 +18,8 @@ interface CashJournalEntry {
   cashRegister: { name: string };
   isApportDeCaisse?: boolean;
   createdAt: string;
+  ecritureAnnuleeId?: number | null;
+  annulation?: { id: number } | null;
 }
 
 interface CashRegister {
@@ -37,11 +39,13 @@ interface CashRegisterCardProps {
 
 export const CashRegisterCard = ({ register, entries, isSelected, onClick, onHide }: CashRegisterCardProps) => {
   const { registerRecettes, registerDepenses } = useMemo(() => {
-    const registerRecettes = entries
-      .filter((e) => e.cashRegisterId === register.id && e.type === "RECETTE")
+    // Une écriture annulée et son annulation se compensent : ni recette, ni dépense.
+    const actives = entries.filter((e) => e.cashRegisterId === register.id && !e.annulation && !e.ecritureAnnuleeId);
+    const registerRecettes = actives
+      .filter((e) => e.type === "RECETTE")
       .reduce((acc, curr) => acc + curr.montant, 0);
-    const registerDepenses = entries
-      .filter((e) => e.cashRegisterId === register.id && e.type === "DEPENSE")
+    const registerDepenses = actives
+      .filter((e) => e.type === "DEPENSE")
       .reduce((acc, curr) => acc + curr.montant, 0);
     return { registerRecettes, registerDepenses };
   }, [entries, register.id]);

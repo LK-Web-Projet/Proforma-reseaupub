@@ -20,8 +20,9 @@ Toute correction doit respecter ces principes :
 
 ## Priorité haute
 
-### ☐ 1. Aucun test automatisé dans le projet
+### ◐ 1. Aucun test automatisé dans le projet
 
+- **Fait en partie le 2026-12-21** : dossier `tests/` (70 contrôles : caisse, budget, vente, achats, CampTrack, droits des routes), lancé par `pnpm test` ; `pnpm verifier` enchaîne types, contrôle du code et tests. Lancés **à la main, en local** pour l'instant : leur lancement par GitHub avant chaque déploiement est proposé au DevOps (`docs/proposition-devops-verifications.md`), rien n'est changé dans le déploiement sans son accord. Outil : le lanceur de tests intégré à Node.js, via `tsx` (déjà installé) — Vitest a été essayé puis écarté, npm 10 (celui de l'image de production) n'arrivant pas à l'ajouter à `package-lock.json` (voir point 6). Les tests utilisent une fausse base en mémoire (`tests/aides/fausseBase.ts`) : aucun accès à une vraie base. **Reste** : les scénarios en base (transaction annulée) et Playwright, ci-dessous.
 - **Risque** : les scénarios de test écrits pendant le développement (budget, lot A, lot C, chaîne de dépense, factures prestataires, environ 250 vérifications) étaient des scripts temporaires, hors du dépôt. Sans eux, une nouvelle fonctionnalité peut casser une règle (plafond, séparation des tâches, solde de caisse, statut payé) sans que personne ne le voie.
 - **Où** : seuls les tests Playwright existent (`e2e/`, en pause, scénario 4 à corriger).
 - **Correction** :
@@ -39,7 +40,9 @@ Toute correction doit respecter ces principes :
   - un `.env.local` de développement pointe dessus ;
   - les migrations sont d'abord appliquées en test, puis en production au déploiement (`migrate deploy` au démarrage du conteneur).
 
-### ☐ 3. Contrôle des droits absent sur une partie des routes
+### ☑ 3. Contrôle des droits absent sur une partie des routes
+
+- **Vérifié le 2026-12-21** : les 118 routes du serveur contrôlent les droits (hors routes d'intégration, protégées par clé). Voir `docs/audit-general-2026-12.md`.
 
 - **Risque** : ces routes vérifient seulement que l'utilisateur est connecté (middleware). N'importe quel employé connecté peut donc modifier une proforma, un client, les paramètres de l'entreprise ou une facture fournisseur. Le module budget est verrouillé, le reste non.
 - **Où** (relevé du 17/11/2026, non exhaustif) :
@@ -75,6 +78,8 @@ Toute correction doit respecter ces principes :
 - **Risque** : on développe avec **pnpm** (`pnpm-lock.yaml`) mais l'image Docker installe avec **npm** (`npm ci` + `package-lock.json`). Un ajout de dépendance fait seulement avec pnpm **casse le build Docker** : c'est arrivé le 16/11 et a été corrigé.
 - **Où** : `infra/Dockerfile`, `package-lock.json`, `pnpm-lock.yaml`.
 - **Correction** : choisir un seul gestionnaire, de préférence pnpm partout, avec `corepack enable` et `pnpm install --frozen-lockfile` dans le Dockerfile, et supprimer l'autre fichier de verrouillage. **D'ici là**, après chaque `pnpm add`, lancer `npm install --package-lock-only`, puis vérifier qu'aucune version existante n'a changé.
+- **Garde-fou proposé au DevOps le 2026-12-21** (`docs/proposition-devops-verifications.md`, non appliqué) : des vérifications GitHub qui installent avec `npm ci`, comme l'image, pour qu'un `package-lock.json` oublié bloque le déploiement avant la construction de l'image.
+- **Piège rencontré le 2026-12-21** : pour certaines dépendances (essai avec Vitest), npm 10 plante (`Cannot read properties of null (reading 'edgesOut')`) et npm 11 produit un `package-lock.json` que `npm ci` de npm 10 refuse (« Missing: esbuild… »). Toujours contrôler un nouveau `package-lock.json` avec `npm ci` de npm 10 (l'image utilise `node:20-alpine`, donc npm 10) dans un dossier à part, avant de l'envoyer. Un passage à pnpm dans l'image supprimerait ce problème, mais doit être essayé avec Docker avant le déploiement.
 
 ### ☐ 7. Écrans trop volumineux
 
@@ -91,7 +96,9 @@ Toute correction doit respecter ces principes :
 
 ## Priorité basse / à surveiller
 
-### ☐ 9. Dépense directe sur une proforma sans budget : pas d'annulation
+### ☑ 9. Dépense directe sur une proforma sans budget : pas d'annulation
+
+- **Fait le 2026-12-14** : `lib/annulationEcriture.ts` annule encaissement, dépense hors budget, transfert et facture payée par la caisse (droit « Annuler une écriture »). Reste volontairement refusé : ce qui vient de CampTrack.
 
 - **Risque** : une dépense de budget s'annule par contre-écriture (DG). En revanche, une dépense saisie directement sur une proforma **sans budget** (campagne sans budget), ou reçue de Camptrack sans ligne, n'a aucune annulation propre.
 - **Correction** : une route d'annulation pour les `Paiement` DEPENSE, qui passe une contre-écriture de caisse et un paiement négatif, annule les imputations du bon de commande (`annulerImputations`) et est réservée à la DG avec motif. Il faudrait la mettre en commun avec l'annulation existante (`app/api/demandes-budget/[id]/depenses/[depenseId]/annuler`).
@@ -121,7 +128,9 @@ Toute correction doit respecter ces principes :
 - **Risque** : la fiche proforma enregistre « Virement », « Espèces », « MobileMoney »… tandis que les dépenses de budget utilisent l'enum `ModePaiementDemande` (VIREMENT, ESPECES…). Les rapports par moyen de paiement doivent jongler entre les deux.
 - **Correction** : ajouter `Paiement.modePaiement ModePaiementDemande?` (reprise depuis `methode`), puis l'utiliser partout.
 
-### ☐ 14. Quelques routes anciennes créent leur propre client Prisma
+### ☑ 14. Quelques routes anciennes créent leur propre client Prisma
+
+- **Vérifié le 2026-12-14** : il n'en reste aucune hors `lib/prisma.ts`.
 
 - **Risque** : `new PrismaClient()` dans une route ouvre des connexions supplémentaires (limite Supabase). Il en reste **une** hors `lib/prisma`.
 - **Correction** : la trouver avec `grep -rln "new PrismaClient()" app lib`, puis utiliser `import prisma from "@/lib/prisma"`.

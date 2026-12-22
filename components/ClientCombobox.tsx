@@ -17,8 +17,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { Dialog } from "@/components/ui/dialog";
-import { NewClientDialog } from "./NewClientDialog";
+import { ClientModal, type Client as ClientCree } from "./ClientModal";
 
 interface Client {
   id: string;
@@ -29,7 +28,7 @@ interface ClientComboboxProps {
   clients: Client[];
   value: string;
   onChange: (value: string) => void;
-  onClientCreated: (client: Client) => void;
+  onClientCreated: (client: ClientCree) => void;
 }
 
 export function ClientCombobox({
@@ -46,7 +45,7 @@ export function ClientCombobox({
     label: client.nom,
   }));
 
-  const handleClientCreated = (client: Client) => {
+  const handleClientCreated = (client: ClientCree) => {
     onClientCreated(client);
     // Ensure the dialog is closed and the popover is not reopened
     setDialogOpen(false);
@@ -54,7 +53,7 @@ export function ClientCombobox({
   };
 
   return (
-    <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+    <>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button
@@ -108,7 +107,7 @@ export function ClientCombobox({
           </Command>
         </PopoverContent>
       </Popover>
-      <NewClientDialog onClientCreated={handleClientCreated} setIsOpen={setDialogOpen} />
-    </Dialog>
+      <ClientModal isOpen={dialogOpen} onClose={() => setDialogOpen(false)} onSuccess={handleClientCreated} />
+    </>
   );
 }

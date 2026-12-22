@@ -8,24 +8,24 @@ export interface RecetteDetailLine { id: number; libelle: string; montant: numbe
 export interface DepenseDetailLine { id: number; libelle: string; montant: number; caisse: string; client: DetailClient | null }
 export interface ProformaValideeDetailLine { id: string; numero: string; totalTTC: number; client: DetailClient | null }
 
-// --- Dépenses de budget annulées ------------------------------------------------------
-// Une dépense de budget annulée garde son écriture DEPENSE d'origine et reçoit une
-// contre-écriture RECETTE (voir app/api/demandes-budget/[id]/depenses/[depenseId]/annuler).
-// Le couple s'annule dans le solde réel, mais ne doit apparaître ni dans les "Dépenses" ni
-// dans les "Autres mouvements" des rapports. Sélection Prisma à ajouter aux requêtes :
-export const BUDGET_ANNULATION_SELECT = {
-  budgetDepense: { select: { annuleeAt: true } },
-  budgetDepenseAnnulee: { select: { id: true } },
+// --- Écritures annulées ----------------------------------------------------------------
+// Une écriture annulée (dépense de budget, encaissement, dépense libre, transfert…) garde sa ligne
+// d'origine et reçoit une contre-écriture de sens inverse (CashJournal.ecritureAnnuleeId). Le couple
+// s'annule dans le solde réel, mais ne doit apparaître ni dans les recettes, ni dans les dépenses, ni
+// dans les « Autres mouvements » des rapports. Sélection Prisma à ajouter aux requêtes :
+export const ANNULATION_SELECT = {
+  ecritureAnnuleeId: true,
+  annulation: { select: { id: true } },
 } as const;
 
-export interface BudgetAnnulationFields {
-  budgetDepense?: { annuleeAt: Date | null } | null;
-  budgetDepenseAnnulee?: { id: string } | null;
+export interface AnnulationFields {
+  ecritureAnnuleeId?: number | null;
+  annulation?: { id: number } | null;
 }
 
-/** Vrai pour une dépense de budget annulée ou pour sa contre-écriture : à ignorer dans les rapports. */
-export function isEcritureBudgetAnnulee(e: BudgetAnnulationFields): boolean {
-  return !!e.budgetDepense?.annuleeAt || !!e.budgetDepenseAnnulee;
+/** Vrai pour une écriture annulée ou pour sa contre-écriture : à ignorer dans les rapports. */
+export function isEcritureAnnulee(e: AnnulationFields): boolean {
+  return !!e.ecritureAnnuleeId || !!e.annulation;
 }
 
 // --- Détection des transferts internes entre caisses visibles -----------------------

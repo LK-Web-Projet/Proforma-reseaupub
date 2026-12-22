@@ -4,12 +4,12 @@ import { NatureDepense, SourceDepense } from "@prisma/client";
 import { codeMoyenSchema } from "@/lib/moyensPaiement";
 import prisma from "@/lib/prisma";
 import { requireBudgetUser } from "@/lib/budgetAuth";
-import { BUDGET_EPSILON, etatDepensable, getLigneDisponible } from "@/lib/budgetSuivi";
+import { BUDGET_EPSILON, getLigneDisponible } from "@/lib/budgetSuivi";
 import { etatLiasse, payeSurCommande } from "@/lib/commandeFournisseurLiasse";
 import { PaiementCommandeError } from "@/lib/commandeFournisseurSuivi";
 import { DepenseError } from "@/lib/depenses/enregistrerDepense";
-import { lignesBudgetDuBonDetail, payerBonSurSesLignes } from "@/lib/depenses/payerBon";
-import { isSoldeInsuffisantError } from "@/lib/cashJournal";
+import { blocagesLignesDuBon, DUREE_PAIEMENT_BON, lignesBudgetDuBonDetail, payerBonSurSesLignes } from "@/lib/depenses/payerBon";
+import { isErreurCaisse } from "@/lib/cashJournal";
 import { describeFsError, saveDemandeBudgetFiles, UploadRejectedError } from "@/lib/uploadDemandeBudget";
 
 /**
@@ -40,8 +40,7 @@ async function charger(commandeId: string) {
   const lignesBon = await lignesBudgetDuBonDetail(prisma, commande.id);
   if (commande.ligneBudget) {
     const d = await getLigneDisponible(prisma, commande.ligneBudget);
-    const etat = await etatDepensable(prisma, commande.ligneBudget.demandeBudget, commande.ligneBudget);
-    if (!etat.depensable && etat.motif) blocages.push(etat.motif);
+    blocages.push(...(await blocagesLignesDuBon(prisma, lignesBon, { solde: false })));
     ligne = {
       id: commande.ligneBudget.id,
       designation: commande.ligneBudget.designation,
@@ -140,14 +139,15 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         nature: NatureDepense.AVANCE,
         justificatifs: savedFiles,
         reference: data.reference,
-      })
+      }),
+      DUREE_PAIEMENT_BON
     );
     return NextResponse.json(
       { success: true, montant: data.montant, budgetDepenseId: resultat.resultats[0]?.budgetDepense?.id ?? null, repartition: resultat.repartition },
       { status: 201 }
     );
   } catch (error) {
-    if (error instanceof DepenseError || error instanceof UploadRejectedError || error instanceof PaiementCommandeError || isSoldeInsuffisantError(error)) {
+    if (error instanceof DepenseError || error instanceof UploadRejectedError || error instanceof PaiementCommandeError || isErreurCaisse(error)) {
       return NextResponse.json({ error: (error as Error).message }, { status: 400 });
     }
     console.error(`Erreur lors de l'avance sur le bon de commande ${commandeId}:`, error);

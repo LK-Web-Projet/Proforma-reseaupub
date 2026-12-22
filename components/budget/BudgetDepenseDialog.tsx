@@ -128,8 +128,8 @@ export function BudgetDepenseDialog({ demandeId, ligne, proformas, defaultModePa
   }, [caissesProposees]);
 
   // Cette fenêtre ne saisit plus que des dépenses hors bon (PAIEMENT_SIMPLE) : avances et factures se
-  // paient depuis la fiche du bon et la liste des factures (PayerFactureDialog). Le reste du calcul
-  // est conservé tel quel, la route acceptant toujours ces champs (CampTrack, compatibilité).
+  // paient depuis la fiche du bon et la liste des factures (PayerFactureDialog). La route refuse
+  // désormais tout bon de commande ici (2026-12-14) ; le reste du calcul est conservé tel quel.
   const factureDirecte = paiement.startsWith('FACT|') ? ligne?.facturesPrestataires?.find((f) => f.id === paiement.slice(5)) ?? null : null;
   const [commandeChoisieId, natureChoisie] = paiement === PAIEMENT_SIMPLE || factureDirecte ? [null, 'NORMALE'] : paiement.split('|');
   const commandeChoisie = ligne?.commandes?.find((c) => c.id === commandeChoisieId) ?? null;

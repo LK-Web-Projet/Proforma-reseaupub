@@ -10,6 +10,31 @@ import { journaliserProforma, type AuteurHistorique } from "@/lib/proformaHistor
 import { fcfa, libelleStatutProforma } from "@/lib/proformaHistorique";
 import { libelleCampagne, SELECT_CAMPAGNE_PROFORMA } from "@/lib/campagneProforma";
 import { verifierCampagneProforma } from "@/lib/servicesCampagneServeur";
+import { ENCAISSEMENT_ACTIF, verrouillerProforma } from "@/lib/annulationEcriture";
+import { verrouProforma, type VersionProforma } from "@/lib/proformaVerrou";
+import { TAUX_TVA } from "@/lib/taxes";
+import { MOTIF_REVISION_MIN, versionVueParLeClient } from "@/lib/proformaVersion";
+import { acompteDe, cleEcheancier, echeancierParDefaut, lireEcheancier, refusEcheancier } from "@/lib/echeancier";
+import { enregistrerEcheancier } from "@/lib/echeancierServeur";
+import { appliquerRegleRemise, calculerRemiseServeur, lireReglesRemise, MotifRemiseRequis, notifierRemiseAApprouver, RefusRemise, refusParRemise, type ResultatRemise } from "@/lib/remiseProformaServeur";
+import { MOTIFS_PERTE, perteDemandee, refusMotifPerte, resumeMotifPerte } from "@/lib/motifPerte";
+import { dateValiditeParDefaut, enAttenteClient, estExpiree, jourValidite, libelleJour, lireJour, refusDateValidite, validiteEffective } from "@/lib/validiteProforma";
+
+/** Modification refusée (proforma verrouillée, statut impossible) → 400, message tel quel. */
+class ModificationRefusee extends Error {}
+/** Nouvelle version sans motif : l'écran demande le motif puis renvoie la modification. */
+class MotifRevisionRequis extends Error {
+  constructor(readonly revalidation: boolean, readonly budgetLie: boolean, readonly versionSuivante: number) {
+    super(`Cette proforma a déjà été ${revalidation ? "validée" : "envoyée au client"} : la modification crée la version v${versionSuivante}. Indiquez le motif de la révision.`);
+  }
+}
+
+/** Archivage ou annulation sans motif de perte : l'écran demande le motif puis renvoie le changement. */
+class MotifPerteRequis extends Error {
+  constructor(readonly cible: string) {
+    super(`Indiquez pourquoi cette proforma est ${cible === "Annuler" ? "annulée" : "archivée"} (motif de perte).`);
+  }
+}
 
 // ---------- Schéma de validation ----------
 const productSchema = z.object({
@@ -39,6 +64,21 @@ const updateInvoiceSchema = z.object({
   // Nom de campagne et services (obligatoires pour passer à « Validée », corrigeables ensuite).
   nomCampagne: z.string().optional().nullable(),
   servicesCampagneIds: z.array(z.string()).optional(),
+  // Offre valable jusqu'au (« AAAA-MM-JJ ») : seulement avant validation.
+  dateValidite: z.string().transform((j) => j.slice(0, 10)).optional(),
+  // Motif de la révision, exigé quand la modification crée une nouvelle version (v2, v3…).
+  motifRevision: z.string().trim().max(500).optional(),
+  // Échéancier de paiement (tranches) : fait partie du contenu, comme l'acompte qu'il remplace.
+  echeancier: z
+    .array(z.object({ libelle: z.string(), pourcentage: z.coerce.number(), type: z.string(), jours: z.coerce.number().optional(), dateFixe: z.string().nullish() }))
+    .optional(),
+  // Fin de la prestation (« AAAA-MM-JJ », vide pour l'effacer) : modifiable à tout moment, sans nouvelle version.
+  dateFinPrestation: z.string().nullable().optional(),
+  // Motif d'une remise au-dessus du seuil des réglages (remise encadrée).
+  motifRemise: z.string().trim().max(500).optional(),
+  // Motif de perte, exigé quand la proforma est archivée ou annulée sans avoir été soldée.
+  motifPerte: z.enum(MOTIFS_PERTE, { message: "Motif de perte inconnu." }).optional(),
+  motifPerteDetail: z.string().trim().max(500).optional(),
 });
 
 // ---------- Helpers ----------
@@ -88,6 +128,7 @@ export async function GET(
           include: {
             // Encaissement : facture normalisée qu'il règle.
             factureDocument: { select: { id: true, numeroFacture: true, fileName: true, url: true } },
+            annulation: { select: { id: true, notes: true } },
             cashJournalEntry: {
               include: {
                 attachments: true,
@@ -111,6 +152,7 @@ export async function GET(
             },
           },
         }, // Added to include payment history
+        echeances: { orderBy: { ordre: "asc" } },
       },
     });
 
@@ -135,7 +177,7 @@ export async function GET(
 }
 
 // ---------- Fonction commune mise à jour ----------
-async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique | null) {
+async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique | null, options: { horsLimite?: boolean } = {}) {
   console.log(`Début de la mise à jour pour la facture ID: ${id}`);
   console.log("Données reçues:", body);
 
@@ -151,8 +193,12 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
   console.log("Validation réussie. Données validées:", validation.data);
   const {
     statut, produits, devise, paymentConditionPercentage, objet, gestionnaireId, info, isTaxExempt,
-    isDiscountEnabled, discountType, discountValue, nomCampagne, servicesCampagneIds,
+    isDiscountEnabled, discountType, discountValue, nomCampagne, servicesCampagneIds, dateValidite, motifRevision, echeancier, dateFinPrestation,
+    motifRemise, motifPerte, motifPerteDetail,
   } = validation.data;
+  // Remise encadrée : réglages lus avant la transaction.
+  const reglesRemise = await lireReglesRemise();
+  let remiseANotifier = false;
 
   let previousStatut: StatusFacture | undefined;
 
@@ -173,9 +219,170 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
     const updatedFacture = await prisma.$transaction(async (tx) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const updatedFactureData: any = {};
-      const currentInvoice = await tx.invoice.findUnique({ where: { id } });
+      // Verrou : un encaissement enregistré au même moment ne peut pas se glisser pendant la modification.
+      await verrouillerProforma(tx, id);
+      const currentInvoice = await tx.invoice.findUnique({
+        where: { id },
+        include: {
+          produits: true,
+          documents: { select: { type: true } },
+          echeances: { orderBy: { ordre: "asc" } },
+          _count: { select: { paiements: { where: ENCAISSEMENT_ACTIF }, demandesBudget: true } },
+        },
+      });
       if (!currentInvoice) throw new Error("Facture non trouvée pour la mise à jour");
       previousStatut = currentInvoice.statut;
+      const aRecette = currentInvoice._count.paiements > 0;
+
+      // Ce qui change vraiment dans le contenu chiffré (l'écran renvoie toujours toute la proforma).
+      const cleLigne = (l: { designation: string; quantite: unknown; prixUnitaire: unknown; duree?: unknown; uniteDuree?: string | null; includeduree?: boolean | null }, produitId: string) =>
+        [produitId, l.designation, toNumber(l.quantite), toNumber(l.prixUnitaire), toNumber(l.duree ?? 0), l.uniteDuree ?? "jour", !!l.includeduree].join("|");
+      const lignesChangent =
+        !!produits &&
+        produits.map((l) => cleLigne(l, l.produitId)).sort().join("\n") !== currentInvoice.produits.map((l) => cleLigne(l, l.productId)).sort().join("\n");
+      // Échéancier : celui envoyé, ou celui qui découle d'un nouvel acompte (ancien écran).
+      const echeancierAvant = currentInvoice.echeances.length > 0 ? lireEcheancier(currentInvoice.echeances) : echeancierParDefaut(currentInvoice.paymentConditionPercentage);
+      const echeancierDemande = echeancier
+        ? lireEcheancier(echeancier)
+        : paymentConditionPercentage !== undefined && paymentConditionPercentage !== currentInvoice.paymentConditionPercentage
+          ? echeancierParDefaut(paymentConditionPercentage)
+          : null;
+      if (echeancierDemande) {
+        const refus = refusEcheancier(echeancierDemande);
+        if (refus) throw new ModificationRefusee(refus);
+      }
+      const echeancierChange = !!echeancierDemande && cleEcheancier(echeancierDemande) !== cleEcheancier(echeancierAvant);
+      const contenuChange =
+        lignesChangent ||
+        echeancierChange ||
+        (!!devise && devise !== currentInvoice.devise) ||
+        (!!objet && objet !== currentInvoice.objet) ||
+        (isTaxExempt !== undefined && isTaxExempt !== currentInvoice.isTaxExempt) ||
+        (isDiscountEnabled !== undefined && isDiscountEnabled !== currentInvoice.isDiscountEnabled) ||
+        ((isDiscountEnabled ?? currentInvoice.isDiscountEnabled) &&
+          ((discountType !== undefined && discountType !== currentInvoice.discountType) ||
+            (discountValue !== undefined && discountValue !== Number(currentInvoice.discountValue))));
+      if (contenuChange) {
+        const verrou = verrouProforma({ statut: currentInvoice.statut, documents: currentInvoice.documents, aRecette });
+        if (verrou) throw new ModificationRefusee(verrou);
+      }
+      // Nouvelle version : le client a déjà vu cette proforma (envoyée ou validée) et son contenu change.
+      // Motif obligatoire ; elle repasse en brouillon, à renvoyer ou faire valider de nouveau.
+      const nouvelleVersion = contenuChange && versionVueParLeClient(currentInvoice);
+      const repasseEnBrouillon = nouvelleVersion && currentInvoice.statut !== "Brouillon";
+      if (nouvelleVersion) {
+        if (statut && statut !== currentInvoice.statut && statut !== "Brouillon") {
+          throw new ModificationRefusee("Enregistrez d'abord la nouvelle version, puis changez son statut.");
+        }
+        if (!motifRevision || motifRevision.length < MOTIF_REVISION_MIN) {
+          throw new MotifRevisionRequis(currentInvoice.statut === "Valider", currentInvoice._count.demandesBudget > 0, currentInvoice.version + 1);
+        }
+        updatedFactureData.version = currentInvoice.version + 1;
+        updatedFactureData.versionPartagee = false;
+        if (repasseEnBrouillon) updatedFactureData.dateValidation = null;
+      }
+      if (statut && statut !== currentInvoice.statut) {
+        if (statut === "Payer" || statut === "Solde") {
+          throw new ModificationRefusee("« Payée » et « Soldée » sont posés par les encaissements : enregistrez le paiement du client.");
+        }
+        if (aRecette && !(statut === "Archiver" && currentInvoice.statut === "Solde")) {
+          throw new ModificationRefusee(
+            statut === "Archiver"
+              ? "Il reste un montant à recevoir sur cette proforma : elle ne peut être archivée qu'une fois soldée."
+              : "Cette proforma a reçu un paiement : annulez d'abord l'encaissement (journal de caisse) pour changer son statut."
+          );
+        }
+      }
+      // Motif de perte : archivage (sauf proforma soldée) ou annulation. Effacé si la proforma est reprise.
+      let perte: string | null = null;
+      if (!repasseEnBrouillon && perteDemandee(currentInvoice.statut, statut)) {
+        if (motifPerte === undefined) throw new MotifPerteRequis(statut!);
+        const refus = refusMotifPerte(motifPerte, motifPerteDetail);
+        if (refus) throw new ModificationRefusee(refus);
+        updatedFactureData.motifPerte = motifPerte;
+        updatedFactureData.motifPerteDetail = motifPerteDetail || null;
+        updatedFactureData.perteLe = new Date();
+        updatedFactureData.perteParNom = auteur?.nom ?? auteur?.email ?? null;
+        perte = resumeMotifPerte(motifPerte, motifPerteDetail);
+      } else if (
+        statut && statut !== currentInvoice.statut &&
+        (currentInvoice.statut === "Archiver" || currentInvoice.statut === "Annuler") &&
+        statut !== "Archiver" && statut !== "Annuler"
+      ) {
+        updatedFactureData.motifPerte = null;
+        updatedFactureData.motifPerteDetail = null;
+        updatedFactureData.perteLe = null;
+        updatedFactureData.perteParNom = null;
+      }
+
+      // Date de validité : une offre en attente de réponse (ou qu'on valide) doit être encore valable.
+      // Une proforma expirée (archivée automatiquement) se reprend en lui donnant une nouvelle date.
+      const validiteAvant = validiteEffective(currentInvoice);
+      let validiteApres = validiteAvant;
+      const statutFinal = repasseEnBrouillon ? "Brouillon" : statut ?? currentInvoice.statut;
+      const devientValidee = statutFinal === "Valider" && currentInvoice.statut !== "Valider";
+      const offreEnCours = enAttenteClient(statutFinal) || devientValidee;
+      if (dateValidite !== undefined && dateValidite !== jourValidite(validiteAvant)) {
+        if (!offreEnCours) throw new ModificationRefusee("La date de validité ne concerne que les proformas pas encore validées.");
+        const nouvelle = lireJour(dateValidite);
+        const refus = refusDateValidite(nouvelle);
+        if (refus) throw new ModificationRefusee(refus);
+        validiteApres = nouvelle!;
+        updatedFactureData.dateValidite = nouvelle;
+      }
+      // Nouvelle version d'une offre expirée (souvent validée il y a longtemps) : 30 jours de plus d'office.
+      if (nouvelleVersion && updatedFactureData.dateValidite === undefined && estExpiree(validiteApres)) {
+        validiteApres = dateValiditeParDefaut();
+        updatedFactureData.dateValidite = validiteApres;
+      }
+      if (offreEnCours && estExpiree(validiteApres)) {
+        throw new ModificationRefusee(
+          `Cette proforma a expiré le ${libelleJour(validiteApres)} : donnez-lui une nouvelle date de validité${devientValidee ? " avant de la valider" : ""}.`
+        );
+      }
+
+      // Fin de prestation : point de départ des tranches « fin de prestation + X jours ». Elle se saisit à
+      // tout moment (même proforma payée en partie) et ne crée pas de nouvelle version.
+      const finAvant = currentInvoice.dateFinPrestation;
+      let finApres = finAvant;
+      if (dateFinPrestation !== undefined) {
+        const jour = dateFinPrestation ? dateFinPrestation.slice(0, 10) : null;
+        const nouvelle = jour ? lireJour(jour) : null;
+        if (jour && !nouvelle) throw new ModificationRefusee("Date de fin de prestation invalide.");
+        if ((finAvant ? jourValidite(finAvant) : null) !== (nouvelle ? jourValidite(nouvelle) : null)) {
+          finApres = nouvelle;
+          updatedFactureData.dateFinPrestation = nouvelle;
+          // Les tranches qui en dépendent changent de date : un nouveau retard pourra être signalé.
+          await tx.echeanceProforma.updateMany({ where: { invoiceId: id, type: "FIN_PRESTATION" }, data: { retardNotifieAt: null } });
+        }
+      }
+
+      // Copie de la version remplacée, gardée dans l'historique.
+      const versionAvant: VersionProforma = {
+        objet: currentInvoice.objet,
+        devise: currentInvoice.devise,
+        totalHT: Number(currentInvoice.totalHT),
+        remise: currentInvoice.isDiscountEnabled ? Number(currentInvoice.discountAmount) : 0,
+        tva: Number(currentInvoice.tva),
+        totalTTC: Number(currentInvoice.totalTTC),
+        lignes: currentInvoice.produits.map((l) => ({
+          designation: l.designation,
+          quantite: l.quantite,
+          prixUnitaire: Number(l.prixUnitaire),
+          duree: Number(l.duree),
+          uniteDuree: l.uniteDuree,
+          includeduree: l.includeduree,
+          montantTotal: Number(l.montantTotal),
+        })),
+        version: currentInvoice.version,
+        paymentConditionPercentage: currentInvoice.paymentConditionPercentage,
+        echeancier: echeancierAvant,
+        isTaxExempt: currentInvoice.isTaxExempt,
+        discountType: currentInvoice.discountType,
+        discountValue: Number(currentInvoice.discountValue),
+        info: currentInvoice.info,
+        dateValidite: jourValidite(validiteAvant),
+      };
 
       if (statut) {
         updatedFactureData.statut = statut;
@@ -188,13 +395,19 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
           updatedFactureData.dateValidation = new Date();
         }
       }
+      if (repasseEnBrouillon) updatedFactureData.statut = "Brouillon";
+      // Le client voit la version en cours dès qu'elle est envoyée ou validée.
+      if (!nouvelleVersion && (statut === "Envoyer" || statut === "Valider") && !currentInvoice.versionPartagee) {
+        updatedFactureData.versionPartagee = true;
+      }
 
       if (devise) {
         updatedFactureData.devise = devise;
       }
 
-      if (paymentConditionPercentage !== undefined) {
-        updatedFactureData.paymentConditionPercentage = paymentConditionPercentage;
+      if (echeancierChange && echeancierDemande) {
+        updatedFactureData.paymentConditionPercentage = acompteDe(echeancierDemande);
+        await enregistrerEcheancier(tx, id, echeancierDemande);
       }
 
       if (objet) {
@@ -217,7 +430,12 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
 
 
       // Handle gestionnaire update
+      let commercialChange = false;
       if (gestionnaireId !== undefined) {
+        const avant = await tx.invoiceGestionnaire.findMany({ where: { invoiceId: id }, select: { gestionnaireId: true } });
+        commercialChange = avant.length !== (gestionnaireId ? 1 : 0) || avant.some((g) => g.gestionnaireId !== gestionnaireId);
+      }
+      if (gestionnaireId !== undefined && commercialChange) {
         await tx.invoiceGestionnaire.deleteMany({ where: { invoiceId: id } });
         if (gestionnaireId) { // if not null
           await tx.invoiceGestionnaire.create({
@@ -231,8 +449,9 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
       }
 
       if (
-        produits || isTaxExempt !== undefined ||
-        isDiscountEnabled !== undefined || discountType !== undefined || discountValue !== undefined
+        contenuChange &&
+        (produits || isTaxExempt !== undefined ||
+          isDiscountEnabled !== undefined || discountType !== undefined || discountValue !== undefined)
       ) {
         console.log("Mise à jour des produits, de l'exonération de taxe ou de la remise et calcul des totaux.");
 
@@ -250,7 +469,7 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
             )
           : 0;
         const totalHTApresRemise = totalHT - discountAmount;
-        const montantTVA = finalIsTaxExempt ? 0 : totalHTApresRemise * 0.18;
+        const montantTVA = finalIsTaxExempt ? 0 : totalHTApresRemise * TAUX_TVA;
         const totalTTC = totalHTApresRemise + montantTVA;
 
         console.log(`Nouveaux totaux calculés: HT=${totalHT}, Remise=${discountAmount}, TVA_amount=${montantTVA}, TTC=${totalTTC}`);
@@ -284,7 +503,7 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
         }
 
         // Product updates only if they are provided
-        if (produits) {
+        if (produits && lignesChangent) {
           await tx.invoiceProduit.deleteMany({ where: { invoiceId: id } });
 
           for (const p of produits) {
@@ -304,6 +523,52 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
           }
           console.log("Produits de la facture mis à jour.");
         }
+      }
+
+      // Remise encadrée : recalculée quand les prix, la remise ou la devise changent ; au-dessus du seuil,
+      // motif et accord d'un responsable avant tout envoi ou validation.
+      const remiseChange =
+        (isDiscountEnabled !== undefined && isDiscountEnabled !== currentInvoice.isDiscountEnabled) ||
+        (discountType !== undefined && discountType !== currentInvoice.discountType) ||
+        (discountValue !== undefined && discountValue !== Number(currentInvoice.discountValue));
+      let regleRemise: ResultatRemise | null = null;
+      if (contenuChange && (lignesChangent || remiseChange || (!!devise && devise !== currentInvoice.devise))) {
+        const lignesFinales = produits
+          ? produits.map((p) => ({ produitId: p.produitId, quantite: p.quantite, prixUnitaire: p.prixUnitaire, duree: p.duree, includeduree: p.includeduree }))
+          : currentInvoice.produits.map((p) => ({ produitId: p.productId, quantite: p.quantite, prixUnitaire: p.prixUnitaire, duree: p.duree, includeduree: p.includeduree }));
+        regleRemise = appliquerRegleRemise({
+          calcul: await calculerRemiseServeur(
+            tx,
+            lignesFinales,
+            {
+              active: isDiscountEnabled ?? currentInvoice.isDiscountEnabled,
+              type: discountType ?? currentInvoice.discountType,
+              valeur: discountValue ?? Number(currentInvoice.discountValue),
+            },
+            devise ?? currentInvoice.devise,
+            reglesRemise
+          ),
+          regles: reglesRemise,
+          horsLimite: !!options.horsLimite,
+          motif: motifRemise,
+          actuel: {
+            remiseTaux: currentInvoice.remiseTaux === null ? null : Number(currentInvoice.remiseTaux),
+            remiseMotif: currentInvoice.remiseMotif,
+            remiseAccord: currentInvoice.remiseAccord,
+            remiseAccordTaux: currentInvoice.remiseAccordTaux === null ? null : Number(currentInvoice.remiseAccordTaux),
+          },
+          auteur,
+        });
+        Object.assign(updatedFactureData, regleRemise.data);
+        remiseANotifier = regleRemise.aNotifier;
+      }
+      // Envoyée ou Validée : impossible tant que la remise attend un accord ou a été refusée.
+      if (statut && statut !== currentInvoice.statut && (statut === "Envoyer" || statut === "Valider") && !repasseEnBrouillon) {
+        const refus = refusParRemise(
+          regleRemise ? regleRemise.accord : currentInvoice.remiseAccord,
+          regleRemise ? updatedFactureData.remiseTaux : currentInvoice.remiseTaux
+        );
+        if (refus) throw new ModificationRefusee(refus);
       }
 
       // Final invoice update
@@ -333,11 +598,11 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
         );
       }
       const libellesChamps: [boolean, string][] = [
-        [!!produits, "lignes"],
+        [lignesChangent, "lignes"],
         [!!objet && objet !== currentInvoice.objet, "objet"],
         [!!devise && devise !== currentInvoice.devise, "devise"],
         [!!info && info !== currentInvoice.info, "informations"],
-        [paymentConditionPercentage !== undefined && paymentConditionPercentage !== currentInvoice.paymentConditionPercentage, "conditions de paiement"],
+        [echeancierChange, "échéancier de paiement"],
         [isTaxExempt !== undefined && isTaxExempt !== currentInvoice.isTaxExempt, "exonération de TVA"],
         [
           (isDiscountEnabled !== undefined && isDiscountEnabled !== currentInvoice.isDiscountEnabled) ||
@@ -345,9 +610,35 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
             (discountValue !== undefined && discountValue !== Number(currentInvoice.discountValue)),
           "remise",
         ],
-        [gestionnaireId !== undefined, "commercial"],
+        [gestionnaireId !== undefined && commercialChange, "commercial"],
       ];
       const champsModifies = libellesChamps.filter(([change]) => change).map(([, libelle]) => libelle);
+      if (updatedFactureData.dateValidite) {
+        await journaliserProforma(
+          tx,
+          id,
+          "VALIDITE",
+          `Validité : jusqu'au ${libelleJour(validiteAvant)} → jusqu'au ${libelleJour(validiteApres)}`,
+          auteur,
+          { avant: jourValidite(validiteAvant), apres: jourValidite(validiteApres) }
+        );
+      }
+      if (updatedFactureData.dateFinPrestation !== undefined) {
+        await journaliserProforma(
+          tx,
+          id,
+          "FIN_PRESTATION",
+          finApres
+            ? `Fin de prestation : ${libelleJour(finApres)}${finAvant ? ` (au lieu du ${libelleJour(finAvant)})` : ""}`
+            : "Date de fin de prestation effacée",
+          auteur,
+          { avant: finAvant ? jourValidite(finAvant) : null, apres: finApres ? jourValidite(finApres) : null }
+        );
+      }
+      const budgetLie = currentInvoice._count.demandesBudget > 0;
+      const enteteVersion = nouvelleVersion
+        ? `Nouvelle version v${currentInvoice.version + 1} (motif : ${motifRevision}${budgetLie ? " ; un budget est lié : à vérifier" : ""}) — `
+        : "";
       if (champsModifies.length > 0) {
         const totalAvant = Number(currentInvoice.totalTTC);
         const totalApres = Number(finalUpdate.totalTTC);
@@ -355,25 +646,34 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
           tx,
           id,
           "MODIFICATION",
-          `Modifié : ${champsModifies.join(", ")}${Math.abs(totalApres - totalAvant) > 0.5 ? ` — total TTC ${fcfa(totalAvant)} → ${fcfa(totalApres)}` : ""}`,
+          `${enteteVersion}Modifié : ${champsModifies.join(", ")}${Math.abs(totalApres - totalAvant) > 0.5 ? ` — total TTC ${fcfa(totalAvant)} → ${fcfa(totalApres)}` : ""}`,
           auteur,
-          { champs: champsModifies, totalAvant, totalApres }
+          { champs: champsModifies, totalAvant, totalApres, ...(nouvelleVersion ? { nouvelleVersion: currentInvoice.version + 1, motif: motifRevision } : {}), ...(contenuChange ? { versionAvant: { ...versionAvant, lignes: versionAvant.lignes.map((l) => ({ ...l })) } } : {}) }
         );
+      }
+      if (regleRemise?.historique) {
+        await journaliserProforma(tx, id, "REMISE", regleRemise.historique, auteur, { taux: Number(finalUpdate.remiseTaux), accord: finalUpdate.remiseAccord });
       }
       if (finalUpdate.statut !== currentInvoice.statut) {
         await journaliserProforma(
           tx,
           id,
           "STATUT",
-          `Statut : ${libelleStatutProforma(currentInvoice.statut)} → ${libelleStatutProforma(finalUpdate.statut)}${statut === finalUpdate.statut ? "" : " (recalcul des encaissements)"}`,
+          `Statut : ${libelleStatutProforma(currentInvoice.statut)} → ${libelleStatutProforma(finalUpdate.statut)}${
+            repasseEnBrouillon
+              ? ` (nouvelle version v${currentInvoice.version + 1} à ${currentInvoice.statut === "Valider" ? "faire valider" : "renvoyer au client"})`
+              : statut === finalUpdate.statut
+                ? ""
+                : " (recalcul des encaissements)"
+          }${perte ? ` — motif de perte : ${perte}` : ""}`,
           auteur,
-          { ancien: currentInvoice.statut, nouveau: finalUpdate.statut }
+          { ancien: currentInvoice.statut, nouveau: finalUpdate.statut, ...(perte ? { motifPerte, motifPerteDetail: motifPerteDetail || null } : {}) }
         );
       }
 
       return finalUpdate;
     }, {
-      timeout: 15000, // 15 seconds
+      timeout: 30000, // base distante : chaque requête peut prendre une seconde
     });
 
     console.log("Mise à jour de la facture réussie.");
@@ -392,9 +692,27 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
       });
     }
 
+    if (remiseANotifier) {
+      await notifierRemiseAApprouver(updatedFacture, auteur?.nom ?? auteur?.email ?? null).catch((e) => console.error("[remise] notification :", e));
+    }
+
     return NextResponse.json(updatedFacture);
 
   } catch (error: Error | unknown) {
+    if (error instanceof ModificationRefusee) return NextResponse.json({ error: error.message }, { status: 400 });
+    if (error instanceof RefusRemise) return NextResponse.json({ error: error.message }, { status: 400 });
+    if (error instanceof MotifRemiseRequis) {
+      return NextResponse.json({ error: error.message, motifRemiseRequis: true, taux: error.taux, seuil: error.seuil }, { status: 409 });
+    }
+    if (error instanceof MotifPerteRequis) {
+      return NextResponse.json({ error: error.message, motifPerteRequis: true, cible: error.cible }, { status: 409 });
+    }
+    if (error instanceof MotifRevisionRequis) {
+      return NextResponse.json(
+        { error: error.message, motifRequis: true, revalidation: error.revalidation, budgetLie: error.budgetLie, versionSuivante: error.versionSuivante },
+        { status: 409 }
+      );
+    }
     console.error("Erreur lors de la mise à jour de la facture :", error);
     return NextResponse.json(
       { error: "Erreur Interne du Serveur", details: (error as Error).message || error },
@@ -410,7 +728,7 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
 // demandent aucun droit : ils découlent de l'enregistrement.
 const CHAMPS_CONTENU = [
   "produits", "tva", "devise", "paymentConditionPercentage", "objet", "gestionnaireId", "info",
-  "isTaxExempt", "isDiscountEnabled", "discountType", "discountValue",
+  "isTaxExempt", "isDiscountEnabled", "discountType", "discountValue", "echeancier", "motifRemise",
 ] as const;
 // Nom de campagne : donné à la validation, corrigé ensuite par qui peut valider ou modifier.
 const CHAMPS_CAMPAGNE = ["nomCampagne", "servicesCampagneIds"] as const;
@@ -439,10 +757,24 @@ async function modifierAvecDroits(id: string, body: unknown) {
   }
   const cible = typeof donnees.statut === "string" ? (donnees.statut as StatusFacture) : null;
   const droitNecessaire = cible ? droitChangementStatutProforma(actuelle.statut, cible) : null;
+  if (cible && cible !== actuelle.statut && (cible === "Payer" || cible === "Solde")) {
+    return NextResponse.json({ error: "« Payée » et « Soldée » sont posés par les encaissements : enregistrez le paiement du client." }, { status: 400 });
+  }
   if (droitNecessaire && !peut(droits, droitNecessaire)) return refusDroit(droitNecessaire);
+  // Fin de prestation : droit de modifier la proforma ou d'en changer le statut.
+  if (
+    donnees.dateFinPrestation !== undefined &&
+    !["proforma.modifier", "proforma.changerStatut", "proforma.valider"].some((k) => peut(droits, k))
+  ) {
+    return refusDroit("proforma.modifier");
+  }
+  // Prolonger la validité : droit de modifier, ou nouvelle date donnée en reprenant / validant la proforma.
+  if (donnees.dateValidite !== undefined && !peut(droits, "proforma.modifier") && !(cible && cible !== actuelle.statut)) {
+    return refusDroit("proforma.modifier");
+  }
 
   const utilisateur = await prisma.user.findUnique({ where: { id: droits.userId }, select: { nom: true } });
-  return updateFacture(id, body, { email: droits.email, nom: utilisateur?.nom ?? null });
+  return updateFacture(id, body, { email: droits.email, nom: utilisateur?.nom ?? null }, { horsLimite: peut(droits, "proforma.remiseHorsLimite") });
 }
 
 // ---------- PATCH / PUT ----------

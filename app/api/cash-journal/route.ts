@@ -1,12 +1,15 @@
 import { NextResponse } from 'next/server';
-import { PrismaClient, OperationType, CategorieDepense } from '@prisma/client';
-import { assertSoldeSuffisant, isSoldeInsuffisantError, lockCashRegister, recordCashMovement } from '@/lib/cashJournal';
+import { OperationType, CategorieDepense } from '@prisma/client';
+import prisma from '@/lib/prisma';
+import { isErreurCaisse, recordCashMovement, transfererEntreCaisses } from '@/lib/cashJournal';
+import { clotureEnCours } from '@/lib/cloturePeriode';
 import { requireCaisseUser } from '@/lib/budgetAuth';
-import { safeCreatedById } from '@/lib/authz';
+import { requirePage } from '@/lib/authz';
 
-const prisma = new PrismaClient();
-
+// GET — écritures et soldes des caisses : réservé aux rôles qui ont la page Finance.
 export async function GET(request: Request) {
+  const refus = await requirePage('finance');
+  if (refus) return refus;
   try {
     const { searchParams } = new URL(request.url);
     const cashRegisterId = searchParams.get('cashRegisterId');
@@ -28,8 +31,9 @@ export async function GET(request: Request) {
     }
 
     // Caisses et écritures lues en même temps (la base est distante : chaque attente compte).
-    const [cashRegisters, cashJournalEntries] = await Promise.all([
+    const [cashRegisters, cloture, cashJournalEntries] = await Promise.all([
       prisma.cashRegister.findMany({ orderBy: { name: 'asc' } }),
+      clotureEnCours(prisma),
       prisma.cashJournal.findMany({
       where,
       orderBy: {
@@ -41,12 +45,15 @@ export async function GET(request: Request) {
         // Lot de paiement des prestataires reçu de CampTrack : détail consultable depuis l'écriture.
         lotPaiement: { select: { reference: true, referenceOperateur: true, campagneNom: true, nbBeneficiaires: true, detail: true } },
         // Catégorie : une dépense de budget dont la ligne est catégorisée garde celle de sa ligne.
-        budgetDepense: { select: { ligne: { select: { categorie: true } } } },
+        budgetDepense: { select: { annuleeAt: true, demandeBudgetId: true, ligne: { select: { categorie: true } } } },
+        paiement: { select: { type: true, invoice: { select: { id: true, numero: true } } } },
+        paiementCampTrack: { select: { reference: true } },
+        annulation: { select: { id: true, motifAnnulation: true } },
       },
       }),
     ]);
 
-    return NextResponse.json({ cashRegisters, cashJournalEntries });
+    return NextResponse.json({ cashRegisters, cashJournalEntries, dateCloture: cloture?.dateVerrouillage ?? null });
   } catch (error) {
     console.error(error);
     return NextResponse.json({ error: 'An error occurred while fetching cash journal data.' }, { status: 500 });
@@ -72,96 +79,31 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Choisissez la catégorie de la dépense.' }, { status: 400 });
     }
 
+    if (!Object.values(OperationType).includes(type)) {
+      return NextResponse.json({ error: "Type d'opération inconnu." }, { status: 400 });
+    }
+
     const parsedCashRegisterId = parseInt(cashRegisterId);
     const parsedMontant = parseFloat(montant);
     const parsedDateOperation = new Date(date_operation);
 
+    const commun = { montant: parsedMontant, libelle, date_operation: parsedDateOperation, createdById: userId };
     const result = await prisma.$transaction(async (tx) => {
-      const createdById = await safeCreatedById(tx, userId);
-
       if (type === OperationType.TRANSFERT) {
-        if (!destinationCashRegisterId || parsedCashRegisterId === parseInt(destinationCashRegisterId)) {
-          throw new Error('Destination cash register is required and must be different from source for transfers.');
-        }
-        const parsedDestinationCashRegisterId = parseInt(destinationCashRegisterId);
-        // Les deux caisses verrouillées, par id croissant (évite tout interblocage).
-        for (const caisseId of [parsedCashRegisterId, parsedDestinationCashRegisterId].sort((a, b) => a - b)) {
-          await lockCashRegister(tx, caisseId);
-        }
-        // Un transfert sort de l'argent de la caisse source : même contrôle de solde qu'une dépense.
-        await assertSoldeSuffisant(tx, parsedCashRegisterId, parsedMontant);
-
-        // Handle source register
-        const lastSourceEntry = await tx.cashJournal.findFirst({
-          where: { cashRegisterId: parsedCashRegisterId },
-          orderBy: { id: 'desc' },
-        });
-        const sourceBalance = lastSourceEntry ? lastSourceEntry.solde : 0;
-        const newSourceBalance = sourceBalance - parsedMontant;
-
-        await tx.cashJournal.create({
-          data: {
-            libelle: `Transfert vers caisse ID ${parsedDestinationCashRegisterId}: ${libelle}`,
-            type: OperationType.DEPENSE,
-            montant: parsedMontant,
-            date_operation: parsedDateOperation,
-            solde: newSourceBalance,
-            cashRegisterId: parsedCashRegisterId,
-            isApportDeCaisse: false,
-            createdById,
-          },
-        });
-        await tx.cashRegister.update({
-          where: { id: parsedCashRegisterId },
-          data: { balance: newSourceBalance },
-        });
-
-        // Handle destination register
-        const lastDestinationEntry = await tx.cashJournal.findFirst({
-          where: { cashRegisterId: parsedDestinationCashRegisterId },
-          orderBy: { id: 'desc' },
-        });
-        const destinationBalance = lastDestinationEntry ? lastDestinationEntry.solde : 0;
-        const newDestinationBalance = destinationBalance + parsedMontant;
-
-        const newEntry = await tx.cashJournal.create({
-          data: {
-            libelle: `Transfert depuis caisse ID ${parsedCashRegisterId}: ${libelle}`,
-            type: OperationType.RECETTE,
-            montant: parsedMontant,
-            date_operation: parsedDateOperation,
-            solde: newDestinationBalance,
-            cashRegisterId: parsedDestinationCashRegisterId,
-            isApportDeCaisse: true,
-            createdById,
-          },
-        });
-        await tx.cashRegister.update({
-          where: { id: parsedDestinationCashRegisterId },
-          data: { balance: newDestinationBalance },
-        });
-
-        return newEntry;
-
-      } else if (type === OperationType.RECETTE || type === OperationType.DEPENSE) {
-        return recordCashMovement(tx, {
-          cashRegisterId: parsedCashRegisterId,
-          type,
-          montant: parsedMontant,
-          libelle,
-          date_operation: parsedDateOperation,
-          isApportDeCaisse: isApportDeCaisseFromFrontend,
-          createdById,
-          categorie: type === OperationType.DEPENSE ? (categorie as CategorieDepense) : null,
-        });
-      } else {
-        throw new Error('Invalid operation type.');
+        return transfererEntreCaisses(tx, { ...commun, sourceId: parsedCashRegisterId, destinationId: parseInt(destinationCashRegisterId) });
       }
+      return recordCashMovement(tx, {
+        ...commun,
+        cashRegisterId: parsedCashRegisterId,
+        type,
+        isApportDeCaisse: isApportDeCaisseFromFrontend,
+        categorie: type === OperationType.DEPENSE ? (categorie as CategorieDepense) : null,
+      });
     });
 
     return NextResponse.json(result, { status: 201 });
   } catch (error: Error | unknown) {
-    if (isSoldeInsuffisantError(error)) {
+    if (isErreurCaisse(error)) {
       return NextResponse.json({ error: (error as Error).message }, { status: 400 });
     }
     console.error(error);
