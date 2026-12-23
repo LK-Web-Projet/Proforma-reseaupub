@@ -26,6 +26,8 @@ import {
 
 const ligneCommandeSchema = z.object({
     produitFournisseurId: z.string().min(1),
+    // Nom écrit sur le bon (renommé à la main) ; absent ou vide : la désignation du produit du catalogue.
+    designation: z.string().trim().max(200).optional(),
     quantite: z.number().positive(),
     largeur: z.number().min(0).optional(),
     hauteur: z.number().min(0).optional(),
@@ -420,6 +422,7 @@ export async function PUT(
             totalHT += prixTotal;
             return {
                 produitFournisseurId: ligne.produitFournisseurId,
+                designationSaisie: ligne.designation || undefined,
                 quantite: ligne.quantite,
                 largeur: ligne.largeur,
                 hauteur: ligne.hauteur,
@@ -435,9 +438,9 @@ export async function PUT(
             select: { id: true, designation: true },
         });
         const produitsMap = new Map(produits.map((p) => [p.id, p.designation]));
-        const lignesFinales = lignesToCreate.map((l) => ({
+        const lignesFinales = lignesToCreate.map(({ designationSaisie, ...l }) => ({
             ...l,
-            designation: produitsMap.get(l.produitFournisseurId) || "Produit inconnu",
+            designation: designationSaisie || produitsMap.get(l.produitFournisseurId) || "Produit inconnu",
         }));
 
         // Lignes de budget de chaque produit (répartition saisie, sinon la ligne du bon).

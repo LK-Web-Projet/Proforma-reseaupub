@@ -26,6 +26,7 @@ import type { StatutCommandeFournisseur } from "@prisma/client";
 import { FactureStatusBadge } from "@/components/FactureStatusBadge";
 import { CommandeStatutControl } from "@/components/fournisseurs/CommandeStatutControl";
 import { EditCommandeFournisseurModal } from "@/components/fournisseurs/EditCommandeFournisseurModal";
+import { RenommerProduitsCommandeDialog } from "@/components/fournisseurs/RenommerProduitsCommandeDialog";
 import { resolveTypeFournisseur } from "@/lib/typeFournisseur";
 import { CommandeLiasseCard, type CommandeSuivi } from "@/components/fournisseurs/CommandeLiasseCard";
 import { NomCampagne } from "@/components/proforma/NomCampagne";
@@ -138,6 +139,7 @@ export default function CommandeDetailPage() {
     const [includeObjetPdf, setIncludeObjetPdf] = useState(true);
     const [isAdmin, setIsAdmin] = useState(false);
     const [isEditOpen, setIsEditOpen] = useState(false);
+    const [renommerOuvert, setRenommerOuvert] = useState(false);
     const params = useParams();
     const router = useRouter();
     const commandeId = params.commandeId as string;
@@ -464,6 +466,18 @@ export default function CommandeDetailPage() {
                         <span className="ml-auto text-sm font-normal text-gray-500">
                             {commande.lignes.length} article{commande.lignes.length > 1 ? "s" : ""}
                         </span>
+                        {commande.statut !== "ANNULEE" && commande.lignes.length > 0 && peut("fournisseurs.commandeModifier") && (
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setRenommerOuvert(true)}
+                                className="gap-1.5 font-normal text-gray-700"
+                                title="Changer le nom des produits écrit sur ce bon (quantités et prix inchangés)"
+                            >
+                                <Pencil className="h-3.5 w-3.5" />
+                                Renommer les produits
+                            </Button>
+                        )}
                     </CardTitle>
                 </CardHeader>
                 <CardContent className="p-0">
@@ -593,6 +607,14 @@ export default function CommandeDetailPage() {
                     </CardContent>
                 </Card>
             )}
+
+            <RenommerProduitsCommandeDialog
+                ouvert={renommerOuvert}
+                onOuvert={setRenommerOuvert}
+                commandeId={commande.id}
+                lignes={commande.lignes}
+                onEnregistre={fetchCommande}
+            />
 
             <EditCommandeFournisseurModal
                 commande={commande.statut === "BROUILLON" && isEditOpen ? commande : null}
