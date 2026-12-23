@@ -21,6 +21,26 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-23 — Construction sur le serveur en échec : fichier `package-lock.json` en retard
+
+**Demande / Contexte**
+La construction de l'image sur le serveur (pipeline de `main`) ne passait plus depuis l'application installable.
+
+**Cause**
+- Le projet s'installe avec `pnpm` en local, mais l'image du serveur (`infra/Dockerfile`) installe avec `npm ci`, qui lit `package-lock.json`.
+- La bibliothèque `web-push` (notifications sur l'appareil) avait été ajoutée avec `pnpm` : `pnpm-lock.yaml` était à jour, pas `package-lock.json`.
+- `npm ci` refuse alors d'installer : « Missing: web-push@3.6.7 from lock file ».
+
+**Modifications apportées**
+- `package-lock.json` mis à jour (`npm install --package-lock-only`) : ajout de `web-push`, `@types/web-push` et de leurs dépendances, rien d'autre ne change.
+
+**Vérifications**
+- `npm ci --dry-run` sur une copie : refus avec l'ancien fichier, accepté avec le nouveau.
+- Aucun import dont la casse diffère du nom de fichier (ce qui passe sous Windows et casse sous Linux).
+
+**Point d'attention**
+- À chaque bibliothèque ajoutée avec `pnpm add`, lancer aussi `npm install --package-lock-only` pour garder `package-lock.json` à jour.
+
 ## 2026-12-22 (suite 6) — Bon de commande : ajout rapide d'un produit ; nouvelle icône ; droit « Voir les montants des statistiques »
 
 **Demande / Contexte**
