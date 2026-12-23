@@ -21,6 +21,34 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-23 — Bon de commande : renommer les produits, même une fois validé
+
+**Demande / Contexte**
+Pouvoir changer au moins la désignation des produits d'un bon de commande, même quand il est déjà validé (avant, seul un brouillon pouvait être modifié).
+
+**Modifications apportées**
+- Pas de migration : chaque produit d'un bon garde déjà son propre nom (`LigneCommandeFournisseur.designation`), distinct du catalogue du prestataire.
+- Nouvelle route `app/api/fournisseurs/commandes/[commandeId]/designations/route.ts` (PATCH) :
+  - droit « Modifier un bon de commande » exigé ;
+  - accepté pour tout bon sauf annulé (brouillon, validé, livré, payé) ;
+  - ne change que le nom écrit sur le bon : quantités, prix, montants, budget et catalogue intacts ;
+  - refuse un nom vide, de plus de 200 caractères, ou un produit d'un autre bon.
+- `components/fournisseurs/RenommerProduitsCommandeDialog.tsx` (nouveau) : fenêtre avec un champ par produit, et le rappel du nom du catalogue quand il diffère.
+- Page du bon (`app/(main)/fournisseur/[id]/commandes/[commandeId]/page.tsx`) : bouton « Renommer les produits » dans l'encadré « Produits commandés ».
+- Brouillon (`EditCommandeFournisseurModal.tsx` + PUT de `app/api/fournisseurs/commandes/[commandeId]/route.ts`) :
+  - un champ « Nom sur le bon de commande » sous chaque produit ;
+  - le nom choisi est gardé à l'enregistrement (avant, il était remplacé par celui du catalogue) ;
+  - vide, ou produit changé : le nom du catalogue revient.
+- Le PDF et les courriels lisent déjà ce nom : ils suivent sans autre changement.
+
+**Erreurs rencontrées & solutions**
+- Aucune. Vérification des types, relecture automatique et 164 tests sur 164 passent.
+
+**À tester / points d'attention**
+- Dans l'application : renommer un produit d'un bon validé, puis télécharger le PDF pour voir le nouveau nom.
+- Dans un brouillon renommé, rouvrir « Modifier » et enregistrer : le nom doit rester.
+
+---
 ## 2026-12-23 — Construction sur le serveur en échec : fichier `package-lock.json` en retard
 
 **Demande / Contexte**

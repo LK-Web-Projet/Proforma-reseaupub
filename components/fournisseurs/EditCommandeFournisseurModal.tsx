@@ -64,6 +64,8 @@ export interface CommandeToEdit {
   appliquerAib: boolean;
   fournisseur: { id: string; entreprise: string };
   lignes: {
+    /** Nom écrit sur le bon (peut différer du produit du catalogue s’il a été renommé). */
+    designation?: string;
     quantite: number;
     largeur: number | null;
     hauteur: number | null;
@@ -114,7 +116,7 @@ export function EditCommandeFournisseurModal({ commande, onClose, onSuccess }: E
     setLignes(
       commande.lignes.map((l) => ({
         produitFournisseurId: l.produitFournisseur.id,
-        designation: l.produitFournisseur.designation,
+        designation: l.designation || l.produitFournisseur.designation,
         quantite: l.quantite,
         largeur: l.largeur ?? undefined,
         hauteur: l.hauteur ?? undefined,
@@ -171,6 +173,8 @@ export function EditCommandeFournisseurModal({ commande, onClose, onSuccess }: E
           ligne.prixUnitaire = Number(prod.prixUnitaire);
           ligne.typeUnite = prod.typeUnite;
         }
+      } else if (field === 'designation') {
+        ligne.designation = value;
       } else if (field === 'quantite' || field === 'largeur' || field === 'hauteur' || field === 'prixUnitaire') {
         (ligne[field] as number | undefined) = value === '' ? undefined : Number(value);
       }
@@ -225,6 +229,7 @@ export function EditCommandeFournisseurModal({ commande, onClose, onSuccess }: E
         dateCommande: new Date(dateCommande).toISOString(),
         lignes: lignesValides.map((l) => ({
           produitFournisseurId: l.produitFournisseurId,
+          designation: l.designation || undefined,
           quantite: Number(l.quantite),
           largeur: l.largeur ? Number(l.largeur) : undefined,
           hauteur: l.hauteur ? Number(l.hauteur) : undefined,
@@ -358,6 +363,17 @@ export function EditCommandeFournisseurModal({ commande, onClose, onSuccess }: E
                               designation={ligne.designation}
                               onChoix={(val) => updateLigne(index, 'produitFournisseurId', val)}
                               onProduitCree={(p) => produitCree(p, index)}
+                            />
+                          )}
+                          {ligne.produitFournisseurId && (
+                            <Input
+                              className="mt-1 h-8 text-xs"
+                              aria-label="Nom écrit sur le bon de commande"
+                              title="Nom écrit sur le bon de commande (le catalogue du prestataire ne change pas)"
+                              placeholder="Nom sur le bon de commande"
+                              maxLength={200}
+                              value={ligne.designation}
+                              onChange={(e) => updateLigne(index, 'designation', e.target.value)}
                             />
                           )}
                         </TableCell>
