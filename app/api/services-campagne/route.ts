@@ -8,7 +8,7 @@ import { synchroniserServicesCampagne } from "@/lib/servicesCampagneServeur";
  * source), relue chez CampTrack si elle date de plus de 10 minutes (CampTrack injoignable : la copie
  * sert telle quelle). Ouverte à tout compte connecté : la fenêtre de validation d'une proforma en a
  * besoin. `?actifs=1` : seulement ceux qui existent encore dans CampTrack. Chaque service porte le
- * nombre de proformas qui l'utilisent.
+ * nombre de proformas qui l'utilisent, et les produits actifs qui lui sont reliés (page Produits).
  */
 export async function GET(request: Request) {
   const acces = await getAllowedPages();
@@ -20,7 +20,10 @@ export async function GET(request: Request) {
     const services = await prisma.serviceCampagne.findMany({
       where: actifsSeulement ? { actif: true } : undefined,
       orderBy: { nom: "asc" },
-      include: { _count: { select: { proformas: true } } },
+      include: {
+        _count: { select: { proformas: true } },
+        produits: { where: { actif: true }, select: { id: true, nom: true }, orderBy: { nom: "asc" } },
+      },
     });
     return NextResponse.json(services.map(({ _count, ...s }) => ({ ...s, nbProformas: _count.proformas })));
   } catch (error) {

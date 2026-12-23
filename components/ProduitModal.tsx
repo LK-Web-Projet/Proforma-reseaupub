@@ -15,6 +15,9 @@ import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { toast } from 'sonner';
 import type { Produit } from './ProduitCombobox';
+import { ChoixServiceProduit } from '@/components/produits/ChoixServiceProduit';
+import { chargerServicesCampagne } from '@/components/proforma/CampagneProformaDialog';
+import type { ServiceCampagneOption } from '@/lib/campagneProforma';
 
 interface ProduitModalProps {
   isOpen: boolean;
@@ -27,6 +30,8 @@ export function ProduitModal({ isOpen, onClose, onSuccess, initialData }: Produi
   const [nom, setNom] = useState('');
   const [prixUnitaire, setPrixUnitaire] = useState('');
   const [actif, setActif] = useState(true);
+  const [serviceId, setServiceId] = useState<string | null>(null);
+  const [services, setServices] = useState<ServiceCampagneOption[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
@@ -34,6 +39,8 @@ export function ProduitModal({ isOpen, onClose, onSuccess, initialData }: Produi
     setNom(initialData?.nom ?? '');
     setPrixUnitaire(initialData ? String(initialData.prixUnitaire) : '');
     setActif(initialData?.actif ?? true);
+    setServiceId(initialData?.serviceCampagneId ?? null);
+    chargerServicesCampagne().then(setServices);
   }, [isOpen, initialData]);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -49,6 +56,7 @@ export function ProduitModal({ isOpen, onClose, onSuccess, initialData }: Produi
         body: JSON.stringify({
           nom,
           prixUnitaire: Number(prixUnitaire),
+          serviceCampagneId: serviceId,
           ...(initialData ? { actif } : {}),
         }),
       });
@@ -91,6 +99,13 @@ export function ProduitModal({ isOpen, onClose, onSuccess, initialData }: Produi
               onChange={(e) => setPrixUnitaire(e.target.value)}
               required
             />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="serviceCampagne">Service Camptrack</Label>
+            <ChoixServiceProduit id="serviceCampagne" services={services} valeur={serviceId} onChange={setServiceId} className="h-9" />
+            <p className="text-xs text-muted-foreground">
+              À la validation d&apos;une proforma, ce produit donnera une campagne de ce service dans Camptrack. « Aucun service » : pas de campagne (impression, création…).
+            </p>
           </div>
           {initialData && (
             <div className="flex items-center justify-between">

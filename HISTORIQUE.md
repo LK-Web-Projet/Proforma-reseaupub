@@ -21,6 +21,62 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-23 — Produits reliés aux services Camptrack (étape 1 du plan des campagnes)
+
+**Demande / Contexte**
+Première étape de `docs/plan-campagnes-camptrack.md`. Décision : une campagne par service. Chaque produit est relié une fois pour toutes à un service Camptrack (ex. « Tuktuk publicitaire » → « Tricycle publicitaire »). Ce lien servira à créer les campagnes à la validation des proformas.
+
+**Modifications apportées**
+- Migration `prisma/migrations/20261227100000_produits_services_campagne` (à appliquer) :
+  - colonne `serviceCampagneId` facultative sur `Produit`, liée à `ServiceCampagne` ;
+  - si le service disparaît, le lien est vidé.
+- `prisma/schema.prisma` : relation `Produit.serviceCampagne` / `ServiceCampagne.produits`.
+- `lib/produitServiceCampagne.ts` (nouveau) : vérification du service choisi. Un service retiré de Camptrack n'est plus accepté, sauf s'il est déjà celui du produit.
+- `app/api/produits/route.ts` et `app/api/produits/[id]/route.ts` :
+  - le service est accepté à la création et à la modification (null = retirer le lien) ;
+  - il est renvoyé avec chaque produit ;
+  - le droit reste « Créer » / « Modifier un produit ».
+- `components/produits/ChoixServiceProduit.tsx` (nouveau) : liste des services, avec « Aucun service ».
+- Page Produits :
+  - nouvelle colonne « Service Camptrack », réglable directement dans la liste et enregistrée tout de suite ;
+  - filtre « Sans service » avec le nombre de produits actifs non reliés ;
+  - la recherche porte aussi sur le nom du service.
+- Fenêtre d'un produit (`components/ProduitModal.tsx`, aussi ouverte depuis une proforma) : champ « Service Camptrack ».
+- Paramètres → Services de campagne : colonne « Produits reliés » (route `app/api/services-campagne` enrichie).
+
+**Erreurs rencontrées & solutions**
+- Aucune. Vérification des types, relecture automatique et 164 tests sur 164 passent.
+- Pas d'essai dans le navigateur : la base de test ne répondait pas (réseau).
+
+**À tester / points d'attention**
+- Appliquer la migration, puis relier les produits existants sur la page Produits (filtre « Sans service »).
+- Rien ne crée encore de campagne : c'est l'objet des étapes suivantes du plan.
+
+---
+## 2026-12-23 — Plan : une proforma validée crée ses campagnes dans Camptrack
+
+**Demande / Contexte**
+Réfléchir à la création automatique des campagnes Camptrack à la validation d'une proforma : produits reliés aux services, quantité, nombre de prestataires, durée, date ou « à planifier », clients venant de Proforma.
+
+**Modifications apportées**
+- `docs/plan-campagnes-camptrack.md` (nouveau) contient :
+  - ce qui existe déjà des deux côtés et ce qui manque ;
+  - le fonctionnement proposé ;
+  - les étapes et la répartition Proforma / Camptrack ;
+  - les questions à trancher.
+- Aucun code modifié, ni dans Proforma ni dans Camptrack.
+
+**Erreurs rencontrées & solutions**
+- La base de test ne répondait pas (réseau) : pas de comptage des produits et durées réellement saisis. Le plan s'appuie sur le code seul.
+
+**À tester / points d'attention**
+- Points bloquants relevés dans Camptrack :
+  - dates, lieu et gestionnaire obligatoires pour toute campagne ;
+  - pas de champ durée ;
+  - aucune entrée pour créer une campagne depuis une autre application.
+- Côté Proforma, un produit n'a aucun lien avec un service aujourd'hui.
+
+---
 ## 2026-12-23 — Bon de commande : renommer les produits, même une fois validé
 
 **Demande / Contexte**

@@ -446,11 +446,18 @@ enum TypeClient {
 }
 
 model Produit {
-  id              String           @id @default(uuid())
-  nom             String           @unique
-  prixUnitaire    Decimal
-  actif           Boolean          @default(true)
-  produitsFacture InvoiceProduit[]
+  id                String           @id @default(uuid())
+  nom               String           @unique
+  prixUnitaire      Decimal
+  actif             Boolean          @default(true)
+  // Service CampTrack de ce produit (« Tuktuk publicitaire » → « Tricycle publicitaire ») : à la
+  // validation d'une proforma, ses produits reliés donnent une campagne par service
+  // (docs/plan-campagnes-camptrack.md). Null : produit sans campagne (impression, création…).
+  serviceCampagneId String?
+  serviceCampagne   ServiceCampagne? @relation(fields: [serviceCampagneId], references: [id], onDelete: SetNull)
+  produitsFacture   InvoiceProduit[]
+
+  @@index([serviceCampagneId])
 }
 
 model Invoice {
@@ -633,6 +640,7 @@ model ServiceCampagne {
   createdAt     DateTime                 @default(now())
   updatedAt     DateTime                 @updatedAt
   proformas     InvoiceServiceCampagne[]
+  produits      Produit[]
 }
 
 // Services d'une campagne (proforma) : un par défaut, plusieurs possibles.

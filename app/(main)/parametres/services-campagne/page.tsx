@@ -19,6 +19,8 @@ interface Service {
   actif: boolean;
   synchroniseLe: string;
   nbProformas: number;
+  /** Produits actifs reliés à ce service (page Produits). */
+  produits?: { id: string; nom: string }[];
 }
 
 /**
@@ -111,13 +113,14 @@ export default function ServicesCampagnePage() {
             <TableHeader>
               <TableRow>
                 <TableHead>Service</TableHead>
+                <TableHead title="Produits reliés à ce service sur la page Produits">Produits reliés</TableHead>
                 <TableHead className="w-28 text-right">Proformas</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {services?.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={2} className="py-8 text-center text-sm text-muted-foreground">
+                  <TableCell colSpan={3} className="py-8 text-center text-sm text-muted-foreground">
                     Aucun service reçu de CampTrack pour le moment. Vérifiez que CampTrack répond
                     {peutMettreAJour ? ', puis cliquez sur « Mettre à jour depuis CampTrack ».' : ', ou demandez à un administrateur.'}
                   </TableCell>
@@ -133,6 +136,13 @@ export default function ServicesCampagnePage() {
                       </Badge>
                     )}
                     {s.description && <span className="block text-xs text-muted-foreground">{s.description}</span>}
+                  </TableCell>
+                  <TableCell className="text-sm">
+                    {s.produits && s.produits.length > 0 ? (
+                      s.produits.map((p) => p.nom).join(", ")
+                    ) : (
+                      <span className="text-muted-foreground">Aucun</span>
+                    )}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{s.nbProformas}</TableCell>
                 </TableRow>
