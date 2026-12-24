@@ -21,6 +21,26 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-24 — Remise : un prix plus bas que le catalogue n'est plus une remise par défaut
+
+**Demande / Contexte**
+Une proforma faite pour une période plus courte (prix divisé en conséquence) était traitée comme une remise : motif demandé, accord d'un responsable. La remise ne doit venir que du bouton « Remise ». Même cause pour le message « Indiquez le motif de la remise » à la validation depuis la fiche en mode modification. Depuis la liste, la validation ne change pas le contenu, donc la remise n'est pas recalculée.
+
+**Modifications apportées**
+- Le réglage « Compter les prix baissés sous le catalogue » est désactivé par défaut :
+  - `lib/remiseProforma.ts` (`REGLES_REMISE_DEFAUT`), `lib/remiseProformaServeur.ts`, `lib/entreprise.ts` ;
+  - écran Paramètres → Rôles → Remises (texte d'aide complété) ;
+  - schéma : `@default(false)`.
+- Migration `20261229100000_remise_prix_baisses_defaut` : change seulement la valeur par défaut des nouvelles lignes, **à appliquer par l'utilisateur**.
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Le réglage déjà enregistré dans chaque base n'est pas modifié : le **décocher** dans Paramètres → Rôles → Remises, en test et en production.
+- Ensuite, refaire une proforma à prix réduit pour une période plus courte, la valider depuis la fiche en modification : plus de motif de remise demandé.
+
+---
 ## 2026-12-24 — Campagnes depuis Proforma : étape 4, la validation crée les campagnes dans Camptrack
 
 **Demande / Contexte**

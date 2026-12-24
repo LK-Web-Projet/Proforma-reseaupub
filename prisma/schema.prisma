@@ -105,10 +105,11 @@ model EntrepriseConfig {
   delaiRelanceFactureClient Int          @default(30)
   // Remise encadrée des proformas : au-dessus du seuil (%), motif + accord d'un responsable ; au-dessus
   // du plafond (%, vide = aucun), refusée — sauf droit « hors limite ». Les prix baissés sous le
-  // catalogue comptent comme une remise si remiseCompterBaissePrix.
+  // catalogue comptent comme une remise si remiseCompterBaissePrix (désactivé par défaut depuis le
+  // 24/12/2026 : un prix divisé pour une période plus courte n'est pas une remise ; seul le bouton compte).
   remiseSeuilAccord         Decimal      @default(10) @db.Decimal(5, 2)
   remisePlafond             Decimal?     @default(30) @db.Decimal(5, 2)
-  remiseCompterBaissePrix   Boolean      @default(true)
+  remiseCompterBaissePrix   Boolean      @default(false)
   // Suivi commercial (lib/crmEtapes.ts) : un client passe « Fidélisé » à partir de ce nombre de
   // proformas validées ; une proforma envoyée sans réponse depuis ce nombre de jours est à relancer.
   seuilFidelisation         Int          @default(3)

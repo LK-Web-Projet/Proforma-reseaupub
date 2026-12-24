@@ -31,7 +31,7 @@ export async function lireReglesRemise(): Promise<ReglesRemise> {
   return {
     seuil: Number(c.remiseSeuilAccord ?? 10),
     plafond: c.remisePlafond === null || c.remisePlafond === undefined ? null : Number(c.remisePlafond),
-    compterBaissePrix: c.remiseCompterBaissePrix ?? true,
+    compterBaissePrix: c.remiseCompterBaissePrix ?? false,
   };
 }
 

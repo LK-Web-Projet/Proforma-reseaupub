@@ -19,7 +19,9 @@ export interface ReglesRemise {
   compterBaissePrix: boolean;
 }
 
-export const REGLES_REMISE_DEFAUT: ReglesRemise = { seuil: 10, plafond: 30, compterBaissePrix: true };
+// Prix baissés non comptés par défaut : seule la remise du bouton « Remise » compte (un prix divisé
+// pour une période plus courte n'est pas une remise). Le réglage peut les réactiver.
+export const REGLES_REMISE_DEFAUT: ReglesRemise = { seuil: 10, plafond: 30, compterBaissePrix: false };
 export const MOTIF_REMISE_MIN = 3;
 
 export const ACCORDS_REMISE: Record<AccordRemise, { label: string; couleur: string }> = {
