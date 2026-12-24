@@ -105,10 +105,11 @@ model EntrepriseConfig {
   delaiRelanceFactureClient Int          @default(30)
   // Remise encadrée des proformas : au-dessus du seuil (%), motif + accord d'un responsable ; au-dessus
   // du plafond (%, vide = aucun), refusée — sauf droit « hors limite ». Les prix baissés sous le
-  // catalogue comptent comme une remise si remiseCompterBaissePrix.
+  // catalogue comptent comme une remise si remiseCompterBaissePrix (désactivé par défaut depuis le
+  // 24/12/2026 : un prix divisé pour une période plus courte n'est pas une remise ; seul le bouton compte).
   remiseSeuilAccord         Decimal      @default(10) @db.Decimal(5, 2)
   remisePlafond             Decimal?     @default(30) @db.Decimal(5, 2)
-  remiseCompterBaissePrix   Boolean      @default(true)
+  remiseCompterBaissePrix   Boolean      @default(false)
   // Suivi commercial (lib/crmEtapes.ts) : un client passe « Fidélisé » à partir de ce nombre de
   // proformas validées ; une proforma envoyée sans réponse depuis ce nombre de jours est à relancer.
   seuilFidelisation         Int          @default(3)
@@ -446,11 +447,18 @@ enum TypeClient {
 }
 
 model Produit {
-  id              String           @id @default(uuid())
-  nom             String           @unique
-  prixUnitaire    Decimal
-  actif           Boolean          @default(true)
-  produitsFacture InvoiceProduit[]
+  id                String           @id @default(uuid())
+  nom               String           @unique
+  prixUnitaire      Decimal
+  actif             Boolean          @default(true)
+  // Service CampTrack de ce produit (« Tuktuk publicitaire » → « Tricycle publicitaire ») : à la
+  // validation d'une proforma, ses produits reliés donnent une campagne par service
+  // (docs/plan-campagnes-camptrack.md). Null : produit sans campagne (impression, création…).
+  serviceCampagneId String?
+  serviceCampagne   ServiceCampagne? @relation(fields: [serviceCampagneId], references: [id], onDelete: SetNull)
+  produitsFacture   InvoiceProduit[]
+
+  @@index([serviceCampagneId])
 }
 
 model Invoice {
@@ -511,6 +519,8 @@ model Invoice {
   // avant le 2026-12-07 : il s'ajoute depuis la fiche, ou à la création d'un budget de campagne.
   nomCampagne                String?
   servicesCampagne           InvoiceServiceCampagne[]
+  // Campagnes envoyées à CampTrack (une par service et par durée), avec l’état de leur envoi.
+  envoisCamptrack            EnvoiCampagneCamptrack[]
   createdById                String?
   bonCommande                BonCommande?
   factureNormaliser          FactureNormaliser?
@@ -630,9 +640,70 @@ model ServiceCampagne {
   actif         Boolean                  @default(true)
   // Dernière mise à jour depuis CampTrack (la liste est relue quand elle date de plus de 10 minutes).
   synchroniseLe DateTime                 @default(now())
+  // Nombre de prestataires proposé à la validation : vrai = un par unité (tuktuk, tricycle…),
+  // faux = nombre à part (flyers : 1 000 flyers, 2 personnes). Réglage de Proforma : la mise à jour
+  // depuis CampTrack ne le touche jamais.
+  prestatairesParUnite Boolean           @default(true)
   createdAt     DateTime                 @default(now())
   updatedAt     DateTime                 @updatedAt
   proformas     InvoiceServiceCampagne[]
+  produits      Produit[]
+  envoisCamptrack EnvoiCampagneCamptrack[]
+}
+
+// Campagne à créer dans CampTrack pour une proforma validée (docs/plan-campagnes-camptrack.md) :
+// une fiche par service et par durée. Elle garde ce qui est envoyé et l’état de l’envoi. La clé est
+// la même à chaque reprise : CampTrack ne crée jamais deux campagnes pour elle. Un envoi qui échoue
+// (CampTrack injoignable) est refait par le planificateur ; un refus (données) attend « Renvoyer ».
+model EnvoiCampagneCamptrack {
+  id             String                @id @default(uuid())
+  invoiceId      String
+  invoice        Invoice               @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  cle            String                @unique
+  serviceId      String
+  service        ServiceCampagne       @relation(fields: [serviceId], references: [id])
+  nomCampagne    String
+  quantite       Int?
+  nbPrestataires Int?
+  typeCampagne   TypeCampagneCamptrack
+  dureeValeur    Int?
+  dureeUnite     UniteDureeCampagne?
+  // Facultatives : sans début, la campagne attend « à planifier » dans CampTrack.
+  dateDebut      DateTime?
+  dateFin        DateTime?
+  etat           EtatEnvoiCamptrack    @default(A_ENVOYER)
+  // Réponse de CampTrack : CREEE, A_PLANIFIER, MISE_A_JOUR, INCHANGEE, NON_APPLIQUEE.
+  resultat       String?
+  campagneId     String?
+  campagneNumero String?
+  erreur         String?
+  tentatives     Int                   @default(0)
+  dernierEssaiLe DateTime?
+  envoyeLe       DateTime?
+  creeParNom     String?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  @@index([invoiceId])
+  @@index([etat])
+}
+
+enum TypeCampagneCamptrack {
+  MASSE
+  PROXIMITE
+}
+
+// JOUR : nombre de jours de déploiement, pas forcément à la suite (aucune fin calculée).
+enum UniteDureeCampagne {
+  JOUR
+  SEMAINE
+  MOIS
+}
+
+enum EtatEnvoiCamptrack {
+  A_ENVOYER
+  ENVOYEE
+  ERREUR
 }
 
 // Services d'une campagne (proforma) : un par défaut, plusieurs possibles.

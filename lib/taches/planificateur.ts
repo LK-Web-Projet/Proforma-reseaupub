@@ -7,6 +7,7 @@ import { notifierRelancesProforma } from "@/lib/relanceProformaServeur";
 import { notifierEcheancesEnRetard } from "@/lib/echeancierServeur";
 import { notifierRappelsSaisie } from "@/lib/budgetCollectifServeur";
 import { creerRelancesDevis, envoyerRappelsActivites, envoyerResumesMatin } from "@/lib/crmTachesServeur";
+import { reprendreEnvoisEnAttente } from "@/lib/campagnesCamptrackServeur";
 
 /**
  * Minuterie interne : l'application déclenche elle-même ses tâches à heure fixe, sans crontab.
@@ -141,6 +142,16 @@ async function tick() {
     if (n > 0) console.log(`[planificateur] ${n} rappel(s) d'activité envoyé(s)`);
   } catch (error) {
     console.error("[planificateur] rappels d'activité :", error);
+  }
+  // Campagnes restées « à envoyer » à CampTrack (injoignable au moment de la validation) : refaites à
+  // chaque passage. Sans risque de doublon : CampTrack ne crée jamais deux fois la même clé.
+  try {
+    const bilan = await reprendreEnvoisEnAttente();
+    if (bilan.envoyees + bilan.enAttente + bilan.refusees > 0) {
+      console.log(`[planificateur] campagnes CampTrack : ${bilan.envoyees} envoyée(s), ${bilan.enAttente} toujours en attente, ${bilan.refusees} refusée(s)`);
+    }
+  } catch (error) {
+    console.error("[planificateur] campagnes CampTrack :", error);
   }
   for (const tache of TACHES) {
     const cle = cleSiDue(tache);

@@ -21,6 +21,178 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-24 — Scan des factures : la lecture des PDF échouait en production (Node 20)
+
+**Demande / Contexte**
+En production, la même facture qui se lit bien en local donnait toujours « Lecture automatique impossible (scan, photo ou autre document) ».
+
+**Cause**
+Le serveur de production tourne sous Node 20 (`infra/Dockerfile` : `node:20-alpine`), les postes sous Node 24. `unpdf` 3.1.0 (et toutes les versions depuis 1.9) utilise `Iterator`, qui n'existe qu'à partir de Node 22. Sous Node 20, le lecteur plantait (« Iterator is not defined »). L'erreur était avalée sans trace, donc la facture passait pour un scan illisible. Vérifié avec la même facture :
+- Node 24 : lue ;
+- Node 20 : échec.
+
+**Modifications apportées**
+- `unpdf` figé en **1.8.1** (version exacte) dans `package.json`, `package-lock.json` (utilisé par `npm ci` sur le serveur) et `pnpm-lock.yaml`. C'est la dernière version qui lit les PDF sous Node 20, vérifiée sous Node 20 et Node 24 avec la même facture. Même usage dans le code (`getDocumentProxy`, `extractText`).
+- `lib/factureNormaliseeServeur.ts` : une erreur du lecteur PDF est désormais écrite dans les journaux du serveur (`[lecture PDF] échec du lecteur`).
+
+**Erreurs rencontrées & solutions**
+- `pnpm add --save-exact` avait laissé `^1.8.1`, et le fichier de npm avait pris la 1.9.1, qui ne marche pas sous Node 20 → version écrite exacte (`"1.8.1"`) et fichiers de verrouillage refaits.
+
+**À tester / points d'attention**
+- Après déploiement, refaire le scan d'une facture en production. En cas d'échec, chercher `[lecture PDF]` dans les journaux du conteneur.
+- `unpdf` 1.8.1 annonce « Node 22 ou plus » : `npm ci` affiche seulement un avertissement, sans bloquer.
+- À prévoir avec le DevOps : passer `infra/Dockerfile` à Node 22 (Node 20 n'est plus maintenu depuis avril 2026). On pourra alors remettre `unpdf` à jour.
+
+---
+## 2026-12-24 — Remise : un prix plus bas que le catalogue n'est plus une remise par défaut
+
+**Demande / Contexte**
+Une proforma faite pour une période plus courte (prix divisé en conséquence) était traitée comme une remise : motif demandé, accord d'un responsable. La remise ne doit venir que du bouton « Remise ». Même cause pour le message « Indiquez le motif de la remise » à la validation depuis la fiche en mode modification. Depuis la liste, la validation ne change pas le contenu, donc la remise n'est pas recalculée.
+
+**Modifications apportées**
+- Le réglage « Compter les prix baissés sous le catalogue » est désactivé par défaut :
+  - `lib/remiseProforma.ts` (`REGLES_REMISE_DEFAUT`), `lib/remiseProformaServeur.ts`, `lib/entreprise.ts` ;
+  - écran Paramètres → Rôles → Remises (texte d'aide complété) ;
+  - schéma : `@default(false)`.
+- Migration `20261229100000_remise_prix_baisses_defaut` : change seulement la valeur par défaut des nouvelles lignes, **à appliquer par l'utilisateur**.
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Le réglage déjà enregistré dans chaque base n'est pas modifié : le **décocher** dans Paramètres → Rôles → Remises, en test et en production.
+- Ensuite, refaire une proforma à prix réduit pour une période plus courte, la valider depuis la fiche en modification : plus de motif de remise demandé.
+
+---
+## 2026-12-24 — Campagnes depuis Proforma : étape 4, la validation crée les campagnes dans Camptrack
+
+**Demande / Contexte**
+Suite du plan `docs/plan-campagnes-camptrack.md` : à la validation d'une proforma, créer ses campagnes dans Camptrack (une par service et par durée), sans ressaisie. Pour les proformas déjà validées : « Créer dans CampTrack » et « Joindre une campagne existante ».
+
+**Modifications apportées**
+- Base (migration `20261228100000_envois_campagnes_camptrack`, ajouts seulement, **à appliquer par l'utilisateur**) :
+  - réglage `prestatairesParUnite` sur chaque service (vrai par défaut) ;
+  - table `EnvoiCampagneCamptrack` : une fiche par campagne envoyée (valeurs envoyées, état, réponse de Camptrack, essais).
+- Règles sans base : `lib/campagnesCamptrack.ts` (regroupement par service et par durée, nom « Nom (Service) » avec la durée si le service revient, fin calculée pour semaines et mois, refus). Testées dans `tests/campagnesCamptrack.test.ts` (14 tests).
+- Envoi : `lib/campagnesCamptrackServeur.ts` et `lib/camptrackClient.ts`.
+  - La validation (`app/api/factures/[id]/route.ts`) enregistre les fiches dans la même transaction, puis les envoie. La proforma reste validée si Camptrack ne répond pas.
+  - Camptrack injoignable, en panne ou clé refusée : la fiche reste « à envoyer ». Le planificateur la renvoie à chaque passage pendant une heure, puis une fois par heure.
+  - Refus de Camptrack (données) : la fiche passe « refusée » et attend « Renvoyer ».
+  - Clé `proforma:service:durée` : jamais deux campagnes pour la même clé, même en cas de double envoi.
+- Fenêtre de validation (`CampagneProformaDialog`) : interrupteur « Créer les campagnes dans CampTrack » (activé par défaut).
+  - Une carte par campagne : service, durée, quantité, prestataires, type (obligatoire), début et fin facultatifs. Elle dit si la campagne sera datée ou ira « À planifier ».
+  - Le premier type choisi remplit les autres.
+  - Les prestataires suivent la quantité pour les services « 1 par unité ».
+  - Interrupteur coupé : on choisit les services comme avant.
+- Fiche de la proforma : le bloc « Campagnes liées » devient « Campagnes CampTrack » (`components/proforma/CampagnesCamptrackCard.tsx`).
+  - Il montre les campagnes vues dans Camptrack, « à planifier » comprises, et les envois en attente ou refusés avec « Renvoyer ».
+  - Pour une proforma validée : « Créer dans CampTrack » et « Joindre une campagne existante ». La recherche se fait par client, ou par numéro ou nom de campagne.
+  - Nouvelles entrées : `app/api/factures/[id]/camptrack` (lecture, création), `…/renvoyer` et `…/joindre`.
+  - Droits : comme le nom de campagne, « Valider » ou « Modifier le contenu », et la proforma doit être dans la portée.
+- Paramètres → Services de campagne : colonne « Prestataires » avec un interrupteur « 1 par unité » / « Nombre à part » (`PATCH /api/services-campagne`).
+- Historique de la proforma : nouvelle action « Campagnes CampTrack » (campagnes à créer, campagne jointe).
+- Camptrack (même branche `feature/campagnes-depuis-proforma`) : recherche de campagnes par numéro ou nom, pour « Joindre ».
+
+**Erreurs rencontrées & solutions**
+- Le garde-fou `tests/droitsRoutes.test.ts` ne voyait pas le contrôle des droits fait dans une fonction commune → chaque route appelle maintenant `getDroits()` elle-même, puis la fonction commune vérifie le droit et la portée.
+
+**À tester / points d'attention**
+- Migrations à appliquer : Proforma (`20261227100000_produits_services_campagne` et `20261228100000_envois_campagnes_camptrack`) et Camptrack (`20261224100757_campagnes_depuis_proforma`).
+- La clé de Proforma dans Camptrack doit avoir `campagnes.ecriture` et `campagnes.modification` (si c'est une clé créée dans l'administration de Camptrack).
+- Le renvoi automatique ne tourne que là où le planificateur est allumé (`SCHEDULER_ENABLED=true`). Ailleurs, utiliser « Renvoyer ».
+- À essayer sur les bases de test :
+  - validation avec et sans date, et avec une durée en jours ;
+  - Camptrack arrêté pendant la validation, puis « Renvoyer » ;
+  - « Créer dans CampTrack » deux fois (mise à jour, pas de doublon) ;
+  - « Joindre ».
+- Pas encore fait (étape 5) : une proforma modifiée ou annulée après coup ne met pas encore à jour ni n'annule ses campagnes.
+
+---
+## 2026-12-24 — Campagnes depuis Proforma : étapes 2 et 3 faites dans Camptrack
+
+**Demande / Contexte**
+Côté Camptrack, faire tout ce qu'il faut (API et écrans) pour recevoir les campagnes des proformas validées, sur une nouvelle branche partant de `fix/review_code`.
+
+**Modifications apportées**
+- Aucune dans le code de Proforma. Le plan `docs/plan-campagnes-camptrack.md` marque les étapes 2 et 3 comme faites.
+- Dans Camptrack, branche `feature/campagnes-depuis-proforma` (détail dans son `HISTORIQUE.md` et dans `docs/INTEGRATION_CAMPAGNES_PROFORMA.md`) :
+  - clients reliés à Proforma ;
+  - liste « À planifier » et bouton « Planifier » ;
+  - gestionnaire facultatif ;
+  - durée prévue ;
+  - lieu « À définir » ;
+  - entrées pour Proforma : envoyer, annuler, lister, joindre une campagne existante.
+
+**Erreurs rencontrées & solutions**
+- Voir l'historique de Camptrack.
+
+**À tester / points d'attention**
+- L'étape 4 (Proforma envoie les campagnes à la validation) s'appuiera sur le contrat décrit dans Camptrack.
+
+---
+## 2026-12-23 — Produits reliés aux services Camptrack (étape 1 du plan des campagnes)
+
+**Demande / Contexte**
+Première étape de `docs/plan-campagnes-camptrack.md`. Décision : une campagne par service. Chaque produit est relié une fois pour toutes à un service Camptrack (ex. « Tuktuk publicitaire » → « Tricycle publicitaire »). Ce lien servira à créer les campagnes à la validation des proformas.
+
+**Modifications apportées**
+- Migration `prisma/migrations/20261227100000_produits_services_campagne` (à appliquer) :
+  - colonne `serviceCampagneId` facultative sur `Produit`, liée à `ServiceCampagne` ;
+  - si le service disparaît, le lien est vidé.
+- `prisma/schema.prisma` : relation `Produit.serviceCampagne` / `ServiceCampagne.produits`.
+- `lib/produitServiceCampagne.ts` (nouveau) : vérification du service choisi. Un service retiré de Camptrack n'est plus accepté, sauf s'il est déjà celui du produit.
+- `app/api/produits/route.ts` et `app/api/produits/[id]/route.ts` :
+  - le service est accepté à la création et à la modification (null = retirer le lien) ;
+  - il est renvoyé avec chaque produit ;
+  - le droit reste « Créer » / « Modifier un produit ».
+- `components/produits/ChoixServiceProduit.tsx` (nouveau) : liste des services, avec « Aucun service ».
+- Page Produits :
+  - nouvelle colonne « Service Camptrack », réglable directement dans la liste et enregistrée tout de suite ;
+  - filtre « Sans service » avec le nombre de produits actifs non reliés ;
+  - la recherche porte aussi sur le nom du service.
+- Fenêtre d'un produit (`components/ProduitModal.tsx`, aussi ouverte depuis une proforma) : champ « Service Camptrack ».
+- Paramètres → Services de campagne : colonne « Produits reliés » (route `app/api/services-campagne` enrichie).
+
+**Erreurs rencontrées & solutions**
+- Aucune. Vérification des types, relecture automatique et 164 tests sur 164 passent.
+- Pas d'essai dans le navigateur : la base de test ne répondait pas (réseau).
+
+**À tester / points d'attention**
+- Décidé ensuite (plan mis à jour) :
+  - une durée en jours = nombre de jours de déploiement, pas forcément à la suite (5 jours sur 1 mois) : gardée sur la campagne, sans calcul de date de fin ; semaines et mois donnent une date de fin calculée ;
+  - réglage par service « 1 prestataire par unité » ou « nombre à part » (flyers), toujours modifiable ;
+  - type demandé à la validation ;
+  - une campagne par service et par durée ;
+  - sur les proformas déjà validées : « Créer dans Camptrack » ou « Joindre à une campagne existante ».
+- Décidé aussi : le lieu (« À définir » par défaut) et le gestionnaire d'une campagne venue de Proforma sont choisis dans Camptrack après la création. Dans Camptrack, le gestionnaire devra devenir facultatif : il est aujourd'hui obligatoire, mais utilisé à 7 endroits seulement.
+- Appliquer la migration, puis relier les produits existants sur la page Produits (filtre « Sans service »).
+- Rien ne crée encore de campagne : c'est l'objet des étapes suivantes du plan.
+
+---
+## 2026-12-23 — Plan : une proforma validée crée ses campagnes dans Camptrack
+
+**Demande / Contexte**
+Réfléchir à la création automatique des campagnes Camptrack à la validation d'une proforma : produits reliés aux services, quantité, nombre de prestataires, durée, date ou « à planifier », clients venant de Proforma.
+
+**Modifications apportées**
+- `docs/plan-campagnes-camptrack.md` (nouveau) contient :
+  - ce qui existe déjà des deux côtés et ce qui manque ;
+  - le fonctionnement proposé ;
+  - les étapes et la répartition Proforma / Camptrack ;
+  - les questions à trancher.
+- Aucun code modifié, ni dans Proforma ni dans Camptrack.
+
+**Erreurs rencontrées & solutions**
+- La base de test ne répondait pas (réseau) : pas de comptage des produits et durées réellement saisis. Le plan s'appuie sur le code seul.
+
+**À tester / points d'attention**
+- Points bloquants relevés dans Camptrack :
+  - dates, lieu et gestionnaire obligatoires pour toute campagne ;
+  - pas de champ durée ;
+  - aucune entrée pour créer une campagne depuis une autre application.
+- Côté Proforma, un produit n'a aucun lien avec un service aujourd'hui.
+
+---
 ## 2026-12-23 — Bon de commande : renommer les produits, même une fois validé
 
 **Demande / Contexte**

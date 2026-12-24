@@ -108,7 +108,7 @@ export default function RolesPage() {
   const [delaiRelance, setDelaiRelance] = useState("");
   const [isSavingRelance, setIsSavingRelance] = useState(false);
   // Remise encadrée des proformas (seuil d'accord, plafond, prix baissés comptés).
-  const [remise, setRemise] = useState({ seuil: "", plafond: "", compterBaissePrix: true });
+  const [remise, setRemise] = useState({ seuil: "", plafond: "", compterBaissePrix: false });
   const [isSavingRemise, setIsSavingRemise] = useState(false);
   // Suivi commercial : seuil « Fidélisé » et délai de relance d'un devis.
   const [crm, setCrm] = useState({ seuilFidelisation: "", sequence: [] as EtapeSaisie[], PROSPECT: "", DISCUSSION: "", DEVIS: "" });
@@ -724,7 +724,8 @@ export default function RolesPage() {
               <span className="block text-sm font-medium">Compter les prix baissés sous le catalogue</span>
               <span className="block text-xs text-muted-foreground">
                 Activé : un prix unitaire saisi en dessous du prix du catalogue compte comme une remise (il s&apos;ajoute à la remise pour
-                le contrôle du seuil). Proformas en FCFA seulement, le catalogue étant en FCFA.
+                le contrôle du seuil). Proformas en FCFA seulement, le catalogue étant en FCFA. Désactivé (conseillé) : seule la
+                remise du bouton « Remise » compte, un prix divisé pour une période plus courte n&apos;est pas une remise.
               </span>
             </span>
             <Switch

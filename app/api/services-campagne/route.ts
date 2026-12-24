@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getAllowedPages, requirePermission } from "@/lib/authz";
+import { z } from "zod";
 import { synchroniserServicesCampagne } from "@/lib/servicesCampagneServeur";
 
 /**
@@ -8,7 +9,7 @@ import { synchroniserServicesCampagne } from "@/lib/servicesCampagneServeur";
  * source), relue chez CampTrack si elle date de plus de 10 minutes (CampTrack injoignable : la copie
  * sert telle quelle). Ouverte à tout compte connecté : la fenêtre de validation d'une proforma en a
  * besoin. `?actifs=1` : seulement ceux qui existent encore dans CampTrack. Chaque service porte le
- * nombre de proformas qui l'utilisent.
+ * nombre de proformas qui l'utilisent, et les produits actifs qui lui sont reliés (page Produits).
  */
 export async function GET(request: Request) {
   const acces = await getAllowedPages();
@@ -20,12 +21,39 @@ export async function GET(request: Request) {
     const services = await prisma.serviceCampagne.findMany({
       where: actifsSeulement ? { actif: true } : undefined,
       orderBy: { nom: "asc" },
-      include: { _count: { select: { proformas: true } } },
+      include: {
+        _count: { select: { proformas: true } },
+        produits: { where: { actif: true }, select: { id: true, nom: true }, orderBy: { nom: "asc" } },
+      },
     });
     return NextResponse.json(services.map(({ _count, ...s }) => ({ ...s, nbProformas: _count.proformas })));
   } catch (error) {
     console.error("Erreur lors de la récupération des services de campagne :", error);
     return NextResponse.json({ error: "Erreur interne du serveur" }, { status: 500 });
+  }
+}
+
+const reglageSchema = z.object({ id: z.string().min(1), prestatairesParUnite: z.boolean() });
+
+/**
+ * PATCH /api/services-campagne — réglage propre à Proforma : nombre de prestataires proposé à la
+ * validation, un par unité (tuktuk…) ou à part (flyers). La mise à jour depuis CampTrack ne le touche pas.
+ */
+export async function PATCH(request: Request) {
+  const droits = await requirePermission("parametres.servicesCampagne");
+  if (droits instanceof NextResponse) return droits;
+
+  const saisie = reglageSchema.safeParse(await request.json().catch(() => null));
+  if (!saisie.success) return NextResponse.json({ error: "Réglage invalide." }, { status: 400 });
+  try {
+    const service = await prisma.serviceCampagne.update({
+      where: { id: saisie.data.id },
+      data: { prestatairesParUnite: saisie.data.prestatairesParUnite },
+      select: { id: true, prestatairesParUnite: true },
+    });
+    return NextResponse.json(service);
+  } catch {
+    return NextResponse.json({ error: "Service introuvable : rechargez la page." }, { status: 404 });
   }
 }
 

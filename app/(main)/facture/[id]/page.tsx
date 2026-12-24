@@ -71,18 +71,10 @@ import { natureEncaissementLabel } from "@/lib/encaissement";
 import { ProformaFicheSkeleton } from "@/components/proforma/ProformaFicheSkeleton";
 import type { TypeDocumentProformaValue } from "@/lib/proformaPieces";
 import { CampagneProformaDialog, type SaisieCampagne } from "@/components/proforma/CampagneProformaDialog";
+import { CampagnesCamptrackCard } from "@/components/proforma/CampagnesCamptrackCard";
 import { enregistrerCampagneProforma } from "@/components/proforma/NomCampagne";
 import { libelleCampagneProforma, type CampagneDeProforma } from "@/lib/campagneProforma";
 import { TAUX_TVA } from "@/lib/taxes";
-
-type Campagne = {
-  id: string;
-  nom: string;
-  numero: string;
-  statut: string;
-  dateDebut: string;
-  dateFin: string;
-};
 
 type Paiement = {
   id: string;
@@ -308,7 +300,8 @@ export default function FactureDetailPage() {
   const [proofFiles, setProofFiles] = useState<FileList | null>(null);
   const [isUploadingProof, setIsUploadingProof] = useState(false);
 
-  const [campagnes, setCampagnes] = useState<Campagne[]>([]);
+  // Relit l’encadré des campagnes CampTrack (après une validation qui les a envoyées).
+  const [versionCamptrack, setVersionCamptrack] = useState(0);
   const { libelle: libelleMoyenPaiement } = useMoyensPaiement();
   // Droits : « Saisir au journal de caisse » (dépense d'une campagne sans budget) et « Enregistrer
   // les dépenses de budget » (dépense d'une campagne avec budget, sur une de ses lignes).
@@ -396,11 +389,10 @@ export default function FactureDetailPage() {
     if (!id) return;
     setLoading(true);
     try {
-      const [factureRes, gestionnairesRes, produitsRes, campagnesRes] = await Promise.all([
+      const [factureRes, gestionnairesRes, produitsRes] = await Promise.all([
         fetch(`/api/factures/${id}`),
         fetch('/api/gestionnaires'),
         fetch('/api/produits'),
-        fetch(`/api/factures/${id}/campagnes`),
       ]);
 
       const data = await factureRes.json();
@@ -416,9 +408,6 @@ export default function FactureDetailPage() {
 
       const produitsData = await produitsRes.json();
       setAllProduits(produitsData.error ? [] : produitsData);
-
-      const campagnesData = await campagnesRes.json();
-      setCampagnes(Array.isArray(campagnesData) ? campagnesData : []);
 
     } catch (error) {
       console.error("Failed to fetch initial data", error);
@@ -501,6 +490,7 @@ export default function FactureDetailPage() {
       }
       throw new Error(data?.error || "Erreur lors de la mise à jour.");
     }
+    const reponse = (await res.json().catch(() => null)) as { envoiCamptrack?: { message: string; enAttente: number; refusees: number } } | null;
     await fetchFacture();
     setIsEditing(false);
     setRevision(null);
@@ -509,6 +499,9 @@ export default function FactureDetailPage() {
     toast.success(
       campagne ? "Proforma validée." : motifRevision ? "Nouvelle version enregistrée." : perte ? (formData.statut === "Annuler" ? "Proforma annulée." : "Proforma archivée.") : "Facture mise à jour avec succès !"
     );
+    const envoi = reponse?.envoiCamptrack;
+    if (envoi?.message) (envoi.enAttente || envoi.refusees ? toast.warning : toast.success)(envoi.message);
+    if (campagne) setVersionCamptrack((v) => v + 1);
   };
 
   const enregistrerFinPrestation = async (jour: string | null) => {
@@ -698,6 +691,11 @@ export default function FactureDetailPage() {
         proforma={{ ...facture, objet: (editionContenu ? formData.objet : null) || facture.objet }}
         mode={fenetreCampagne ?? "CORRECTION"}
         onConfirmer={confirmerCampagne}
+        lignesProforma={
+          editionContenu
+            ? (formData.produits ?? []).filter((p) => p.produitId).map((p) => ({ productId: p.produitId, quantite: Number(p.quantite), duree: p.duree, uniteDuree: p.uniteDuree ?? null }))
+            : undefined
+        }
       />
       {/* Top Bar Actions */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-6 rounded-2xl border shadow-sm sticky top-0 z-10">
@@ -1142,34 +1140,8 @@ export default function FactureDetailPage() {
                 </CardContent>
             </Card>
 
-            {/* Campagnes liées */}
-            <Card className="border-none shadow-md">
-                <CardHeader className="bg-slate-50/50 border-b">
-                    <CardTitle className="flex items-center gap-2 text-lg text-primary">
-                        <Megaphone className="w-5 h-5" /> Campagne{campagnes.length > 1 ? "s" : ""} liée{campagnes.length > 1 ? "s" : ""}
-                    </CardTitle>
-                </CardHeader>
-                <CardContent className="pt-6">
-                    {campagnes.length > 0 ? (
-                        <div className="space-y-3">
-                            {campagnes.map((c) => (
-                                <div key={c.id} className="p-3 bg-slate-50 rounded-xl border">
-                                    <div className="flex items-center justify-between gap-2">
-                                        <p className="font-bold text-sm text-slate-800">{c.nom}</p>
-                                        <Badge variant="outline" className="text-[10px] font-bold shrink-0">{c.numero}</Badge>
-                                    </div>
-                                    <p className="text-xs text-muted-foreground flex items-center gap-1 mt-1">
-                                        <Calendar className="w-3 h-3" />
-                                        {new Date(c.dateDebut).toLocaleDateString("fr-FR")} → {new Date(c.dateFin).toLocaleDateString("fr-FR")}
-                                    </p>
-                                </div>
-                            ))}
-                        </div>
-                    ) : (
-                        <p className="text-sm text-muted-foreground italic">Aucune campagne liée pour le moment.</p>
-                    )}
-                </CardContent>
-            </Card>
+            {/* Campagnes CampTrack : créées à la validation, ou depuis ici (créer, joindre, renvoyer). */}
+            <CampagnesCamptrackCard invoiceId={String(facture.id)} version={versionCamptrack} />
 
             {/* Rentabilité : toutes les dépenses de la campagne, quelle que soit leur origine. */}
             {!isEditing && <RentabiliteCampagneCard invoiceId={facture.id} version={facture.paiements?.length ?? 0} />}

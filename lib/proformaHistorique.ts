@@ -19,6 +19,7 @@ export const ACTIONS_PROFORMA = {
   EMAIL_ENVOYE: { libelle: "E-mail envoyé", couleur: "bg-violet-50 text-violet-700" },
   BUDGET_LIE: { libelle: "Budget lié", couleur: "bg-purple-50 text-purple-700" },
   CAMPAGNE: { libelle: "Nom de campagne", couleur: "bg-fuchsia-50 text-fuchsia-700" },
+  CAMPTRACK: { libelle: "Campagnes CampTrack", couleur: "bg-fuchsia-50 text-fuchsia-700" },
   VALIDITE: { libelle: "Date de validité", couleur: "bg-amber-50 text-amber-700" },
   FIN_PRESTATION: { libelle: "Fin de prestation", couleur: "bg-teal-50 text-teal-700" },
   REMISE: { libelle: "Remise", couleur: "bg-amber-50 text-amber-700" },

@@ -24,6 +24,9 @@ export interface Produit {
   nom: string;
   prixUnitaire: number;
   actif: boolean;
+  /** Service CampTrack du produit (docs/plan-campagnes-camptrack.md) ; null : aucun. */
+  serviceCampagneId?: string | null;
+  serviceCampagne?: { id: string; nom: string; actif: boolean } | null;
 }
 
 const formatPrix = (value: number) =>

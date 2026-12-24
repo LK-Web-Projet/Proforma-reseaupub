@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { ChevronLeft, Megaphone, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Switch } from '@/components/ui/switch';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useDroits } from '@/components/DroitsProvider';
@@ -19,6 +20,10 @@ interface Service {
   actif: boolean;
   synchroniseLe: string;
   nbProformas: number;
+  /** Prestataires proposés à la validation : un par unité (vrai) ou nombre à part (faux). */
+  prestatairesParUnite: boolean;
+  /** Produits actifs reliés à ce service (page Produits). */
+  produits?: { id: string; nom: string }[];
 }
 
 /**
@@ -31,6 +36,27 @@ export default function ServicesCampagnePage() {
   const peutMettreAJour = peut('parametres.servicesCampagne');
   const [services, setServices] = useState<Service[] | null>(null);
   const [envoi, setEnvoi] = useState(false);
+  const [reglageEnCours, setReglageEnCours] = useState<string | null>(null);
+
+  // Réglage « 1 prestataire par unité » / « nombre à part » : enregistré tout de suite.
+  const changerPrestataires = async (s: Service, parUnite: boolean) => {
+    setReglageEnCours(s.id);
+    try {
+      const res = await fetch('/api/services-campagne', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: s.id, prestatairesParUnite: parUnite }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data.error === 'string' ? data.error : 'Enregistrement impossible.');
+      setServices((prev) => prev?.map((x) => (x.id === s.id ? { ...x, prestatairesParUnite: parUnite } : x)) ?? prev);
+      toast.success(`${s.nom} : ${parUnite ? '1 prestataire par unité' : 'nombre de prestataires à part'}.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Enregistrement impossible.');
+    } finally {
+      setReglageEnCours(null);
+    }
+  };
 
   const charger = useCallback(async () => {
     try {
@@ -111,13 +137,20 @@ export default function ServicesCampagnePage() {
             <TableHeader>
               <TableRow>
                 <TableHead>Service</TableHead>
+                <TableHead title="Produits reliés à ce service sur la page Produits">Produits reliés</TableHead>
+                <TableHead
+                  className="w-56"
+                  title="Nombre de prestataires proposé à la validation d’une proforma (toujours modifiable) : égal à la quantité, ou à saisir à part (flyers : 1 000 flyers, 2 personnes)."
+                >
+                  Prestataires
+                </TableHead>
                 <TableHead className="w-28 text-right">Proformas</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {services?.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={2} className="py-8 text-center text-sm text-muted-foreground">
+                  <TableCell colSpan={4} className="py-8 text-center text-sm text-muted-foreground">
                     Aucun service reçu de CampTrack pour le moment. Vérifiez que CampTrack répond
                     {peutMettreAJour ? ', puis cliquez sur « Mettre à jour depuis CampTrack ».' : ', ou demandez à un administrateur.'}
                   </TableCell>
@@ -133,6 +166,26 @@ export default function ServicesCampagnePage() {
                       </Badge>
                     )}
                     {s.description && <span className="block text-xs text-muted-foreground">{s.description}</span>}
+                  </TableCell>
+                  <TableCell className="text-sm">
+                    {s.produits && s.produits.length > 0 ? (
+                      s.produits.map((p) => p.nom).join(", ")
+                    ) : (
+                      <span className="text-muted-foreground">Aucun</span>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <label className="flex items-center gap-2 text-sm">
+                      <Switch
+                        checked={s.prestatairesParUnite}
+                        disabled={!peutMettreAJour || reglageEnCours === s.id}
+                        onCheckedChange={(v) => changerPrestataires(s, v)}
+                        aria-label={`Prestataires pour ${s.nom}`}
+                      />
+                      <span className={cn(!s.prestatairesParUnite && 'text-amber-700')}>
+                        {s.prestatairesParUnite ? '1 par unité' : 'Nombre à part'}
+                      </span>
+                    </label>
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{s.nbProformas}</TableCell>
                 </TableRow>

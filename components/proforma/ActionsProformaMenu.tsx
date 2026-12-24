@@ -29,7 +29,12 @@ export interface ProformaPourActions extends ProformaPourCampagne {
 }
 
 /** Ce qui change sur la ligne après validation ou correction du nom de campagne. */
-export type MajProformaListe = CampagneDeProforma & { statut?: string; dateValidation?: string | null };
+export type MajProformaListe = CampagneDeProforma & {
+  statut?: string;
+  dateValidation?: string | null;
+  /** Envoi des campagnes à CampTrack fait avec la validation. */
+  envoiCamptrack?: { message: string; enAttente: number; refusees: number };
+};
 
 /** Statuts où le nom de campagne se donne ou se corrige depuis la liste (proforma déjà validée). */
 const STATUTS_CAMPAGNE = ['Valider', 'Payer', 'Solde'];
@@ -70,6 +75,9 @@ export function ActionsProformaMenu({
     const validation = fenetre === 'VALIDATION';
     const maj = await enregistrerCampagneProforma<MajProformaListe>(facture.id, saisie, validation ? { statut: 'Valider' } : {});
     toast.success(validation ? `Proforma ${facture.numero} validée.` : `Nom de campagne enregistré pour ${facture.numero}.`);
+    if (maj.envoiCamptrack?.message) {
+      (maj.envoiCamptrack.enAttente || maj.envoiCamptrack.refusees ? toast.warning : toast.success)(maj.envoiCamptrack.message);
+    }
     setFenetre(null);
     onMaj(facture.id, {
       nomCampagne: maj.nomCampagne,

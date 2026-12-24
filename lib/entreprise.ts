@@ -25,7 +25,7 @@ export const DEFAULT_ENTREPRISE: Omit<EntrepriseConfig, "updatedAt" | "probabili
     delaiRelanceFactureClient: 30,
     remiseSeuilAccord: new Prisma.Decimal(10),
     remisePlafond: new Prisma.Decimal(30),
-    remiseCompterBaissePrix: true,
+    remiseCompterBaissePrix: false,
     seuilFidelisation: 3,
     delaiRelanceDevis: 7,
 };
