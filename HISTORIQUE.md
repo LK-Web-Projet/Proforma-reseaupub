@@ -21,6 +21,29 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-24 — Scan des factures : la lecture des PDF échouait en production (Node 20)
+
+**Demande / Contexte**
+En production, la même facture qui se lit bien en local donnait toujours « Lecture automatique impossible (scan, photo ou autre document) ».
+
+**Cause**
+Le serveur de production tourne sous Node 20 (`infra/Dockerfile` : `node:20-alpine`), les postes sous Node 24. `unpdf` 3.1.0 (et toutes les versions depuis 1.9) utilise `Iterator`, qui n'existe qu'à partir de Node 22. Sous Node 20, le lecteur plantait (« Iterator is not defined »). L'erreur était avalée sans trace, donc la facture passait pour un scan illisible. Vérifié avec la même facture :
+- Node 24 : lue ;
+- Node 20 : échec.
+
+**Modifications apportées**
+- `unpdf` figé en **1.8.1** (version exacte) dans `package.json`, `package-lock.json` (utilisé par `npm ci` sur le serveur) et `pnpm-lock.yaml`. C'est la dernière version qui lit les PDF sous Node 20, vérifiée sous Node 20 et Node 24 avec la même facture. Même usage dans le code (`getDocumentProxy`, `extractText`).
+- `lib/factureNormaliseeServeur.ts` : une erreur du lecteur PDF est désormais écrite dans les journaux du serveur (`[lecture PDF] échec du lecteur`).
+
+**Erreurs rencontrées & solutions**
+- `pnpm add --save-exact` avait laissé `^1.8.1`, et le fichier de npm avait pris la 1.9.1, qui ne marche pas sous Node 20 → version écrite exacte (`"1.8.1"`) et fichiers de verrouillage refaits.
+
+**À tester / points d'attention**
+- Après déploiement, refaire le scan d'une facture en production. En cas d'échec, chercher `[lecture PDF]` dans les journaux du conteneur.
+- `unpdf` 1.8.1 annonce « Node 22 ou plus » : `npm ci` affiche seulement un avertissement, sans bloquer.
+- À prévoir avec le DevOps : passer `infra/Dockerfile` à Node 22 (Node 20 n'est plus maintenu depuis avril 2026). On pourra alors remettre `unpdf` à jour.
+
+---
 ## 2026-12-24 — Remise : un prix plus bas que le catalogue n'est plus une remise par défaut
 
 **Demande / Contexte**

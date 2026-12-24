@@ -22,7 +22,10 @@ export async function textePdf(octets: Uint8Array): Promise<string> {
     const pdf = await getDocumentProxy(octets);
     const { text } = await extractText(pdf, { mergePages: true });
     return text;
-  } catch {
+  } catch (error) {
+    // Un scan ou une photo donne un texte vide sans erreur : une erreur ici vient du lecteur PDF
+    // lui-même (ex. unpdf 2+ sous Node 20, d’où unpdf figé en 1.8.1). On la garde dans les journaux.
+    console.error("[lecture PDF] échec du lecteur :", error);
     return "";
   }
 }
