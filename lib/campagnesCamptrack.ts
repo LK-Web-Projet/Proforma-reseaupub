@@ -300,3 +300,47 @@ export function libelleStatutCamptrack(statut: string | null | undefined): strin
       return statut ?? '';
   }
 }
+
+/** Campagne proposée à CampTrack pour une proforma (création d'une campagne à la main dans CampTrack). */
+export interface PropositionCamptrack {
+  /** Même clé que l'envoi automatique : CampTrack ne crée pas deux fois la même campagne. */
+  cle: string;
+  service: { id: string; nom: string };
+  nomCampagne: string;
+  duree: DureeCampagne | null;
+  quantite: number | null;
+  nbPrestataires: number | null;
+  typeCampagne: TypeCampagne | null;
+  /** « AAAA-MM-JJ » ou null. */
+  dateDebut: string | null;
+  dateFin: string | null;
+}
+
+/**
+ * Campagnes proposées pour une proforma, envoyées à CampTrack avec la liste des proformas : une par
+ * service et par durée (mêmes règles que la fenêtre de validation), avec les valeurs déjà envoyées.
+ */
+export function propositionsCamptrack(p: {
+  invoiceId: string;
+  nomCampagne: string | null;
+  lignes: LigneProformaPourCampagne[];
+  serviceDuProduit: Record<string, string | null | undefined>;
+  services: ServicePourCampagne[];
+  servicesProforma: string[];
+  fiches: FichePourCampagne[];
+}): PropositionCamptrack[] {
+  const lignes = proposerCampagnes(p).filter((l) => l.serviceId);
+  const nomService = (id: string) => p.services.find((s) => s.id === id)?.nom ?? '';
+  const noms = p.nomCampagne ? nomsCampagnes(p.nomCampagne, lignes, nomService) : lignes.map((l) => nomService(l.serviceId));
+  return lignes.map((l, i) => ({
+    cle: cleEnvoi(p.invoiceId, l.serviceId, l.duree),
+    service: { id: l.serviceId, nom: nomService(l.serviceId) },
+    nomCampagne: noms[i],
+    duree: l.duree,
+    quantite: l.quantite,
+    nbPrestataires: l.nbPrestataires,
+    typeCampagne: l.typeCampagne,
+    dateDebut: l.dateDebut || null,
+    dateFin: l.dateFin || null,
+  }));
+}
