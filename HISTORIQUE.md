@@ -21,6 +21,24 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-24 — CampTrack : les campagnes prévues par la proforma sont envoyées avec la liste des proformas
+
+**Demande / Contexte**
+Dans CampTrack, à la création d'une campagne à la main, choisir la proforma doit tout pré-remplir comme la fenêtre de validation de Proforma : service, durée, quantité, prestataires, type, nom. Si la proforma prévoit plusieurs campagnes (par exemple tricycle 1 mois + tricycle 2 semaines), on choisit laquelle créer.
+
+**Modifications apportées**
+- `lib/campagnesCamptrack.ts` : `propositionsCamptrack(...)`. Une campagne proposée par service et par durée, avec les mêmes règles que la validation (`proposerCampagnes`) : quantités additionnées, prestataires selon le réglage du service, valeurs déjà envoyées reprises. Chacune porte la même clé que l'envoi automatique (`cleEnvoi`), plus son nom composé (« Nom (Service) — durée »).
+- `app/api/integration/proformas/route.ts` : chaque proforma de la liste contient `campagnesProposees` (service, nom, durée, quantité, prestataires, type, dates).
+- Tests : `tests/campagnesCamptrack.test.ts` (+2 tests, 180 au total).
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Champ ajouté, rien de retiré : un CampTrack plus ancien l'ignore. Un CampTrack à jour avec un Proforma plus ancien garde l'ancien comportement (nom et service seul repris).
+- Les campagnes proposées viennent des produits reliés à un service (page Produits). Un produit non relié ne propose rien.
+
+---
 ## 2026-12-24 — Scan des factures : la lecture des PDF échouait en production (Node 20)
 
 **Demande / Contexte**

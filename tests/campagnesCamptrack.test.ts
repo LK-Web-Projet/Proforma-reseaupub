@@ -16,6 +16,7 @@ import {
   lignesCampagneSchema,
   nomsCampagnes,
   proposerCampagnes,
+  propositionsCamptrack,
   refusLigneCampagne,
   refusLignesCampagne,
   debutIso,
@@ -225,5 +226,38 @@ describe("Envoi à CampTrack", () => {
     const acces = lire("app/api/factures/[id]/camptrack/acces.ts");
     assert.match(acces, /proforma\.valider/);
     assert.match(acces, /refusHorsPortee/);
+  });
+});
+
+describe("campagnes proposées à CampTrack (création à la main)", () => {
+  it("une par service et par durée, avec clé, nom composé et prestataires", () => {
+    const props = propositionsCamptrack({
+      invoiceId: "inv1",
+      nomCampagne: "Lancement",
+      lignes: [
+        { productId: "tuk1m", quantite: 6, duree: 1, uniteDuree: "mois" },
+        { productId: "tuk2s", quantite: 3, duree: 2, uniteDuree: "semaine" },
+        { productId: "flyers", quantite: 1000, duree: 5, uniteDuree: "jour" },
+      ],
+      serviceDuProduit: { tuk1m: "tri", tuk2s: "tri", flyers: "fly" },
+      services,
+      servicesProforma: [],
+      fiches: [],
+    });
+    assert.equal(props.length, 3);
+    const unMois = props.find((p) => p.duree?.unite === "MOIS")!;
+    assert.equal(unMois.cle, cleEnvoi("inv1", "tri", { valeur: 1, unite: "MOIS" }));
+    assert.equal(unMois.service.nom, "Tricycle publicitaire");
+    assert.match(unMois.nomCampagne, /^Lancement \(Tricycle publicitaire\) — /);
+    assert.equal(unMois.nbPrestataires, 6);
+    const flyers = props.find((p) => p.service.id === "fly")!;
+    assert.equal(flyers.nomCampagne, "Lancement (Distribution de flyers)");
+    assert.equal(flyers.quantite, 1000);
+    assert.equal(flyers.nbPrestataires, null);
+    assert.equal(flyers.dateDebut, null);
+  });
+
+  it("la liste des proformas pour CampTrack contient les campagnes proposées", () => {
+    assert.match(lire("app/api/integration/proformas/route.ts"), /campagnesProposees: propositionsCamptrack\(/);
   });
 });

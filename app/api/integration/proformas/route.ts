@@ -3,6 +3,7 @@ import prisma from "@/lib/prisma";
 import { verifyIntegrationKey } from "@/lib/integrationAuth";
 import { StatusFacture } from "@prisma/client";
 import { campagnePourIntegration, SELECT_CAMPAGNE_PROFORMA } from "@/lib/campagneProforma";
+import { propositionsCamptrack } from "@/lib/campagnesCamptrack";
 
 // GET /api/integration/proformas?statut=Valider
 // Liste les proformas (par défaut : uniquement celles validées) pour l'app campagnes.
@@ -24,11 +25,14 @@ export async function GET(request: NextRequest) {
       orderBy: { dateCreation: "desc" },
       include: {
         client: true,
-        produits: true,
+        produits: { include: { produit: { select: { serviceCampagneId: true } } } },
         gestionnaires: { include: { gestionnaire: true } },
         servicesCampagne: SELECT_CAMPAGNE_PROFORMA.servicesCampagne,
+        envoisCamptrack: true,
       },
     });
+    // Services (avec leur réglage de prestataires) pour les campagnes proposées.
+    const services = await prisma.serviceCampagne.findMany({ select: { id: true, nom: true, prestatairesParUnite: true } });
 
     return NextResponse.json(
       proformas.map((p) => ({
@@ -66,6 +70,25 @@ export async function GET(request: NextRequest) {
           montantTotal: prod.montantTotal,
           includeduree: prod.includeduree,
         })),
+        // Campagnes proposées (une par service et par durée) : CampTrack pré-remplit la création avec.
+        campagnesProposees: propositionsCamptrack({
+          invoiceId: p.id,
+          nomCampagne: p.nomCampagne,
+          lignes: p.produits.map((l) => ({ productId: l.productId, quantite: l.quantite, duree: Number(l.duree), uniteDuree: l.uniteDuree })),
+          serviceDuProduit: Object.fromEntries(p.produits.map((l) => [l.productId, l.produit.serviceCampagneId])),
+          services,
+          servicesProforma: p.servicesCampagne.map((s) => s.service.id),
+          fiches: p.envoisCamptrack.map((f) => ({
+            serviceId: f.serviceId,
+            dureeValeur: f.dureeValeur,
+            dureeUnite: f.dureeUnite,
+            quantite: f.quantite,
+            nbPrestataires: f.nbPrestataires,
+            typeCampagne: f.typeCampagne,
+            dateDebut: f.dateDebut ? f.dateDebut.toISOString() : null,
+            dateFin: f.dateFin ? f.dateFin.toISOString() : null,
+          })),
+        }),
       }))
     );
   } catch (error) {
