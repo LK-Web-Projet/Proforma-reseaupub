@@ -17,6 +17,8 @@ export interface ServiceCampagneOption {
   nom: string;
   description?: string | null;
   actif: boolean;
+  /** Prestataires proposés à la validation : un par unité (vrai, par défaut) ou nombre à part. */
+  prestatairesParUnite?: boolean;
 }
 
 /** Ce que renvoie le serveur avec une proforma (champ et relation Prisma). */

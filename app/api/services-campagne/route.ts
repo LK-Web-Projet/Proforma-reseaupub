@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getAllowedPages, requirePermission } from "@/lib/authz";
+import { z } from "zod";
 import { synchroniserServicesCampagne } from "@/lib/servicesCampagneServeur";
 
 /**
@@ -29,6 +30,30 @@ export async function GET(request: Request) {
   } catch (error) {
     console.error("Erreur lors de la récupération des services de campagne :", error);
     return NextResponse.json({ error: "Erreur interne du serveur" }, { status: 500 });
+  }
+}
+
+const reglageSchema = z.object({ id: z.string().min(1), prestatairesParUnite: z.boolean() });
+
+/**
+ * PATCH /api/services-campagne — réglage propre à Proforma : nombre de prestataires proposé à la
+ * validation, un par unité (tuktuk…) ou à part (flyers). La mise à jour depuis CampTrack ne le touche pas.
+ */
+export async function PATCH(request: Request) {
+  const droits = await requirePermission("parametres.servicesCampagne");
+  if (droits instanceof NextResponse) return droits;
+
+  const saisie = reglageSchema.safeParse(await request.json().catch(() => null));
+  if (!saisie.success) return NextResponse.json({ error: "Réglage invalide." }, { status: 400 });
+  try {
+    const service = await prisma.serviceCampagne.update({
+      where: { id: saisie.data.id },
+      data: { prestatairesParUnite: saisie.data.prestatairesParUnite },
+      select: { id: true, prestatairesParUnite: true },
+    });
+    return NextResponse.json(service);
+  } catch {
+    return NextResponse.json({ error: "Service introuvable : rechargez la page." }, { status: 404 });
   }
 }
 

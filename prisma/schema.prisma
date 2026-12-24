@@ -518,6 +518,8 @@ model Invoice {
   // avant le 2026-12-07 : il s'ajoute depuis la fiche, ou à la création d'un budget de campagne.
   nomCampagne                String?
   servicesCampagne           InvoiceServiceCampagne[]
+  // Campagnes envoyées à CampTrack (une par service et par durée), avec l’état de leur envoi.
+  envoisCamptrack            EnvoiCampagneCamptrack[]
   createdById                String?
   bonCommande                BonCommande?
   factureNormaliser          FactureNormaliser?
@@ -637,10 +639,70 @@ model ServiceCampagne {
   actif         Boolean                  @default(true)
   // Dernière mise à jour depuis CampTrack (la liste est relue quand elle date de plus de 10 minutes).
   synchroniseLe DateTime                 @default(now())
+  // Nombre de prestataires proposé à la validation : vrai = un par unité (tuktuk, tricycle…),
+  // faux = nombre à part (flyers : 1 000 flyers, 2 personnes). Réglage de Proforma : la mise à jour
+  // depuis CampTrack ne le touche jamais.
+  prestatairesParUnite Boolean           @default(true)
   createdAt     DateTime                 @default(now())
   updatedAt     DateTime                 @updatedAt
   proformas     InvoiceServiceCampagne[]
   produits      Produit[]
+  envoisCamptrack EnvoiCampagneCamptrack[]
+}
+
+// Campagne à créer dans CampTrack pour une proforma validée (docs/plan-campagnes-camptrack.md) :
+// une fiche par service et par durée. Elle garde ce qui est envoyé et l’état de l’envoi. La clé est
+// la même à chaque reprise : CampTrack ne crée jamais deux campagnes pour elle. Un envoi qui échoue
+// (CampTrack injoignable) est refait par le planificateur ; un refus (données) attend « Renvoyer ».
+model EnvoiCampagneCamptrack {
+  id             String                @id @default(uuid())
+  invoiceId      String
+  invoice        Invoice               @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  cle            String                @unique
+  serviceId      String
+  service        ServiceCampagne       @relation(fields: [serviceId], references: [id])
+  nomCampagne    String
+  quantite       Int?
+  nbPrestataires Int?
+  typeCampagne   TypeCampagneCamptrack
+  dureeValeur    Int?
+  dureeUnite     UniteDureeCampagne?
+  // Facultatives : sans début, la campagne attend « à planifier » dans CampTrack.
+  dateDebut      DateTime?
+  dateFin        DateTime?
+  etat           EtatEnvoiCamptrack    @default(A_ENVOYER)
+  // Réponse de CampTrack : CREEE, A_PLANIFIER, MISE_A_JOUR, INCHANGEE, NON_APPLIQUEE.
+  resultat       String?
+  campagneId     String?
+  campagneNumero String?
+  erreur         String?
+  tentatives     Int                   @default(0)
+  dernierEssaiLe DateTime?
+  envoyeLe       DateTime?
+  creeParNom     String?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  @@index([invoiceId])
+  @@index([etat])
+}
+
+enum TypeCampagneCamptrack {
+  MASSE
+  PROXIMITE
+}
+
+// JOUR : nombre de jours de déploiement, pas forcément à la suite (aucune fin calculée).
+enum UniteDureeCampagne {
+  JOUR
+  SEMAINE
+  MOIS
+}
+
+enum EtatEnvoiCamptrack {
+  A_ENVOYER
+  ENVOYEE
+  ERREUR
 }
 
 // Services d'une campagne (proforma) : un par défaut, plusieurs possibles.

@@ -72,15 +72,27 @@ du DevOps, et les deux applications (Proforma et Camptrack) sont concernées.
 La fenêtre de validation actuelle (nom + services) s'agrandit :
 - **Services** : cochés d'office d'après les produits de la proforma. On peut toujours en ajouter ou en
   retirer.
+- **Une campagne par service et par durée** (décidé le 23/12/2026) : Tuktuk 1 mois + Tuktuk 2 semaines =
+  deux campagnes « Tricycle publicitaire », une de 1 mois et une de 2 semaines.
 - Pour **chaque campagne à créer**, une ligne avec :
-  - la **quantité** : somme des quantités des produits reliés à ce service, modifiable ;
-  - le **nombre de prestataires** : à renseigner (proposé égal à la quantité ; voir question 3) ;
+  - la **quantité** : somme des quantités des produits reliés à ce service et à cette durée, modifiable ;
+  - le **type** : masse ou proximité, **obligatoire** (décidé le 23/12/2026) ;
+  - le **nombre de prestataires**, toujours modifiable, pré-rempli selon un réglage du service (décidé le
+    23/12/2026) :
+    - « 1 prestataire par unité » (tuktuk, tricycle…, la plupart des services) : égal à la quantité ;
+    - « nombre à part » (flyers : 1 000 flyers, mais 2 personnes pour les distribuer) : laissé vide, à
+      saisir.
+
+    Ce réglage se fait dans Paramètres → Services de campagne, avec un interrupteur par service. Par
+    défaut : « 1 prestataire par unité ». Il est gardé dans Proforma : la mise à jour de la liste depuis
+    Camptrack ne l'efface pas.
   - la **durée** : reprise de la ligne de la proforma si elle y est (2 semaines, 1 mois, 3 mois, 5 jours…),
     sinon à renseigner (nombre + jours, semaines ou mois) ;
   - la **date de début** : facultative. Si elle est donnée, la date de fin s'affiche (début + durée). Si
     elle est vide, la campagne sera « à planifier ».
 - Le nom de chaque campagne est composé tout seul : **« Nom de la campagne (Service) »**.
-  Exemple : « Campagne Rentrée 2027 SOBEBRA (Tricycle publicitaire) ».
+  Exemple : « Campagne Rentrée 2027 SOBEBRA (Tricycle publicitaire) ». Quand un même service revient avec
+  deux durées, la durée s'ajoute : « … (Tricycle publicitaire) — 1 mois » et « … — 2 semaines ».
 
 ### 4.3 L'envoi vers Camptrack
 - Proforma garde, pour chaque campagne à créer, une **fiche d'envoi** :
@@ -113,10 +125,13 @@ comme aujourd'hui (« Planifiée » si elle commence plus tard).
 ### 4.5 La durée
 - Elle est gardée sur la campagne Camptrack (nouveau champ facultatif « durée prévue » + unité). Elle sert
   au calcul de la date de fin, à l'affichage, et plus tard au renouvellement.
-- Calcul proposé :
-  - jours → début + N jours ;
-  - semaines → début + 7 × N jours ;
-  - mois → même jour N mois plus tard (voir question 2).
+- Calcul (décidé le 23/12/2026) :
+  - jours → ce n'est **pas une période** mais un **nombre de jours de déploiement**, qui ne se suivent pas
+    forcément (5 jours répartis sur 1 mois, dimanche possible). On garde ce nombre sur la campagne
+    (« 5 jours prévus »), et la **date de fin n'est pas calculée** : on donne la période (début et fin),
+    ou la campagne reste « à planifier » ;
+  - semaines → début + 7 × N jours de calendrier ;
+  - mois → même jour N mois plus tard (du 10 janvier au 10 février).
 - L'unité « heure » de la proforma n'a pas de sens pour une campagne : on demandera la durée.
 
 ### 4.6 Les clients
@@ -133,11 +148,19 @@ comme aujourd'hui (« Planifiée » si elle commence plus tard).
     entrée de recherche de clients pour Camptrack) ;
   - une page relie une fois pour toutes les anciens clients Camptrack à leur fiche Proforma.
 
-### 4.7 Lieu et gestionnaire (Camptrack)
-- **Lieu** : un lieu « À définir » est créé une fois dans Camptrack et mis par défaut. On le corrige au
-  moment de planifier.
-- **Gestionnaire** : le compte Camptrack qui a la **même adresse e-mail** que la personne qui a validé la
-  proforma (ou que le commercial de la proforma). Sinon, un compte choisi une fois dans les réglages.
+### 4.7 Lieu et gestionnaire (Camptrack) — décidé le 23/12/2026 : tous deux définis dans Camptrack
+- **Lieu** : un lieu « À définir » est créé une fois dans Camptrack et mis par défaut. On le corrige dans
+  Camptrack, au moment de planifier ou en modifiant la campagne. Une campagne encore sur « À définir »
+  porte un badge pour qu'on ne l'oublie pas.
+- **Gestionnaire** : il est choisi dans Camptrack après la création. Proforma n'en envoie aucun.
+  - Aujourd'hui, le gestionnaire est obligatoire : c'est le compte qui a créé la campagne. Il n'est
+    utilisé qu'à 7 endroits (création, renouvellement, deux notifications, rapport, fiche de la
+    campagne). Aucun écran ne permet de le changer.
+  - Proposé : le rendre **facultatif** (migration Camptrack). Une campagne venue de Proforma arrive sans
+    gestionnaire, avec un badge « Gestionnaire à définir ». On le choisit dans la fenêtre « Planifier »
+    ou dans « Modifier la campagne » (nouveau champ).
+  - Les deux notifications qui visaient « superviseur, sinon gestionnaire » vont aux responsables des
+    campagnes quand il n'y a ni l'un ni l'autre.
 - Les responsables des campagnes reçoivent une **notification** dans Camptrack : « Nouvelle campagne à
   planifier : … (proforma PRO-…) ».
 
@@ -157,20 +180,28 @@ comme aujourd'hui (« Planifiée » si elle commence plus tard).
 - Champ « service Camptrack » sur le produit (migration Proforma), colonne et choix sur la page Produits.
 - Relier les produits existants (à faire une fois, à la main).
 
-**Étape 2 — Camptrack : clients reliés à Proforma**
+**Étape 2 — Camptrack : clients reliés à Proforma** (faite le 24/12/2026, branche Camptrack
+`feature/campagnes-depuis-proforma`)
 - Champ « identifiant Proforma » sur le client (migration Camptrack).
 - Recherche ou création du client à partir des données Proforma.
 - Page pour relier les anciens clients.
 
-**Étape 3 — Camptrack : recevoir les campagnes**
+**Étape 3 — Camptrack : recevoir les campagnes** (faite le 24/12/2026, même branche ; contrat des entrées :
+`docs/INTEGRATION_CAMPAGNES_PROFORMA.md` dans Camptrack)
 - Liste « Campagnes à planifier » avec bouton « Planifier » (migration Camptrack), et champ « durée
   prévue » sur la campagne.
 - Entrée de création réservée aux applications, avec un nouveau droit « créer une campagne » sur la clé.
   Elle ne crée jamais deux fois la même campagne.
-- Lieu « À définir », choix du gestionnaire, notification.
+- Pour « Joindre à une campagne existante » : liste des campagnes d'un client pour Proforma, et
+  rattachement d'une campagne à une proforma.
+- Lieu « À définir » par défaut ; gestionnaire rendu facultatif et choisi dans Camptrack (« Planifier »,
+  « Modifier la campagne ») ; badges « à définir » ; notification aux responsables des campagnes.
 
-**Étape 4 — Proforma : la validation crée les campagnes**
-- Fenêtre de validation agrandie (point 4.2).
+**Étape 4 — Proforma : la validation crée les campagnes** (faite le 24/12/2026 ; Camptrack a reçu en plus une
+recherche de campagnes par numéro ou nom, pour « Joindre »)
+- Réglage « 1 prestataire par unité » / « nombre à part » par service (Paramètres, migration Proforma).
+- Fenêtre de validation agrandie (point 4.2) : une campagne par service et par durée, type obligatoire.
+- Sur la fiche des proformas déjà validées : « Créer dans Camptrack » et « Joindre à une campagne existante ».
 - Fiches d'envoi (migration Proforma), envoi, reprise automatique, bouton « Renvoyer », affichage sur la
   fiche de la proforma.
 
@@ -200,16 +231,24 @@ les clients Proforma.
 ## 7. Questions à trancher
 
 1. ~~**Nom**~~ : tranché le 23/12/2026, une campagne par service, nommée « Nom de la campagne (Service) ».
-2. **Durée** : « 5 jours », ce sont 5 jours de calendrier ou 5 jours ouvrés ? « 1 mois » = du 10 janvier au
-   10 février ?
-3. **Prestataires** : on propose par défaut le même nombre que la quantité (1 tuktuk = 1 prestataire), à
-   corriger si besoin ?
-4. **Type** (masse ou proximité) : demandé à la validation, ou laissé à remplir dans Camptrack ?
-5. **Même service, durées différentes** (Tuktuk 1 mois + Tuktuk 2 semaines) : deux campagnes, ou une seule ?
-6. **Lieu** : d'accord pour « À définir » par défaut, corrigé au moment de planifier ?
-7. **Gestionnaire** : la personne qui valide la proforma, le commercial de la proforma, ou une personne
-   fixe côté campagnes ?
-8. **Proformas déjà validées** : on ne crée rien pour elles, ou un bouton « Créer dans Camptrack » sur leur
-   fiche ?
+2. ~~**Durée**~~ : tranché le 23/12/2026, les jours sont des jours ouvrés (point 4.5).
+3. ~~**Prestataires**~~ : tranché le 23/12/2026, réglage par service « 1 prestataire par unité » ou « nombre
+   à part », toujours modifiable à la validation (point 4.2).
+4. ~~**Type**~~ : tranché le 23/12/2026, demandé à la validation.
+5. ~~**Même service, durées différentes**~~ : tranché le 23/12/2026, deux campagnes.
+6. ~~**Lieu**~~ : tranché le 23/12/2026, « À définir » par défaut, corrigé dans Camptrack.
+7. ~~**Gestionnaire**~~ : tranché le 23/12/2026, choisi dans Camptrack après la création (point 4.7).
+8. ~~**Proformas déjà validées**~~ : tranché le 23/12/2026. Sur leur fiche, deux choix :
+   - **« Créer dans Camptrack »** : même fenêtre qu'à la validation ;
+   - **« Joindre à une campagne existante »** : on choisit une campagne Camptrack déjà créée (du même
+     client, sans proforma ou d'une autre), et elle est reliée à cette proforma.
+
+   Camptrack devra donc aussi lister ses campagnes pour Proforma et accepter d'en relier une (étape 3).
 9. **Renouvellement** (tuktuk prolongé) : une nouvelle proforma de prolongation doit-elle renouveler la
-   campagne existante dans Camptrack, plutôt qu'en créer une nouvelle ? C'est proposé pour plus tard.
+   campagne existante dans Camptrack, plutôt qu'en créer une nouvelle ? C'est proposé pour plus tard. Le
+   choix « Joindre à une campagne existante » couvre déjà une partie du besoin.
+10. ~~**Jours**~~ : tranché le 23/12/2026. Une durée en jours est un nombre de jours de déploiement, pas
+    forcément à la suite (5 jours sur 1 mois, dimanche compris). Elle ne sert pas à calculer la date de fin :
+    on saisit la période. Seules les durées en semaines et en mois donnent une date de fin calculée, qui
+    reste modifiable dans Camptrack. Plus tard, Camptrack pourra comparer les jours prévus aux jours
+    réellement faits (il a déjà les rapports journaliers).

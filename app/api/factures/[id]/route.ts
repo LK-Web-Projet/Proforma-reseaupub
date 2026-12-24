@@ -10,6 +10,8 @@ import { journaliserProforma, type AuteurHistorique } from "@/lib/proformaHistor
 import { fcfa, libelleStatutProforma } from "@/lib/proformaHistorique";
 import { libelleCampagne, SELECT_CAMPAGNE_PROFORMA } from "@/lib/campagneProforma";
 import { verifierCampagneProforma } from "@/lib/servicesCampagneServeur";
+import { lignesCampagneSchema } from "@/lib/campagnesCamptrack";
+import { enregistrerFichesEnvoi, envoyerFiches, messageBilan, verifierLignesCampagne } from "@/lib/campagnesCamptrackServeur";
 import { ENCAISSEMENT_ACTIF, verrouillerProforma } from "@/lib/annulationEcriture";
 import { verrouProforma, type VersionProforma } from "@/lib/proformaVerrou";
 import { TAUX_TVA } from "@/lib/taxes";
@@ -64,6 +66,8 @@ const updateInvoiceSchema = z.object({
   // Nom de campagne et services (obligatoires pour passer à « Validée », corrigeables ensuite).
   nomCampagne: z.string().optional().nullable(),
   servicesCampagneIds: z.array(z.string()).optional(),
+  // Campagnes à créer dans CampTrack (une par service et par durée), envoyées avec la validation.
+  campagnesCamptrack: lignesCampagneSchema.optional(),
   // Offre valable jusqu'au (« AAAA-MM-JJ ») : seulement avant validation.
   dateValidite: z.string().transform((j) => j.slice(0, 10)).optional(),
   // Motif de la révision, exigé quand la modification crée une nouvelle version (v2, v3…).
@@ -194,7 +198,7 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
   const {
     statut, produits, devise, paymentConditionPercentage, objet, gestionnaireId, info, isTaxExempt,
     isDiscountEnabled, discountType, discountValue, nomCampagne, servicesCampagneIds, dateValidite, motifRevision, echeancier, dateFinPrestation,
-    motifRemise, motifPerte, motifPerteDetail,
+    motifRemise, motifPerte, motifPerteDetail, campagnesCamptrack,
   } = validation.data;
   // Remise encadrée : réglages lus avant la transaction.
   const reglesRemise = await lireReglesRemise();
@@ -213,6 +217,15 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
     statut === "Valider" && statutAvant.statut !== "Valider"
   );
   if ("refus" in campagne) return NextResponse.json({ error: campagne.refus }, { status: 400 });
+  // Campagnes CampTrack : seulement au passage à « Validée » (ensuite : « Créer dans CampTrack »).
+  const validationEnCours = statut === "Valider" && statutAvant.statut !== "Valider";
+  if (campagnesCamptrack && campagnesCamptrack.length > 0 && !validationEnCours) {
+    return NextResponse.json({ error: "Les campagnes CampTrack s’envoient à la validation, ou depuis la fiche d’une proforma validée." }, { status: 400 });
+  }
+  const lignesCamptrack = validationEnCours ? campagnesCamptrack ?? [] : [];
+  const servicesCamptrack = lignesCamptrack.length > 0 ? await verifierLignesCampagne(prisma, id, lignesCamptrack) : null;
+  if (servicesCamptrack && "refus" in servicesCamptrack) return NextResponse.json({ error: servicesCamptrack.refus }, { status: 400 });
+  let fichesAEnvoyer: string[] = [];
 
   try {
     // Start a transaction
@@ -671,6 +684,11 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
         );
       }
 
+      // Validation : fiches d’envoi des campagnes CampTrack, envoyées une fois l’enregistrement fait.
+      if (servicesCamptrack && "services" in servicesCamptrack && finalUpdate.statut === "Valider" && currentInvoice.statut !== "Valider" && campagne.nom) {
+        fichesAEnvoyer = await enregistrerFichesEnvoi(tx, id, campagne.nom, lignesCamptrack, servicesCamptrack.services, auteur);
+      }
+
       return finalUpdate;
     }, {
       timeout: 30000, // base distante : chaque requête peut prendre une seconde
@@ -696,7 +714,10 @@ async function updateFacture(id: string, body: unknown, auteur: AuteurHistorique
       await notifierRemiseAApprouver(updatedFacture, auteur?.nom ?? auteur?.email ?? null).catch((e) => console.error("[remise] notification :", e));
     }
 
-    return NextResponse.json(updatedFacture);
+    // Envoi à CampTrack : la proforma reste validée même s’il échoue (refait par le planificateur).
+    const envoiCamptrack = fichesAEnvoyer.length > 0 ? await envoyerFiches(fichesAEnvoyer) : null;
+
+    return NextResponse.json({ ...updatedFacture, ...(envoiCamptrack ? { envoiCamptrack: { ...envoiCamptrack, message: messageBilan(envoiCamptrack) } } : {}) });
 
   } catch (error: Error | unknown) {
     if (error instanceof ModificationRefusee) return NextResponse.json({ error: error.message }, { status: 400 });
@@ -731,7 +752,7 @@ const CHAMPS_CONTENU = [
   "isTaxExempt", "isDiscountEnabled", "discountType", "discountValue", "echeancier", "motifRemise",
 ] as const;
 // Nom de campagne : donné à la validation, corrigé ensuite par qui peut valider ou modifier.
-const CHAMPS_CAMPAGNE = ["nomCampagne", "servicesCampagneIds"] as const;
+const CHAMPS_CAMPAGNE = ["nomCampagne", "servicesCampagneIds", "campagnesCamptrack"] as const;
 
 async function modifierAvecDroits(id: string, body: unknown) {
   const droits = await getDroits();

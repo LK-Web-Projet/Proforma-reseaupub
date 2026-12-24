@@ -21,6 +21,72 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-24 — Campagnes depuis Proforma : étape 4, la validation crée les campagnes dans Camptrack
+
+**Demande / Contexte**
+Suite du plan `docs/plan-campagnes-camptrack.md` : à la validation d'une proforma, créer ses campagnes dans Camptrack (une par service et par durée), sans ressaisie. Pour les proformas déjà validées : « Créer dans CampTrack » et « Joindre une campagne existante ».
+
+**Modifications apportées**
+- Base (migration `20261228100000_envois_campagnes_camptrack`, ajouts seulement, **à appliquer par l'utilisateur**) :
+  - réglage `prestatairesParUnite` sur chaque service (vrai par défaut) ;
+  - table `EnvoiCampagneCamptrack` : une fiche par campagne envoyée (valeurs envoyées, état, réponse de Camptrack, essais).
+- Règles sans base : `lib/campagnesCamptrack.ts` (regroupement par service et par durée, nom « Nom (Service) » avec la durée si le service revient, fin calculée pour semaines et mois, refus). Testées dans `tests/campagnesCamptrack.test.ts` (14 tests).
+- Envoi : `lib/campagnesCamptrackServeur.ts` et `lib/camptrackClient.ts`.
+  - La validation (`app/api/factures/[id]/route.ts`) enregistre les fiches dans la même transaction, puis les envoie. La proforma reste validée si Camptrack ne répond pas.
+  - Camptrack injoignable, en panne ou clé refusée : la fiche reste « à envoyer ». Le planificateur la renvoie à chaque passage pendant une heure, puis une fois par heure.
+  - Refus de Camptrack (données) : la fiche passe « refusée » et attend « Renvoyer ».
+  - Clé `proforma:service:durée` : jamais deux campagnes pour la même clé, même en cas de double envoi.
+- Fenêtre de validation (`CampagneProformaDialog`) : interrupteur « Créer les campagnes dans CampTrack » (activé par défaut).
+  - Une carte par campagne : service, durée, quantité, prestataires, type (obligatoire), début et fin facultatifs. Elle dit si la campagne sera datée ou ira « À planifier ».
+  - Le premier type choisi remplit les autres.
+  - Les prestataires suivent la quantité pour les services « 1 par unité ».
+  - Interrupteur coupé : on choisit les services comme avant.
+- Fiche de la proforma : le bloc « Campagnes liées » devient « Campagnes CampTrack » (`components/proforma/CampagnesCamptrackCard.tsx`).
+  - Il montre les campagnes vues dans Camptrack, « à planifier » comprises, et les envois en attente ou refusés avec « Renvoyer ».
+  - Pour une proforma validée : « Créer dans CampTrack » et « Joindre une campagne existante ». La recherche se fait par client, ou par numéro ou nom de campagne.
+  - Nouvelles entrées : `app/api/factures/[id]/camptrack` (lecture, création), `…/renvoyer` et `…/joindre`.
+  - Droits : comme le nom de campagne, « Valider » ou « Modifier le contenu », et la proforma doit être dans la portée.
+- Paramètres → Services de campagne : colonne « Prestataires » avec un interrupteur « 1 par unité » / « Nombre à part » (`PATCH /api/services-campagne`).
+- Historique de la proforma : nouvelle action « Campagnes CampTrack » (campagnes à créer, campagne jointe).
+- Camptrack (même branche `feature/campagnes-depuis-proforma`) : recherche de campagnes par numéro ou nom, pour « Joindre ».
+
+**Erreurs rencontrées & solutions**
+- Le garde-fou `tests/droitsRoutes.test.ts` ne voyait pas le contrôle des droits fait dans une fonction commune → chaque route appelle maintenant `getDroits()` elle-même, puis la fonction commune vérifie le droit et la portée.
+
+**À tester / points d'attention**
+- Migrations à appliquer : Proforma (`20261227100000_produits_services_campagne` et `20261228100000_envois_campagnes_camptrack`) et Camptrack (`20261224100757_campagnes_depuis_proforma`).
+- La clé de Proforma dans Camptrack doit avoir `campagnes.ecriture` et `campagnes.modification` (si c'est une clé créée dans l'administration de Camptrack).
+- Le renvoi automatique ne tourne que là où le planificateur est allumé (`SCHEDULER_ENABLED=true`). Ailleurs, utiliser « Renvoyer ».
+- À essayer sur les bases de test :
+  - validation avec et sans date, et avec une durée en jours ;
+  - Camptrack arrêté pendant la validation, puis « Renvoyer » ;
+  - « Créer dans CampTrack » deux fois (mise à jour, pas de doublon) ;
+  - « Joindre ».
+- Pas encore fait (étape 5) : une proforma modifiée ou annulée après coup ne met pas encore à jour ni n'annule ses campagnes.
+
+---
+## 2026-12-24 — Campagnes depuis Proforma : étapes 2 et 3 faites dans Camptrack
+
+**Demande / Contexte**
+Côté Camptrack, faire tout ce qu'il faut (API et écrans) pour recevoir les campagnes des proformas validées, sur une nouvelle branche partant de `fix/review_code`.
+
+**Modifications apportées**
+- Aucune dans le code de Proforma. Le plan `docs/plan-campagnes-camptrack.md` marque les étapes 2 et 3 comme faites.
+- Dans Camptrack, branche `feature/campagnes-depuis-proforma` (détail dans son `HISTORIQUE.md` et dans `docs/INTEGRATION_CAMPAGNES_PROFORMA.md`) :
+  - clients reliés à Proforma ;
+  - liste « À planifier » et bouton « Planifier » ;
+  - gestionnaire facultatif ;
+  - durée prévue ;
+  - lieu « À définir » ;
+  - entrées pour Proforma : envoyer, annuler, lister, joindre une campagne existante.
+
+**Erreurs rencontrées & solutions**
+- Voir l'historique de Camptrack.
+
+**À tester / points d'attention**
+- L'étape 4 (Proforma envoie les campagnes à la validation) s'appuiera sur le contrat décrit dans Camptrack.
+
+---
 ## 2026-12-23 — Produits reliés aux services Camptrack (étape 1 du plan des campagnes)
 
 **Demande / Contexte**
@@ -49,6 +115,13 @@ Première étape de `docs/plan-campagnes-camptrack.md`. Décision : une campagne
 - Pas d'essai dans le navigateur : la base de test ne répondait pas (réseau).
 
 **À tester / points d'attention**
+- Décidé ensuite (plan mis à jour) :
+  - une durée en jours = nombre de jours de déploiement, pas forcément à la suite (5 jours sur 1 mois) : gardée sur la campagne, sans calcul de date de fin ; semaines et mois donnent une date de fin calculée ;
+  - réglage par service « 1 prestataire par unité » ou « nombre à part » (flyers), toujours modifiable ;
+  - type demandé à la validation ;
+  - une campagne par service et par durée ;
+  - sur les proformas déjà validées : « Créer dans Camptrack » ou « Joindre à une campagne existante ».
+- Décidé aussi : le lieu (« À définir » par défaut) et le gestionnaire d'une campagne venue de Proforma sont choisis dans Camptrack après la création. Dans Camptrack, le gestionnaire devra devenir facultatif : il est aujourd'hui obligatoire, mais utilisé à 7 endroits seulement.
 - Appliquer la migration, puis relier les produits existants sur la page Produits (filtre « Sans service »).
 - Rien ne crée encore de campagne : c'est l'objet des étapes suivantes du plan.
 

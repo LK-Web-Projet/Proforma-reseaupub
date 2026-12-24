@@ -8,6 +8,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
+import { CampagnesCamptrackEditeur, usePropositionCamptrack } from '@/components/proforma/CampagnesCamptrackEditeur';
+import { refusLignesCampagne, type LigneCampagne, type LigneProformaPourCampagne } from '@/lib/campagnesCamptrack';
 import { useDroits } from '@/components/DroitsProvider';
 import {
   EXEMPLE_NOM_CAMPAGNE,
@@ -32,6 +35,8 @@ export interface ProformaPourCampagne extends CampagneDeProforma {
 export interface SaisieCampagne {
   nomCampagne: string;
   servicesCampagneIds: string[];
+  /** À la validation : campagnes à créer dans CampTrack (une par service et par durée). */
+  campagnesCamptrack?: LigneCampagne[];
 }
 
 /** Liste des services de campagne (Paramètres), chargée une fois par page. */
@@ -60,18 +65,30 @@ export function CampagneProformaDialog({
   proforma,
   mode,
   onConfirmer,
+  lignesProforma,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   proforma: ProformaPourCampagne | null;
   mode: 'VALIDATION' | 'CORRECTION';
   onConfirmer: (saisie: SaisieCampagne) => Promise<void>;
+  /** Lignes de la proforma en cours de modification (sinon, celles enregistrées). */
+  lignesProforma?: LigneProformaPourCampagne[];
 }) {
   const { peut } = useDroits();
   const [services, setServices] = useState<ServiceCampagneOption[] | null>(null);
   const [nom, setNom] = useState('');
   const [choisis, setChoisis] = useState<string[]>(['']);
   const [envoi, setEnvoi] = useState(false);
+  // Validation : campagnes à créer dans CampTrack, proposées d’après les produits (une par service et
+  // par durée). Sans interrupteur, on revient au simple choix des services.
+  const validation = mode === 'VALIDATION';
+  const [creerCamptrack, setCreerCamptrack] = useState(true);
+  const [lignesSaisies, setLignesSaisies] = useState<LigneCampagne[] | null>(null);
+  const proposition = usePropositionCamptrack(proforma?.id ?? null, open && validation, lignesProforma);
+  const donneesCamptrack = proposition && 'donnees' in proposition ? proposition : null;
+  const lignesCamptrack = lignesSaisies ?? donneesCamptrack?.lignes ?? null;
+  const avecCamptrack = validation && creerCamptrack;
 
   const suggestion = useMemo(
     () => suggestionNomCampagne(proforma?.objet, proforma?.client?.nom),
@@ -90,6 +107,8 @@ export function CampagneProformaDialog({
     setNom(proforma.nomCampagne || suggestion);
     const actuels = servicesDeProforma(proforma).map((s) => s.id);
     setChoisis(actuels.length > 0 ? actuels : ['']);
+    setCreerCamptrack(true);
+    setLignesSaisies(null);
     chargerServicesCampagne().then(setServices);
   }, [open, proforma, suggestion]);
 
@@ -101,16 +120,29 @@ export function CampagneProformaDialog({
   const nomDuService = (id: string) => proposes.find((s) => s.id === id)?.nom ?? '';
 
   const nomPropre = normaliserNomCampagne(nom);
-  const idsChoisis = choisis.filter(Boolean);
-  const apercu = libelleCampagne(nomPropre, idsChoisis.map(nomDuService));
+  const idsServicesCamptrack = Array.from(new Set((lignesCamptrack ?? []).map((l) => l.serviceId).filter(Boolean)));
+  const idsChoisis = avecCamptrack ? idsServicesCamptrack : choisis.filter(Boolean);
+  const nomServiceCamptrack = (id: string) => donneesCamptrack?.donnees.services.find((s) => s.id === id)?.nom ?? nomDuService(id);
+  const apercu = libelleCampagne(nomPropre, idsChoisis.map(avecCamptrack ? nomServiceCamptrack : nomDuService));
   const nomValide = nomPropre.length >= NOM_CAMPAGNE_MIN && nomPropre.length <= NOM_CAMPAGNE_MAX;
-  const pret = nomValide && idsChoisis.length > 0 && !envoi;
+  const refusCamptrack = avecCamptrack
+    ? !lignesCamptrack
+      ? 'Chargement des campagnes…'
+      : lignesCamptrack.length === 0
+        ? 'Ajoutez au moins une campagne, ou décochez « Créer les campagnes dans CampTrack ».'
+        : refusLignesCampagne(lignesCamptrack)
+    : null;
+  const pret = nomValide && idsChoisis.length > 0 && !refusCamptrack && !envoi;
 
   const confirmer = async () => {
     if (!pret) return;
     setEnvoi(true);
     try {
-      await onConfirmer({ nomCampagne: nomPropre, servicesCampagneIds: Array.from(new Set(idsChoisis)) });
+      await onConfirmer({
+        nomCampagne: nomPropre,
+        servicesCampagneIds: Array.from(new Set(idsChoisis)),
+        ...(avecCamptrack && lignesCamptrack ? { campagnesCamptrack: lignesCamptrack } : {}),
+      });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Enregistrement impossible.');
     } finally {
@@ -118,11 +150,9 @@ export function CampagneProformaDialog({
     }
   };
 
-  const validation = mode === 'VALIDATION';
-
   return (
     <Dialog open={open} onOpenChange={(o) => !envoi && onOpenChange(o)}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className={validation ? 'max-h-[92vh] overflow-y-auto sm:max-w-2xl' : 'sm:max-w-lg'}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Megaphone className="h-5 w-5 text-fuchsia-600" />
@@ -130,7 +160,7 @@ export function CampagneProformaDialog({
           </DialogTitle>
           <DialogDescription>
             {validation
-              ? 'Pour valider, donnez le nom de la campagne et son ou ses services. Ils s’affichent ensuite sous le numéro de la proforma, dans les budgets et les bons de commande.'
+              ? 'Pour valider, donnez le nom de la campagne et ses campagnes CampTrack (une par service et par durée). Le nom s’affiche ensuite sous le numéro de la proforma, dans les budgets et les bons de commande.'
               : 'Le nom et les services s’affichent sous le numéro de la proforma, dans les budgets et les bons de commande. Chaque changement est noté dans l’historique.'}
             {proforma?.objet ? ` Objet : « ${proforma.objet} ».` : ''}
           </DialogDescription>
@@ -172,6 +202,36 @@ export function CampagneProformaDialog({
             {nom && !nomValide && <p className="text-xs text-destructive">Au moins {NOM_CAMPAGNE_MIN} caractères.</p>}
           </div>
 
+          {validation && (
+            <div className="space-y-3 rounded-lg border border-fuchsia-100 p-3">
+              <label className="flex items-center justify-between gap-3">
+                <span>
+                  <span className="block text-sm font-medium">Créer les campagnes dans CampTrack</span>
+                  <span className="block text-xs text-muted-foreground">
+                    Décochez si la campagne existe déjà dans CampTrack : vous pourrez la joindre depuis la fiche.
+                  </span>
+                </span>
+                <Switch checked={creerCamptrack} onCheckedChange={setCreerCamptrack} aria-label="Créer les campagnes dans CampTrack" />
+              </label>
+              {creerCamptrack &&
+                (proposition && 'erreur' in proposition ? (
+                  <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    {proposition.erreur} Décochez pour valider sans créer les campagnes.
+                  </p>
+                ) : !donneesCamptrack || !lignesCamptrack ? (
+                  <p className="text-xs text-muted-foreground">Chargement des campagnes…</p>
+                ) : (
+                  <CampagnesCamptrackEditeur
+                    lignes={lignesCamptrack}
+                    onChange={setLignesSaisies}
+                    services={donneesCamptrack.donnees.services}
+                    nomCampagne={nomPropre}
+                  />
+                ))}
+            </div>
+          )}
+
+          {!avecCamptrack && (
           <div className="space-y-1.5">
             <label className="text-sm font-medium">Service{choisis.length > 1 ? 's' : ''} *</label>
             {services === null ? (
@@ -232,10 +292,16 @@ export function CampagneProformaDialog({
             )}
           </div>
 
+          )}
+
           {apercu && (
             <p className="rounded-md bg-muted/50 px-3 py-2 text-sm">
               Affiché : <span className="font-semibold text-fuchsia-700">{apercu}</span>
             </p>
+          )}
+
+          {avecCamptrack && refusCamptrack && lignesCamptrack && lignesCamptrack.length > 1 && (
+            <p className="text-xs font-medium text-amber-800">{refusCamptrack}</p>
           )}
 
           <DialogFooter>
