@@ -21,6 +21,135 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-31 — Correction : « Motif de perte inconnu. Invalid input » à chaque enregistrement d'une proforma
+
+**Demande / Contexte**
+Toute modification d'une proforma échouait à l'enregistrement avec ce message, alors que le motif de perte ne doit être demandé qu'à l'archivage ou à l'annulation.
+
+**Modifications apportées**
+- `app/(main)/facture/[id]/page.tsx` : l'écran renvoyait la fiche entière, y compris le motif de perte vide (null). Il ne l'envoie plus ; seule la fenêtre d'archivage / annulation l'envoie.
+- `app/api/factures/[id]/route.ts` : le serveur accepte un motif de perte vide (null) et le traite comme « non fourni », au lieu de le refuser.
+
+**Erreurs rencontrées & solutions**
+- Cause : le contrôle du serveur acceptait « absent » mais pas « vide » ; l'écran envoyait « vide ». Corrigé des deux côtés.
+
+**À tester / points d'attention**
+- Modifier une proforma en brouillon puis enregistrer : plus d'erreur.
+- Archiver ou annuler une proforma : la fenêtre du motif s'ouvre toujours.
+
+---
+## 2026-12-31 — Page « Mon profil » et modification des comptes par l'admin
+
+**Demande / Contexte**
+Chaque utilisateur doit avoir sa page de profil : changer son nom, voir sa dernière connexion et ce qui lui est utile. L'admin doit pouvoir tout modifier : nom, e-mail, mot de passe.
+Pas de nouveau rôle : la case « Gérer les comptes » des rôles donne déjà l'accès à Paramètres → Utilisateurs. La page Profil est ouverte à tout utilisateur connecté, chacun pour son compte.
+
+**Modifications apportées**
+- Base : `User.connexionPrecedente` (migration `20261231100000_connexion_precedente`). À chaque connexion, la dernière devient la précédente (`lib/auth/session.ts`). Un changement de mot de passe ne compte pas comme une connexion.
+- Page `/profil` (`app/(main)/profil/page.tsx`), ouverte depuis le nom en bas du menu :
+  - mon compte : nom modifiable ; e-mail, rôle, départements, date de création ;
+  - connexions : dernière et précédente, avec un conseil si une connexion n'est pas reconnue ; durée de connexion du compte ;
+  - appareils connectés : navigateur et système, IP, connecté depuis, dernière activité, « Cet appareil » ; déconnecter un appareil ou tous les autres ;
+  - mot de passe : changement.
+  - L'e-mail (identifiant de connexion) se change par l'admin seulement : une faute de frappe bloquerait la connexion.
+- Routes : `GET`/`PATCH /api/me/profil` (nom seulement) ; `POST /api/me/sessions` (ses propres sessions seulement).
+- `lib/auth/appareil.ts` : nom lisible de l'appareil (« Chrome sur Windows »…).
+- Utilisateurs (admin) :
+  - bouton crayon « Modifier le compte » : nom, e-mail (refusé s'il est déjà pris), dernière et précédente connexion, nombre d'appareils connectés, « Déconnecter de partout » ;
+  - `PATCH /api/users/[id]` accepte `nom`, `email`, `deconnecter` ;
+  - garde-fou : un admin ne peut pas désactiver son propre compte, ni se donner un rôle sans « Gérer les comptes » ;
+  - les messages de refus du serveur s'affichent tels quels.
+- Menu : le nom et l'e-mail mènent à « Mon profil » (le changement de mot de passe y est) ; titre de la page sur mobile.
+- Tests : `tests/authInterne.test.ts` (+4 tests, 198 au total).
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Migration `20261231100000_connexion_precedente` à appliquer (base de test, puis production au démarrage).
+- La connexion précédente ne se remplit qu'à partir de la deuxième connexion après cette mise à jour.
+
+---
+## 2026-12-28 — Connexion interne (fin de Clerk), étape 2 : la bascule
+
+**Demande / Contexte**
+Suite de `docs/plan-auth-interne.md` : Proforma gère seul la connexion. Branche `feature/connexion-interne` (depuis `review_code`), pas encore en production.
+
+**Modifications apportées**
+- Connexion :
+  - page `/sign-in` : même présentation, formulaire de Proforma (`components/auth/FormulaireConnexion.tsx`), retour à la page demandée après connexion ;
+  - `POST /api/auth/connexion` : même message que l'e-mail existe ou non ; 5 essais ratés → attente de 15 minutes ; compte désactivé refusé ;
+  - `POST /api/auth/deconnexion`.
+- Mot de passe :
+  - `POST /api/auth/mot-de-passe` : l'utilisateur change le sien (icône clé en bas du menu) ; ses autres appareils sont déconnectés ;
+  - mot de passe provisoire : page `/changer-mot-de-passe` imposée par le middleware tant qu'il n'est pas changé.
+- `middleware.ts` : lit le jeton signé du cookie (plus de Clerk). Pages ouvertes : connexion, accès refusé, intégration, connexion/déconnexion. Contrôle par page inchangé (`ENABLE_PAGE_PERMISSIONS`). Exécuté sous Node (`runtime: "nodejs"`).
+- `lib/auth/serveur.ts` : `auth()` (même forme que celle de Clerk) et `utilisateurConnecte()`.
+  - Relit la session en base à chaque requête.
+  - Réémet le cookie quand il le faut, et le retire si la session est coupée.
+  - Toutes les routes et `lib/authz.ts` / `lib/budgetAuth.ts` l'utilisent.
+- Identité à l'écran : `GET /api/me/droits` renvoie aussi le compte (nom, e-mail, rôle) ; `DroitsProvider` l'expose. Menu latéral (nom, e-mail, changer le mot de passe, déconnexion), Paramètres et formulaire de budget s'en servent.
+- Utilisateurs (admin, `Paramètres → Utilisateurs`) :
+  - création avec mot de passe provisoire (bouton « Proposer ») ;
+  - clé « mot de passe provisoire » : l'utilisateur est déconnecté de partout ;
+  - interrupteur « Sans expiration » : compte d'agent, connexion d'un an, mot de passe non provisoire ;
+  - dernière connexion, et marques « Aucun » / « Provisoire » ;
+  - compte désactivé : sessions coupées.
+  - Le mot de passe chiffré ne sort jamais par l'API.
+- Plus de synchronisation Clerk : `syncUserMetadata` et `syncAllUsersForRole` retirés. Un rôle modifié se répercute au prochain renouvellement du jeton (5 minutes au plus).
+- Démarrage (`instrumentation.ts`) : plus de création automatique des comptes depuis Clerk. `lib/bootstrapAdminUsers.ts` et `scripts/seed-admin-users.ts` supprimés, remplacés par `scripts/creer-admin.ts` (premier admin ou reprise de la main, mot de passe provisoire affiché une fois).
+- `scripts/rattacher-compte-lecture-seule.ts` : sans Clerk ; coche aussi « connexion sans expiration » pour l'agent IA.
+- Planificateur : ménage des sessions expirées chaque nuit à 3 h.
+- Tests de bout en bout : connexion par le formulaire ; plus de comptes Clerk à supprimer.
+- Paquets `@clerk/nextjs` et `@clerk/testing` retirés (`package.json`, `package-lock.json`, `pnpm-lock.yaml`).
+- Tests : `tests/authInterne.test.ts` (+5 tests), `tests/droitsRoutes.test.ts` (routes de connexion et déconnexion déclarées ouvertes) ; 194 au total.
+
+**Erreurs rencontrées & solutions**
+- Une session coupée en base mais un cookie encore valide aurait fait tourner en boucle (connexion → accueil → connexion). Corrigé : `auth()` retire le cookie, et le menu ne renvoie à la connexion que sur une vraie réponse « non connecté » (pas sur une panne).
+
+**À tester / points d'attention**
+- Pas essayé dans le navigateur ici : la migration `20261230100000_connexion_interne` doit d'abord être appliquée et les mots de passe importés sur la base de test, avec `AUTH_SECRET` (32 caractères au moins) dans `.env`.
+- À essayer : connexion, mauvais mot de passe, attente après 5 essais, déconnexion, changement de mot de passe, mot de passe provisoire donné par l'admin, compte désactivé pendant qu'il est connecté, agent IA.
+- Production (DevOps) : `AUTH_SECRET` avant le déploiement ; import des mots de passe ; plus tard, retirer `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` de `infra/Dockerfile` et `.github/workflows/deploy.yml` (non touchés : inutilisée et sans danger d'ici là).
+
+---
+## 2026-12-28 — Connexion interne (fin de Clerk), étape 1 : préparation
+
+**Demande / Contexte**
+Gérer la connexion dans Proforma, sans Clerk. Décisions de l'utilisateur :
+- mots de passe actuels repris de l'export Clerk ;
+- mot de passe oublié : l'admin seul (mot de passe provisoire) ;
+- 7 jours sans venir → déconnecté ;
+- connexion sans expiration pour le compte agent IA.
+
+Plan complet : `docs/plan-auth-interne.md`. Cette étape ne change rien pour les utilisateurs : Clerk reste la connexion utilisée.
+
+**Modifications apportées**
+- Base (`prisma/schema.prisma`, migration `20261230100000_connexion_interne`) :
+  - sur les comptes : mot de passe chiffré, « doit changer son mot de passe », « connexion sans expiration », dernière connexion ;
+  - nouvelle table `SessionUtilisateur` (une ligne par connexion, coupée à la déconnexion, à la désactivation ou au changement de mot de passe).
+  - Les identifiants des comptes (ceux de Clerk) sont gardés : aucune donnée liée n'est touchée.
+- `lib/auth/motDePasse.ts` : chiffrement et vérification bcrypt (même format et même coût que Clerk et CampTrack), règles d'un nouveau mot de passe, temps de réponse égal qu'un compte existe ou non.
+- `lib/auth/jeton.ts` : jeton signé du cookie de session (compte, session, sections), lisible par le middleware. Réémis toutes les 5 minutes. 7 jours, ou 1 an pour un compte sans expiration. Nouvelle variable `AUTH_SECRET`.
+- `lib/auth/session.ts` : ouverture, lecture (refuse une session coupée, expirée ou d'un compte désactivé ; repousse l'échéance à l'usage), fermeture, purge.
+- `lib/auth/essaisConnexion.ts` : 5 essais ratés en 15 minutes pour un e-mail → attente de 15 minutes.
+- `lib/auth/importClerk.ts` + `scripts/importer-mots-de-passe-clerk.ts` : reprise des mots de passe depuis l'export CSV de Clerk.
+  - Essai par défaut, `--appliquer` pour écrire.
+  - Comptes retrouvés par identifiant Clerk, sinon par e-mail.
+  - Liste des comptes sans mot de passe repris.
+  - N'affiche jamais les mots de passe chiffrés.
+- Paquets `bcryptjs` 3.0.3 et `jose` 5.10.0, versions exactes, dans `package.json`, `package-lock.json` et `pnpm-lock.yaml`.
+- Tests : `tests/authInterne.test.ts` (9 tests, 189 au total).
+
+**Erreurs rencontrées & solutions**
+- Coût bcrypt 12 trop lent en JavaScript pur (environ 1 s par vérification) → 10, comme Clerk et CampTrack.
+
+**À tester / points d'attention**
+- Migration à appliquer (base de test, puis production au démarrage du conteneur).
+- Récupérer l'export des utilisateurs dans Clerk et vérifier qu'il contient bien `password_digest`. Lancer l'import en essai, puis avec `--appliquer`, dans chaque base. Supprimer l'export ensuite.
+- Étape suivante : la bascule (page de connexion, déconnexion, changement de mot de passe, gestion admin, fin de Clerk dans le code).
+
+---
 ## 2026-12-24 — CampTrack : les campagnes prévues par la proforma sont envoyées avec la liste des proformas
 
 **Demande / Contexte**

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import prisma from "@/lib/prisma";
-import { PAGE_KEYS, reponseMigrationManquante, requireCanManageUsers, syncAllUsersForRole } from "@/lib/authz";
+import { PAGE_KEYS, reponseMigrationManquante, requireCanManageUsers } from "@/lib/authz";
 import { isPageKey, permissionsCoherentes } from "@/lib/permissions";
 
 const roleUpdateSchema = z.object({
@@ -73,8 +73,8 @@ export async function PATCH(
       }
     });
 
-    // Le rôle a changé : resynchroniser tous les comptes qui l'utilisent.
-    await syncAllUsersForRole(id);
+    // Les sessions des comptes de ce rôle reprennent les nouvelles sections au prochain
+    // renouvellement de leur jeton (quelques minutes, lib/auth/jeton.ts).
 
     const updated = await prisma.role.findUnique({ where: { id }, include: { pages: true, permissions: true } });
     return NextResponse.json(updated);

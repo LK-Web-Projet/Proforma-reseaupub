@@ -5,7 +5,7 @@ import { join } from "path";
 import { mkdirSync, existsSync } from "fs";
 import { writeFile } from "fs/promises";
 import { assertAllowedUpload, safeUploadFileName } from "@/lib/uploadSecurity";
-import { auth } from "@clerk/nextjs/server";
+import { auth } from "@/lib/auth/serveur";
 import { CategorieDepense, NatureDepense, NatureEncaissement, SourceDepense } from "@prisma/client";
 import { codeMoyenSchema } from "@/lib/moyensPaiement";
 import { erreurMoyenEtCaisse } from "@/lib/moyensPaiementServeur";

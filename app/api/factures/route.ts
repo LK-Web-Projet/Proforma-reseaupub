@@ -8,7 +8,7 @@ import prisma from "@/lib/prisma";
 import { TAUX_TVA } from "@/lib/taxes";
 import { ENCAISSEMENT_ACTIF } from "@/lib/annulationEcriture";
 import { Prisma } from "@prisma/client";
-import { auth } from "@clerk/nextjs/server";
+import { auth } from "@/lib/auth/serveur";
 import { getEntrepriseConfig } from "@/lib/entreprise";
 import { safeCreatedById, getDroits, peut, requirePermission } from "@/lib/authz";
 import { filtrePorteeProformas } from "@/lib/proformaPortee";

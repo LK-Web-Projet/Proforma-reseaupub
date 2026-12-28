@@ -49,13 +49,25 @@ model RolePermission {
 }
 
 model User {
-  id        String   @id // = Clerk userId
+  id        String   @id // identifiant Clerk pour les comptes d’avant la connexion interne, cuid ensuite
   email     String   @unique
   nom       String
   roleId    String
   role      Role     @relation(fields: [roleId], references: [id])
   active    Boolean  @default(true)
   createdAt DateTime @default(now())
+
+  // Connexion gérée par Proforma (docs/plan-auth-interne.md). Mot de passe chiffré (bcrypt) ; vide tant
+  // qu’il n’a pas été repris de Clerk ou donné par l’admin.
+  motDePasseHash        String?
+  /// Mot de passe provisoire donné par l’admin : à changer à la connexion suivante.
+  doitChangerMotDePasse Boolean              @default(false)
+  /// Compte d’agent (ex. agent IA) : session d’un an au lieu de 7 jours sans venir.
+  sessionSansExpiration Boolean              @default(false)
+  derniereConnexion     DateTime?
+  /// Connexion d’avant la dernière (page Profil : repérer une connexion qui ne vient pas de soi).
+  connexionPrecedente   DateTime?
+  sessions              SessionUtilisateur[]
 
   facturesCreees                   Invoice[]                     @relation("InvoiceCreatedBy")
   clientsCrees                     Client[]                      @relation("ClientCreatedBy")
@@ -634,21 +646,21 @@ model DocumentProforma {
 // id = identifiant du service dans CampTrack (id_service) ; actif = false quand il n'existe plus dans
 // CampTrack (il reste affiché sur les proformas qui l'ont). Voir lib/servicesCampagneServeur.ts.
 model ServiceCampagne {
-  id            String                   @id
-  nom           String
-  description   String?
-  actif         Boolean                  @default(true)
+  id                   String                   @id
+  nom                  String
+  description          String?
+  actif                Boolean                  @default(true)
   // Dernière mise à jour depuis CampTrack (la liste est relue quand elle date de plus de 10 minutes).
-  synchroniseLe DateTime                 @default(now())
+  synchroniseLe        DateTime                 @default(now())
   // Nombre de prestataires proposé à la validation : vrai = un par unité (tuktuk, tricycle…),
   // faux = nombre à part (flyers : 1 000 flyers, 2 personnes). Réglage de Proforma : la mise à jour
   // depuis CampTrack ne le touche jamais.
-  prestatairesParUnite Boolean           @default(true)
-  createdAt     DateTime                 @default(now())
-  updatedAt     DateTime                 @updatedAt
-  proformas     InvoiceServiceCampagne[]
-  produits      Produit[]
-  envoisCamptrack EnvoiCampagneCamptrack[]
+  prestatairesParUnite Boolean                  @default(true)
+  createdAt            DateTime                 @default(now())
+  updatedAt            DateTime                 @updatedAt
+  proformas            InvoiceServiceCampagne[]
+  produits             Produit[]
+  envoisCamptrack      EnvoiCampagneCamptrack[]
 }
 
 // Campagne à créer dans CampTrack pour une proforma validée (docs/plan-campagnes-camptrack.md) :
@@ -1875,4 +1887,21 @@ model PaiementCampTrack {
   cashJournalEntryId Int?         @unique
   createdAt          DateTime     @default(now())
   cashJournalEntry   CashJournal? @relation(fields: [cashJournalEntryId], references: [id])
+}
+
+/// Session de connexion (docs/plan-auth-interne.md). Le cookie porte un jeton signé avec l’id de la
+/// session ; la ligne permet de couper une session (déconnexion, compte désactivé, mot de passe changé).
+model SessionUtilisateur {
+  id               String   @id @default(cuid())
+  userId           String
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  creeLe           DateTime @default(now())
+  /// Dernière utilisation (mise à jour au plus une fois toutes les quelques minutes).
+  derniereActivite DateTime @default(now())
+  expireLe         DateTime
+  ip               String?
+  appareil         String?
+
+  @@index([userId])
+  @@index([expireLe])
 }

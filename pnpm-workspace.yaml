@@ -1,5 +1,4 @@
 onlyBuiltDependencies:
-  - '@clerk/shared'
   - '@prisma/client'
   - '@prisma/engines'
   - core-js

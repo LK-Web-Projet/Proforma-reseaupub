@@ -1,18 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { clerkClient } from "@clerk/nextjs/server";
 import prisma from "@/lib/prisma";
-import { requireCanManageUsers, syncUserMetadata } from "@/lib/authz";
+import { requireCanManageUsers } from "@/lib/authz";
+import { chiffrerMotDePasse, refusMotDePasse } from "@/lib/auth/motDePasse";
+import { fermerSessionsDuCompte } from "@/lib/auth/session";
+import { auth } from "@/lib/auth/serveur";
 
 const updateUserSchema = z.object({
+  nom: z.string().trim().min(2, "Le nom doit contenir au moins 2 caractères.").max(100, "Le nom est trop long (100 caractères au plus).").optional(),
+  // E-mail = identifiant de connexion : l'utilisateur se connectera avec le nouveau.
+  email: z.string().trim().toLowerCase().email("E-mail invalide.").max(200).optional(),
+  // Déconnecter le compte de tous ses appareils.
+  deconnecter: z.literal(true).optional(),
   roleId: z.string().min(1).optional(),
   active: z.boolean().optional(),
-  password: z.string().min(8, "Le mot de passe doit contenir au moins 8 caractères.").optional(),
+  // Mot de passe provisoire donné par l'admin (mot de passe oublié) : à changer à la connexion suivante.
+  password: z.string().max(200).optional(),
+  // Compte d'agent (ex. agent IA) : session d'un an au lieu de 7 jours sans venir.
+  sessionSansExpiration: z.boolean().optional(),
   // Départements du compte (budgets collectifs) : la liste complète remplace l'ancienne.
   departementIds: z.array(z.string()).optional(),
 });
 
-// PATCH /api/users/[id] - Changer le rôle et/ou activer/désactiver un compte
+// PATCH /api/users/[id] - Changer le nom, l'e-mail, le rôle, activer/désactiver un compte, donner un
+// mot de passe provisoire, régler la connexion sans expiration, déconnecter de partout. Désactivé ou mot de passe remis : ses sessions sont
+// coupées tout de suite.
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -26,7 +38,7 @@ export async function PATCH(
     const body = await request.json();
     const validation = updateUserSchema.safeParse(body);
     if (!validation.success) {
-      return NextResponse.json({ error: validation.error.format() }, { status: 400 });
+      return NextResponse.json({ error: validation.error.issues[0]?.message ?? "Données invalides." }, { status: 400 });
     }
 
     const existing = await prisma.user.findUnique({ where: { id } });
@@ -34,7 +46,27 @@ export async function PATCH(
       return NextResponse.json({ error: "Utilisateur introuvable." }, { status: 404 });
     }
 
-    const { roleId, active, password, departementIds } = validation.data;
+    const { nom, email, deconnecter, roleId, active, password, departementIds, sessionSansExpiration } = validation.data;
+
+    // Garde-fou : un admin ne se bloque pas lui-même (compte désactivé, ou rôle sans la gestion des comptes).
+    const { userId: moi } = await auth();
+    if (id === moi) {
+      if (active === false) return NextResponse.json({ error: "Vous ne pouvez pas désactiver votre propre compte." }, { status: 400 });
+      if (roleId && roleId !== existing.roleId) {
+        const nouveau = await prisma.role.findUnique({ where: { id: roleId }, select: { canManageUsers: true } });
+        if (nouveau && !nouveau.canManageUsers) {
+          return NextResponse.json({ error: "Ce rôle ne permet pas de gérer les comptes : vous perdriez l'accès à cette page. Demandez à un autre administrateur." }, { status: 400 });
+        }
+      }
+    }
+    if (email && email !== existing.email.toLowerCase()) {
+      const pris = await prisma.user.findFirst({ where: { email: { equals: email, mode: "insensitive" }, id: { not: id } }, select: { id: true } });
+      if (pris) return NextResponse.json({ error: "Un autre compte utilise déjà cet e-mail." }, { status: 400 });
+    }
+    if (password !== undefined) {
+      const refus = refusMotDePasse(password);
+      if (refus) return NextResponse.json({ error: refus }, { status: 400 });
+    }
     if (departementIds) {
       const uniques = [...new Set(departementIds)];
       const trouves = await prisma.departement.count({ where: { id: { in: uniques } } });
@@ -43,7 +75,7 @@ export async function PATCH(
         prisma.utilisateurDepartement.deleteMany({ where: { userId: id } }),
         prisma.utilisateurDepartement.createMany({ data: uniques.map((departementId) => ({ userId: id, departementId })) }),
       ]);
-      if (roleId === undefined && active === undefined && !password) return NextResponse.json({ success: true, departementIds: uniques });
+      if ([nom, email, deconnecter, roleId, active, password, sessionSansExpiration].every((v) => v === undefined)) return NextResponse.json({ success: true, departementIds: uniques });
     }
 
     if (roleId) {
@@ -53,44 +85,26 @@ export async function PATCH(
       }
     }
 
-    const client = await clerkClient();
-
-    if (password) {
-      try {
-        // Changer le mot de passe déconnecte l'utilisateur de ses autres sessions actives,
-        // par sécurité (ex: si le compte a été compromis ou que l'admin réinitialise après un doute).
-        await client.users.updateUser(id, { password, signOutOfOtherSessions: true });
-      } catch (clerkError: unknown) {
-        console.error("Erreur Clerk lors du changement de mot de passe:", clerkError);
-        const message =
-          clerkError && typeof clerkError === "object" && "errors" in clerkError
-            ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              (clerkError as any).errors?.[0]?.longMessage
-            : undefined;
-        return NextResponse.json(
-          { error: message || "Impossible de changer le mot de passe (trop faible ?)." },
-          { status: 400 }
-        );
-      }
-    }
-
+    const sansExpiration = sessionSansExpiration ?? existing.sessionSansExpiration;
     const updated = await prisma.user.update({
       where: { id },
-      data: { roleId, active },
+      data: {
+        nom,
+        email,
+        roleId,
+        active,
+        sessionSansExpiration,
+        ...(password !== undefined
+          ? // Provisoire, sauf pour un compte d'agent (connexion sans expiration) qui garde celui donné.
+            { motDePasseHash: await chiffrerMotDePasse(password), doitChangerMotDePasse: !sansExpiration }
+          : {}),
+      },
+      omit: { motDePasseHash: true },
       include: { role: true },
     });
 
-    // Un compte désactivé est aussi banni côté Clerk pour l'empêcher réellement de se connecter,
-    // pas seulement de perdre l'accès aux pages.
-    if (active !== undefined && active !== existing.active) {
-      if (active) {
-        await client.users.unbanUser(id);
-      } else {
-        await client.users.banUser(id);
-      }
-    }
-
-    await syncUserMetadata(id);
+    // Compte désactivé, ou mot de passe remis (doute sur le compte, oubli) : déconnecté de partout.
+    if (deconnecter || password !== undefined || (active === false && existing.active)) await fermerSessionsDuCompte(id);
 
     return NextResponse.json(updated);
   } catch (error) {

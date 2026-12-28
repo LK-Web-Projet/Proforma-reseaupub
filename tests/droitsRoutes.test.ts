@@ -25,10 +25,13 @@ const CONTROLES = [
 ];
 
 /**
- * Routes volontairement ouvertes, avec la raison. Vide aujourd'hui : en ajouter une seulement si elle
- * doit vraiment être publique.
+ * Routes volontairement ouvertes, avec la raison. En ajouter une seulement si elle doit vraiment être
+ * publique.
  */
-const ROUTES_OUVERTES: Record<string, string> = {};
+const ROUTES_OUVERTES: Record<string, string> = {
+  "app/api/auth/connexion/route.ts": "connexion : c'est elle qui vérifie l'e-mail et le mot de passe",
+  "app/api/auth/deconnexion/route.ts": "déconnexion : ferme seulement la session du cookie présenté",
+};
 
 const routes = (readdirSync(RACINE, { recursive: true }) as string[])
   .filter((f) => f.endsWith(`${sep}route.ts`) || f === "route.ts")

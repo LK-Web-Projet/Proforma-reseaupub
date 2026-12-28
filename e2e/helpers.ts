@@ -1,5 +1,4 @@
 import { expect, type Browser, type Locator, type Page } from "@playwright/test";
-import { clerk, setupClerkTestingToken } from "@clerk/testing/playwright";
 import { PrismaClient } from "@prisma/client";
 
 export const prisma = new PrismaClient();
@@ -11,17 +10,21 @@ export interface Session {
 }
 
 /**
- * Ouvre un navigateur isolé et connecte le compte (connexion Clerk par mot de passe, avec le
- * jeton de test qui contourne la protection anti-robot). Chaque rôle a sa propre session.
+ * Ouvre un navigateur isolé et connecte le compte par le formulaire de connexion (connexion interne,
+ * docs/plan-auth-interne.md). Chaque rôle a sa propre session. Les comptes de test sont créés avec un
+ * mot de passe provisoire : il est accepté tel quel ici (pas de changement imposé pendant les tests).
  */
 export async function connecter(browser: Browser, email: string, password: string): Promise<Session> {
   const context = await browser.newContext();
   const page = await context.newPage();
   const erreurs: string[] = [];
   page.on("pageerror", (e) => erreurs.push(e.message));
-  await setupClerkTestingToken({ page });
+  await prisma.user.updateMany({ where: { email: { equals: email, mode: "insensitive" } }, data: { doitChangerMotDePasse: false } });
   await page.goto("/sign-in");
-  await clerk.signIn({ page, signInParams: { strategy: "password", identifier: email, password } });
+  await page.getByLabel("E-mail").fill(email);
+  await page.getByLabel("Mot de passe", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Se connecter" }).click();
+  await page.waitForURL((url) => !url.pathname.startsWith("/sign-in"));
   return { page, erreurs, fermer: () => context.close() };
 }
 

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { auth } from "@/lib/auth/serveur";
 import prisma from "@/lib/prisma";
 import { safeCreatedById, requireAnyPage, requirePermission } from "@/lib/authz";
 import { saveFournisseurDocuments, describeFsError } from "@/lib/uploadFournisseurDocument";

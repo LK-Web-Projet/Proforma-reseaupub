@@ -15,7 +15,6 @@
     "bootstrap:admin-users": "tsx scripts/seed-admin-users.ts"
   },
   "dependencies": {
-    "@clerk/nextjs": "^6.35.2",
     "@hookform/resolvers": "^5.2.1",
     "@prisma/client": "^6.13.0",
     "@radix-ui/react-avatar": "^1.1.10",
@@ -31,11 +30,13 @@
     "@radix-ui/react-tabs": "^1.1.2",
     "@radix-ui/react-toast": "^1.2.14",
     "@radix-ui/react-tooltip": "^1.2.8",
+    "bcryptjs": "3.0.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "date-fns": "^4.1.0",
     "html2canvas": "^1.4.1",
+    "jose": "5.10.0",
     "jspdf": "^4.2.0",
     "lucide-react": "^0.533.0",
     "marked": "15.0.12",
@@ -58,7 +59,6 @@
     "zod": "^4.0.13"
   },
   "devDependencies": {
-    "@clerk/testing": "1.13.10",
     "@eslint/eslintrc": "^3",
     "@playwright/test": "1.56.1",
     "@tailwindcss/postcss": "^4.1.12",

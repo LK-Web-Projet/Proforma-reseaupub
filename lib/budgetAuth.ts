@@ -1,4 +1,4 @@
-import { auth, currentUser } from "@clerk/nextjs/server";
+import { auth, utilisateurConnecte } from "@/lib/auth/serveur";
 import { NextResponse } from "next/server";
 import type { TypeBudget } from "@prisma/client";
 import prisma from "@/lib/prisma";
@@ -61,19 +61,15 @@ export async function getBudgetCapabilities(): Promise<BudgetCapabilities | null
   const { userId } = await auth();
   if (!userId) return null;
 
-  const clerkUser = await currentUser();
   const [dbUser, config] = await Promise.all([
     prisma.user.findUnique({ where: { id: userId }, include: { role: { include: { pages: true } } } }),
     getEntrepriseConfig(),
   ]);
 
-  const email = (dbUser?.email ?? clerkUser?.emailAddresses[0]?.emailAddress ?? "").toLowerCase();
+  const email = (dbUser?.email ?? "").toLowerCase();
   if (!email) return null;
 
-  const name =
-    dbUser?.nom ||
-    [clerkUser?.firstName, clerkUser?.lastName].filter(Boolean).join(" ") ||
-    null;
+  const name = dbUser?.nom || null;
 
   const role = dbUser && dbUser.active ? dbUser.role : null;
 
@@ -113,13 +109,11 @@ export async function getBudgetCapabilities(): Promise<BudgetCapabilities | null
   };
 }
 
-/** Identité Clerk de l'utilisateur connecté (utilisée aussi par les bons de commande fournisseur). */
+/** Identité de l'utilisateur connecté (utilisée aussi par les bons de commande fournisseur). */
 export async function getCurrentUserIdentity(): Promise<{ email: string | null; name: string | null }> {
-  const user = await currentUser();
+  const user = await utilisateurConnecte();
   if (!user) return { email: null, name: null };
-  const email = user.emailAddresses[0]?.emailAddress ?? null;
-  const name = [user.firstName, user.lastName].filter(Boolean).join(" ") || null;
-  return { email, name };
+  return { email: user.email, name: user.nom || null };
 }
 
 /** Vrai si l'utilisateur intervient dans le circuit (voit toutes les demandes, pas seulement les siennes). */

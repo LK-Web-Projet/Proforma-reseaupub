@@ -19,7 +19,7 @@ Le projet est une application web full-stack basée sur **Next.js** avec le **Ap
 - **Langage** : [TypeScript](https://www.typescriptlang.org/)
 - **Base de Données** : [PostgreSQL](https://www.postgresql.org/)
 - **ORM** : [Prisma](https://www.prisma.io/)
-- **Authentification** : [Clerk](https://clerk.com/)
+- **Authentification** : gérée par Proforma (e-mail + mot de passe, sessions en base) — voir `docs/plan-auth-interne.md`
 - **UI Components** : [shadcn/ui](https://ui.shadcn.com/)
 - **Styling** : [Tailwind CSS](https://tailwindcss.com/)
 - **Validation de Données** : (Probablement Zod, à confirmer dans le code)
@@ -84,12 +84,13 @@ Les pages principales de l'application sont organisées dans le dossier `app/(ma
 | `/statistiques` | `/statistiques` | Dashboard avec des indicateurs de performance. |
 | `/gestionnaire` | `/gestionnaire` | Page de gestion des commerciaux. |
 
-## 6. Authentification avec Clerk
+## 6. Authentification (connexion interne)
 
-L'authentification est gérée par **Clerk**.
-- Le `middleware.ts` à la racine protège les routes de l'application. Seuls les utilisateurs authentifiés peuvent accéder aux pages, à l'exception de la page de connexion.
-- La page `app/sign-in` contient l'interface de connexion fournie par Clerk.
-- Les informations de l'utilisateur connecté sont accessibles via les hooks de Clerk (`@clerk/nextjs`).
+La connexion est gérée par **Proforma** (plus de Clerk depuis le 28/12/2026, voir `docs/plan-auth-interne.md`).
+- Le `middleware.ts` à la racine lit le jeton signé du cookie de session et protège les pages ; les routes relisent la session en base (`lib/auth/serveur.ts` : `auth()`, `utilisateurConnecte()`).
+- La page `app/sign-in` contient le formulaire de connexion (`components/auth/FormulaireConnexion.tsx`).
+- Côté écran, le compte connecté vient de `useDroits().utilisateur` (`components/DroitsProvider.tsx`).
+- Variable obligatoire : `AUTH_SECRET` (32 caractères au moins).
 
 ## 7. Scripts Utilitaires (`prisma/scripts/`)
 

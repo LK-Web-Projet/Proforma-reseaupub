@@ -105,6 +105,7 @@ const TITRES: [string, string][] = [
   ["/notifications", "Notifications"],
   ["/recherche", "Recherche"],
   ["/aide", "Aide"],
+  ["/profil", "Mon profil"],
 ];
 
 export function titrePage(chemin: string): string {

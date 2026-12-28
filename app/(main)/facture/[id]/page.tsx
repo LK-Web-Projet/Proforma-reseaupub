@@ -459,7 +459,8 @@ export default function FactureDetailPage() {
     const totalHT = formData.produits?.reduce((acc, p) => acc + computeLineTotal(p), 0) || 0;
     const tva = formData.isTaxExempt ? 0 : totalHT * TAUX_TVA;
     const totalTTC = totalHT + tva;
-    const { dateValidite: _dateFiche, ...donneesFiche } = formData;
+    // Le motif de perte n'est envoyé que par la fenêtre d'archivage / annulation (`perte`), jamais avec la fiche.
+    const { dateValidite: _dateFiche, motifPerte: _motifFiche, motifPerteDetail: _detailFiche, ...donneesFiche } = formData;
     const updatedData = {
       ...(editionContenu
         ? { ...donneesFiche, totalHT, tva, totalTTC, produits: formData.produits?.map(p => ({...p, montantTotal: computeLineTotal(p)})), echeancier: echeancierSaisi }

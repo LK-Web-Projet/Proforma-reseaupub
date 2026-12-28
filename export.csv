@@ -1,0 +1,13 @@
+id,first_name,last_name,username,primary_email_address,primary_phone_number,verified_email_addresses,unverified_email_addresses,verified_phone_numbers,unverified_phone_numbers,totp_secret,password_digest,password_hasher,created_at,backup_codes
+user_30xfc0Iw2XWv6u1H3dZmlGWwZ3W,,,bryan,informatique@reseaupub.com,,informatique@reseaupub.com,,,,,$2a$10$rBxTjy2Z2JPIbfwRBx5d3.HXxPLYhj8v49sXv0Mc9muwBPIp4w1Za,bcrypt,2025-08-07T13:43:39Z,
+user_318ZMkSXqzvYvTTnt9kteBcZSfX,AGBETOU,Karamatou,karamatou_agbetou,karamatouabgetou@reseaupub.com,,karamatouabgetou@reseaupub.com,,,,,$2a$10$X13zI80n3ZwoLaSdku31yeLBVioUrbVUQtsaYxLXG7/IUbDcIlaMi,bcrypt,2025-08-11T10:20:13Z,
+user_318ZoGfpK7BvbdFBA6TcJDhxqHJ,finance,reseaupub,finance_rp,finance@reseaupub.com,,alimatou.akadiri@reseaupub.com|finance@reseaupub.com,,,,,$2a$10$vKIvgZAL9oid2vx3jWAhFeWsYTWuO4LSwHWR5VWNUFUfbqlodPdG2,bcrypt,2025-08-11T10:23:52Z,
+user_35ObuM1zH7VXINT0fELADTYzz1z,MANANE,Ibrahim,ibrahimemanane,ibrahime.manane@reseaupub.com,,ibrahime.manane@reseaupub.com,,,,,$2a$10$uPMe4ttHITOpveSkgAe70ubwG.Y4py6Sy5MmnfAAVkLXIWllP8Z3.,bcrypt,2025-11-12T21:51:26Z,
+user_35yiWlopJJQKCiRwWJF3DeYvNlh,Dolorès ,Service Client,serviceclient,info@reseaupub.com,,info@reseaupub.com,,,,,$2a$10$EyiyPL7d14ZXDms1IgsGruVjk9wNtf3T7501jvvgkofZusZaJTXry,bcrypt,2025-11-25T16:39:05Z,
+user_3K3GMq81eohIHEac6Bv74fy9i8H,JOSUÉ ,,josue,conformitereseaupub@gmail.com,,conformitereseaupub@gmail.com,,,,,$2a$10$SJbI9xBuMdUFd0r5NABkLeRdcuj4ji.AJTRHkwJX79Xxi1VjB9hEe,bcrypt,2026-09-30T14:33:12Z,
+user_3MbsXtE8cwu1bPcdTJwYbrzHeLH,RH ALAPINI,,sandroalapini,rh@reseaupub.com,,rh@reseaupub.com,,,,,$2a$10$TgR4/HnyjE8ulayBneaQc.joHFdrJGXKvRgBJsSutQAxlK6Wg9OCS,bcrypt,2026-11-25T18:17:24Z,
+user_3MdspAx6lNa1p0kjElr74R0susA,marius,,marius9970,marius@reseaupub.com,,marius@reseaupub.com,marius.hounsa@reseaupub.com,,,,$2a$10$Smp84ihTJkdn3wvo4U0P0OW2GloTV4qFLrwPZyGf0pvmQ/FocAw26,bcrypt,2026-11-26T11:19:18Z,
+user_3MrjIIwKk2hVcKbLBLXOFfR4lha,test,,admin8509,admin@proforma.com,,admin@proforma.com,,,,,$2a$10$s9Pe5e25l6nZkzNr0oYkHOzhS2Rtu/qon1DZxQCDYrobJNikWAz6K,bcrypt,2026-12-01T08:58:18Z,
+user_3NBbIZsLb0qrMsGS7Gi2kXGukEX,ai agent,,agent-ia8381,agent-ia@reseaupub.com,,agent-ia@reseaupub.com,,,,,$2a$10$kGQr1S6ueaD6X7AYC3P4LuSK6.rQwIAB.fvNG0or72gSxkLwaxqjq,bcrypt,2026-12-08T09:48:48Z,
+user_3Nvl73hq6JyL3jxTiTFxyi23lpB,ORNELLA (REGIE),,regis7239,regie@reseaupub.com,,regie@reseaupub.com,,,,,$2a$10$pdyB9/xo9go.YFR/FClMx.GPACYtVsAr8O0Cautdrwv4d6Fa6xVQS,bcrypt,2026-12-24T18:00:50Z,
+user_3O6evRbc7ud7vgiNddlGAHGGPV7,Sergio FOLLYGAN,,sergio6163,sergio@reseaupub.com,,sergio@reseaupub.com,,,,,$2a$10$SJc33iKsgCSgCwzW60phneuByfMXcAAzvV8XB5ukt7nqePYjYoKfa,bcrypt,2026-12-28T14:37:53Z,

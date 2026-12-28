@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { useUser } from '@clerk/nextjs';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -175,12 +174,8 @@ const formatMontant = (value: number) =>
   new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'XOF' }).format(value);
 
 export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demandeId, initialData }: DemandeBudgetFormProps) {
-  const { user } = useUser();
-  const { peut } = useDroits();
-  const nomUtilisateurCourant =
-    [user?.firstName, user?.lastName].filter(Boolean).join(' ') ||
-    user?.primaryEmailAddress?.emailAddress ||
-    'Moi';
+  const { peut, utilisateur } = useDroits();
+  const nomUtilisateurCourant = utilisateur?.nom || utilisateur?.email || 'Moi';
 
   const [form, setForm] = useState(emptyForm);
   // Premier type proposé : Mensuel (ordre des cartes : Mensuel, Campagne, Ponctuel, Tiers).

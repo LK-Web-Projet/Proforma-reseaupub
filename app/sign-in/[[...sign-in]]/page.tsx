@@ -1,6 +1,7 @@
 "use client";
 
-import { SignIn } from "@clerk/nextjs";
+import { Suspense } from "react";
+import FormulaireConnexion from "@/components/auth/FormulaireConnexion";
 import Image from "next/image";
 import { FileText, Building2, Wallet, BarChart3 } from "lucide-react";
 
@@ -88,35 +89,10 @@ export default function SignInPage() {
             <p className="mt-1 text-sm text-gray-500">Connectez-vous à votre espace de gestion</p>
           </div>
 
-          {/* Formulaire Clerk, stylisé pour correspondre à la charte graphique */}
-          <SignIn
-            fallbackRedirectUrl="/"
-            appearance={{
-              layout: {
-                logoPlacement: "none",
-                socialButtonsPlacement: "bottom",
-              },
-              variables: {
-                colorPrimary: "#ef0b53",
-                borderRadius: "0.5rem",
-              },
-              elements: {
-                rootBox: "w-full",
-                card: "shadow-none border-0 bg-transparent p-0 w-full",
-                headerTitle: "hidden",
-                headerSubtitle: "hidden",
-                formButtonPrimary:
-                  "h-11 bg-[#ef0b53] hover:bg-[#b01044] text-white font-semibold rounded-lg shadow-md shadow-[#ef0b53]/20 hover:shadow-[#ef0b53]/30 transition-all duration-200 normal-case text-sm",
-                formFieldInput:
-                  "h-11 bg-white border-gray-200 rounded-lg focus:border-[#ef0b53] focus:ring-[#ef0b53]/20",
-                formFieldLabel: "text-sm font-medium text-gray-700",
-                footerActionLink: "text-[#ef0b53] hover:text-[#b01044]",
-                dividerLine: "bg-gray-200",
-                dividerText: "text-gray-400",
-                socialButtonsBlockButton: "h-11 border-gray-200 hover:bg-gray-50 rounded-lg",
-              },
-            }}
-          />
+          {/* Connexion gérée par Proforma (docs/plan-auth-interne.md) */}
+          <Suspense fallback={null}>
+            <FormulaireConnexion />
+          </Suspense>
 
           {/* Footer */}
           <p className="text-center text-xs text-gray-400">
