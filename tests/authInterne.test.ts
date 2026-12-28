@@ -11,6 +11,7 @@ import { chiffrerMotDePasse, estHashBcrypt, motDePasseProvisoire, refusMotDePass
 import { aRenouveler, dureeSessionSecondes, lireJeton, signerJeton, RENOUVELER_APRES_SECONDES } from "@/lib/auth/jeton";
 import { attenteAvantEssai, noterEchec, noterReussite, viderEssais, ESSAIS_MAX } from "@/lib/auth/essaisConnexion";
 import { lireCsv, lireExportClerk } from "@/lib/auth/importClerk";
+import { libelleAppareil } from "@/lib/auth/appareil";
 
 process.env.AUTH_SECRET = "secret-de-test-assez-long-pour-hs256-0123456789";
 
@@ -150,5 +151,38 @@ describe("Bascule : plus de Clerk, routes et écrans branchés", () => {
   it("compte désactivé ou mot de passe remis : sessions coupées", () => {
     assert.match(lire("app/api/users/[id]/route.ts"), /fermerSessionsDuCompte\(id\)/);
     assert.match(lire("app/api/auth/mot-de-passe/route.ts"), /fermerSessionsDuCompte\(user\.id\)/);
+  });
+});
+
+describe("Profil et gestion des comptes", () => {
+  const lire = (f: string) => readFileSync(path.join(process.cwd(), f), "utf8");
+
+  it("nom lisible des appareils connectés", () => {
+    assert.equal(libelleAppareil("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"), "Chrome sur Windows");
+    assert.equal(libelleAppareil("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"), "Safari sur iPhone");
+    assert.equal(libelleAppareil("Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Edg/131.0"), "Edge sur Windows");
+    assert.equal(libelleAppareil("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"), "Chrome sur Android");
+    assert.equal(libelleAppareil("python-requests/2.32"), "Autre appareil (programme, agent)");
+    assert.equal(libelleAppareil(null), "Appareil inconnu");
+  });
+
+  it("la connexion précédente est gardée à chaque connexion (pas au changement de mot de passe)", () => {
+    assert.match(lire("lib/auth/session.ts"), /"connexionPrecedente" = "derniereConnexion"/);
+    assert.match(lire("app/api/auth/mot-de-passe/route.ts"), /nouvelleConnexion: false/);
+  });
+
+  it("profil : l'utilisateur change seulement son nom ; ses sessions seulement", () => {
+    const profil = lire("app/api/me/profil/route.ts");
+    assert.match(profil, /where: \{ id: droits\.userId \}, data: \{ nom: lu\.data\.nom \}/);
+    assert.doesNotMatch(profil, /email:\s*lu\.data/);
+    assert.match(lire("app/api/me/sessions/route.ts"), /where: \{ id: lu\.data\.id, userId: droits\.userId \}/);
+  });
+
+  it("admin : nom, e-mail (unique), déconnexion ; ne peut pas se bloquer lui-même", () => {
+    const route = lire("app/api/users/[id]/route.ts");
+    assert.match(route, /Un autre compte utilise déjà cet e-mail/);
+    assert.match(route, /Vous ne pouvez pas désactiver votre propre compte/);
+    assert.match(route, /ne permet pas de gérer les comptes/);
+    assert.match(route, /deconnecter \|\| password !== undefined/);
   });
 });

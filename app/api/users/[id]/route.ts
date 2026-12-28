@@ -4,8 +4,14 @@ import prisma from "@/lib/prisma";
 import { requireCanManageUsers } from "@/lib/authz";
 import { chiffrerMotDePasse, refusMotDePasse } from "@/lib/auth/motDePasse";
 import { fermerSessionsDuCompte } from "@/lib/auth/session";
+import { auth } from "@/lib/auth/serveur";
 
 const updateUserSchema = z.object({
+  nom: z.string().trim().min(2, "Le nom doit contenir au moins 2 caractères.").max(100, "Le nom est trop long (100 caractères au plus).").optional(),
+  // E-mail = identifiant de connexion : l'utilisateur se connectera avec le nouveau.
+  email: z.string().trim().toLowerCase().email("E-mail invalide.").max(200).optional(),
+  // Déconnecter le compte de tous ses appareils.
+  deconnecter: z.literal(true).optional(),
   roleId: z.string().min(1).optional(),
   active: z.boolean().optional(),
   // Mot de passe provisoire donné par l'admin (mot de passe oublié) : à changer à la connexion suivante.
@@ -16,8 +22,8 @@ const updateUserSchema = z.object({
   departementIds: z.array(z.string()).optional(),
 });
 
-// PATCH /api/users/[id] - Changer le rôle, activer/désactiver un compte, donner un mot de passe
-// provisoire, régler la connexion sans expiration. Désactivé ou mot de passe remis : ses sessions sont
+// PATCH /api/users/[id] - Changer le nom, l'e-mail, le rôle, activer/désactiver un compte, donner un
+// mot de passe provisoire, régler la connexion sans expiration, déconnecter de partout. Désactivé ou mot de passe remis : ses sessions sont
 // coupées tout de suite.
 export async function PATCH(
   request: NextRequest,
@@ -32,7 +38,7 @@ export async function PATCH(
     const body = await request.json();
     const validation = updateUserSchema.safeParse(body);
     if (!validation.success) {
-      return NextResponse.json({ error: validation.error.format() }, { status: 400 });
+      return NextResponse.json({ error: validation.error.issues[0]?.message ?? "Données invalides." }, { status: 400 });
     }
 
     const existing = await prisma.user.findUnique({ where: { id } });
@@ -40,7 +46,23 @@ export async function PATCH(
       return NextResponse.json({ error: "Utilisateur introuvable." }, { status: 404 });
     }
 
-    const { roleId, active, password, departementIds, sessionSansExpiration } = validation.data;
+    const { nom, email, deconnecter, roleId, active, password, departementIds, sessionSansExpiration } = validation.data;
+
+    // Garde-fou : un admin ne se bloque pas lui-même (compte désactivé, ou rôle sans la gestion des comptes).
+    const { userId: moi } = await auth();
+    if (id === moi) {
+      if (active === false) return NextResponse.json({ error: "Vous ne pouvez pas désactiver votre propre compte." }, { status: 400 });
+      if (roleId && roleId !== existing.roleId) {
+        const nouveau = await prisma.role.findUnique({ where: { id: roleId }, select: { canManageUsers: true } });
+        if (nouveau && !nouveau.canManageUsers) {
+          return NextResponse.json({ error: "Ce rôle ne permet pas de gérer les comptes : vous perdriez l'accès à cette page. Demandez à un autre administrateur." }, { status: 400 });
+        }
+      }
+    }
+    if (email && email !== existing.email.toLowerCase()) {
+      const pris = await prisma.user.findFirst({ where: { email: { equals: email, mode: "insensitive" }, id: { not: id } }, select: { id: true } });
+      if (pris) return NextResponse.json({ error: "Un autre compte utilise déjà cet e-mail." }, { status: 400 });
+    }
     if (password !== undefined) {
       const refus = refusMotDePasse(password);
       if (refus) return NextResponse.json({ error: refus }, { status: 400 });
@@ -53,7 +75,7 @@ export async function PATCH(
         prisma.utilisateurDepartement.deleteMany({ where: { userId: id } }),
         prisma.utilisateurDepartement.createMany({ data: uniques.map((departementId) => ({ userId: id, departementId })) }),
       ]);
-      if (roleId === undefined && active === undefined && password === undefined && sessionSansExpiration === undefined) return NextResponse.json({ success: true, departementIds: uniques });
+      if ([nom, email, deconnecter, roleId, active, password, sessionSansExpiration].every((v) => v === undefined)) return NextResponse.json({ success: true, departementIds: uniques });
     }
 
     if (roleId) {
@@ -67,6 +89,8 @@ export async function PATCH(
     const updated = await prisma.user.update({
       where: { id },
       data: {
+        nom,
+        email,
         roleId,
         active,
         sessionSansExpiration,
@@ -80,7 +104,7 @@ export async function PATCH(
     });
 
     // Compte désactivé, ou mot de passe remis (doute sur le compte, oubli) : déconnecté de partout.
-    if (password !== undefined || (active === false && existing.active)) await fermerSessionsDuCompte(id);
+    if (deconnecter || password !== undefined || (active === false && existing.active)) await fermerSessionsDuCompte(id);
 
     return NextResponse.json(updated);
   } catch (error) {

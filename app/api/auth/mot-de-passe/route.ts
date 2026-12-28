@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
 
   await prisma.user.update({ where: { id: user.id }, data: { motDePasseHash: await chiffrerMotDePasse(nouveau), doitChangerMotDePasse: false } });
   await fermerSessionsDuCompte(user.id);
-  const { jeton, dureeSecondes } = await ouvrirSession({ ...user, doitChangerMotDePasse: false }, await origineRequete());
+  const { jeton, dureeSecondes } = await ouvrirSession({ ...user, doitChangerMotDePasse: false }, { ...(await origineRequete()), nouvelleConnexion: false });
   const reponse = NextResponse.json({ ok: true });
   reponse.cookies.set(COOKIE_SESSION, jeton, optionsCookie(dureeSecondes));
   return reponse;

@@ -12,12 +12,19 @@ export async function GET() {
 
   try {
     const users = await prisma.user.findMany({
-      include: { role: { select: { id: true, nom: true } }, departements: { select: { departementId: true } } },
+      include: {
+        role: { select: { id: true, nom: true } },
+        departements: { select: { departementId: true } },
+        // Appareils où le compte est connecté en ce moment.
+        _count: { select: { sessions: { where: { expireLe: { gt: new Date() } } } } },
+      },
       orderBy: { createdAt: "desc" },
     });
 
     // Jamais le mot de passe chiffré : seulement s'il y en a un.
-    return NextResponse.json(users.map(({ motDePasseHash, ...u }) => ({ ...u, aUnMotDePasse: !!motDePasseHash })));
+    return NextResponse.json(
+      users.map(({ motDePasseHash, _count, ...u }) => ({ ...u, aUnMotDePasse: !!motDePasseHash, appareilsConnectes: _count.sessions }))
+    );
   } catch (error) {
     console.error("Erreur lors de la récupération des utilisateurs:", error);
     return NextResponse.json({ error: "Erreur interne du serveur" }, { status: 500 });

@@ -2,9 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next-nprogress-bar";
-import { KeyRound, LogOut } from "lucide-react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import FormulaireMotDePasse from "@/components/auth/FormulaireMotDePasse";
+import { LogOut } from "lucide-react";
 import { seDeconnecter } from "@/components/auth/BoutonDeconnexion";
 import { cn } from "@/lib/utils";
 import { APP_VERSION } from "@/lib/version";
@@ -275,7 +273,6 @@ export function AppSidebar() {
   const { droits, utilisateur, nonConnecte, charge } = useDroits();
   const canSeePage = (key: PageKey) => !!droits?.pages.includes(key);
   const voitBudget = canSeePage("budget");
-  const [motDePasseOuvert, setMotDePasseOuvert] = useState(false);
 
   const router = useRouter();
   const [isDashboardOpen, setIsDashboardOpen] = useState(false);
@@ -527,29 +524,20 @@ export function AppSidebar() {
           </SidebarMenu>
         )}
         <InstallerApplication className="mx-2 w-auto" />
-        <div className="flex items-center gap-2 pl-2">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary text-xs font-bold uppercase">
-            {(utilisateur.nom || utilisateur.email).slice(0, 2)}
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-semibold">{utilisateur.nom}</div>
-            <div className="truncate text-xs text-gray-400">{utilisateur.email}</div>
-          </div>
-          <button type="button" onClick={() => setMotDePasseOuvert(true)} title="Changer mon mot de passe" aria-label="Changer mon mot de passe" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-900">
-            <KeyRound className="h-4 w-4" />
-          </button>
+        <div className="flex items-center gap-1 pl-1">
+          <Link href="/profil" title="Mon profil" className="flex min-w-0 flex-1 items-center gap-2 rounded-md p-1 hover:bg-gray-100">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary text-xs font-bold uppercase">
+              {(utilisateur.nom || utilisateur.email).slice(0, 2)}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-semibold">{utilisateur.nom}</div>
+              <div className="truncate text-xs text-gray-400">{utilisateur.email}</div>
+            </div>
+          </Link>
           <button type="button" onClick={() => void seDeconnecter()} title="Se déconnecter" aria-label="Se déconnecter" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-900">
             <LogOut className="h-4 w-4" />
           </button>
         </div>
-        <Dialog open={motDePasseOuvert} onOpenChange={setMotDePasseOuvert}>
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle>Changer mon mot de passe</DialogTitle>
-            </DialogHeader>
-            <FormulaireMotDePasse apres={() => setMotDePasseOuvert(false)} />
-          </DialogContent>
-        </Dialog>
         <div className="border-t border-gray-200 pt-4 text-xs text-gray-500">
           <span>
             V-{APP_VERSION} © {new Date().getFullYear()} Proforma. All rights reserved. By Bryan Lk - lk.corp

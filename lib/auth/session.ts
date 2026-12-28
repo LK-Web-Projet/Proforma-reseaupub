@@ -16,6 +16,8 @@ const ACTIVITE_MIN_MS = 5 * 60 * 1000;
 interface Origine {
   ip?: string | null;
   appareil?: string | null;
+  /** Faux quand la session remplace celle en cours (mot de passe changé) : ce n'est pas une nouvelle connexion. */
+  nouvelleConnexion?: boolean;
 }
 
 async function pagesDuCompte(userId: string): Promise<string[]> {
@@ -42,7 +44,10 @@ export async function ouvrirSession(
     }),
     pagesDuCompte(user.id),
   ]);
-  await prisma.user.update({ where: { id: user.id }, data: { derniereConnexion: new Date(maintenant) } });
+  if (origine.nouvelleConnexion !== false) {
+    // La dernière connexion devient la précédente (page Profil : repérer une connexion qui ne vient pas de soi).
+    await prisma.$executeRaw`UPDATE "User" SET "connexionPrecedente" = "derniereConnexion", "derniereConnexion" = ${new Date(maintenant)} WHERE "id" = ${user.id}`;
+  }
   const jeton = await signerJeton({ sid: session.id, uid: user.id, pages, changerMdp: user.doitChangerMotDePasse }, dureeSecondes, maintenant);
   return { jeton, dureeSecondes };
 }

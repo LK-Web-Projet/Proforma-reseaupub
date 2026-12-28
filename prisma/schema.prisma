@@ -65,6 +65,8 @@ model User {
   /// Compte d’agent (ex. agent IA) : session d’un an au lieu de 7 jours sans venir.
   sessionSansExpiration Boolean              @default(false)
   derniereConnexion     DateTime?
+  /// Connexion d’avant la dernière (page Profil : repérer une connexion qui ne vient pas de soi).
+  connexionPrecedente   DateTime?
   sessions              SessionUtilisateur[]
 
   facturesCreees                   Invoice[]                     @relation("InvoiceCreatedBy")

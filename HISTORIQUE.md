@@ -21,6 +21,38 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-31 — Page « Mon profil » et modification des comptes par l'admin
+
+**Demande / Contexte**
+Chaque utilisateur doit avoir sa page de profil : changer son nom, voir sa dernière connexion et ce qui lui est utile. L'admin doit pouvoir tout modifier : nom, e-mail, mot de passe.
+Pas de nouveau rôle : la case « Gérer les comptes » des rôles donne déjà l'accès à Paramètres → Utilisateurs. La page Profil est ouverte à tout utilisateur connecté, chacun pour son compte.
+
+**Modifications apportées**
+- Base : `User.connexionPrecedente` (migration `20261231100000_connexion_precedente`). À chaque connexion, la dernière devient la précédente (`lib/auth/session.ts`). Un changement de mot de passe ne compte pas comme une connexion.
+- Page `/profil` (`app/(main)/profil/page.tsx`), ouverte depuis le nom en bas du menu :
+  - mon compte : nom modifiable ; e-mail, rôle, départements, date de création ;
+  - connexions : dernière et précédente, avec un conseil si une connexion n'est pas reconnue ; durée de connexion du compte ;
+  - appareils connectés : navigateur et système, IP, connecté depuis, dernière activité, « Cet appareil » ; déconnecter un appareil ou tous les autres ;
+  - mot de passe : changement.
+  - L'e-mail (identifiant de connexion) se change par l'admin seulement : une faute de frappe bloquerait la connexion.
+- Routes : `GET`/`PATCH /api/me/profil` (nom seulement) ; `POST /api/me/sessions` (ses propres sessions seulement).
+- `lib/auth/appareil.ts` : nom lisible de l'appareil (« Chrome sur Windows »…).
+- Utilisateurs (admin) :
+  - bouton crayon « Modifier le compte » : nom, e-mail (refusé s'il est déjà pris), dernière et précédente connexion, nombre d'appareils connectés, « Déconnecter de partout » ;
+  - `PATCH /api/users/[id]` accepte `nom`, `email`, `deconnecter` ;
+  - garde-fou : un admin ne peut pas désactiver son propre compte, ni se donner un rôle sans « Gérer les comptes » ;
+  - les messages de refus du serveur s'affichent tels quels.
+- Menu : le nom et l'e-mail mènent à « Mon profil » (le changement de mot de passe y est) ; titre de la page sur mobile.
+- Tests : `tests/authInterne.test.ts` (+4 tests, 198 au total).
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Migration `20261231100000_connexion_precedente` à appliquer (base de test, puis production au démarrage).
+- La connexion précédente ne se remplit qu'à partir de la deuxième connexion après cette mise à jour.
+
+---
 ## 2026-12-28 — Connexion interne (fin de Clerk), étape 2 : la bascule
 
 **Demande / Contexte**
