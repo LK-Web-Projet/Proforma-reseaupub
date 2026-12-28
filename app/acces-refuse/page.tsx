@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { SignOutButton } from "@clerk/nextjs";
+import BoutonDeconnexion from "@/components/auth/BoutonDeconnexion";
 import { ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -22,9 +22,9 @@ export default function AccesRefusePage() {
         <Button asChild>
           <Link href="/">Retour à l&apos;accueil</Link>
         </Button>
-        <SignOutButton redirectUrl="/sign-in">
-          <Button variant="outline">Se déconnecter</Button>
-        </SignOutButton>
+        <Button variant="outline" asChild>
+          <BoutonDeconnexion />
+        </Button>
       </div>
     </div>
   );

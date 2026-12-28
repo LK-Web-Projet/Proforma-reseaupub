@@ -4,8 +4,10 @@
  */
 import { describe, it, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
 import bcrypt from "bcryptjs";
-import { chiffrerMotDePasse, estHashBcrypt, refusMotDePasse, verifierMotDePasse } from "@/lib/auth/motDePasse";
+import { chiffrerMotDePasse, estHashBcrypt, motDePasseProvisoire, refusMotDePasse, verifierMotDePasse } from "@/lib/auth/motDePasse";
 import { aRenouveler, dureeSessionSecondes, lireJeton, signerJeton, RENOUVELER_APRES_SECONDES } from "@/lib/auth/jeton";
 import { attenteAvantEssai, noterEchec, noterReussite, viderEssais, ESSAIS_MAX } from "@/lib/auth/essaisConnexion";
 import { lireCsv, lireExportClerk } from "@/lib/auth/importClerk";
@@ -105,5 +107,48 @@ describe("Export des utilisateurs de Clerk", () => {
 
   it("autre fichier : refusé clairement", () => {
     assert.throws(() => lireExportClerk("nom,prenom\nA,B"), /export des utilisateurs de Clerk/);
+  });
+});
+
+describe("Bascule : plus de Clerk, routes et écrans branchés", () => {
+  const lire = (f: string) => readFileSync(path.join(process.cwd(), f), "utf8");
+
+  it("mot de passe provisoire : 12 caractères, sans caractères faciles à confondre", () => {
+    const vus = new Set<string>();
+    for (let i = 0; i < 50; i++) {
+      const mdp = motDePasseProvisoire();
+      assert.match(mdp, /^[a-km-np-zA-HJ-NP-Z2-9]{12}$/);
+      vus.add(mdp);
+    }
+    assert.equal(vus.size, 50);
+  });
+
+  it("plus aucun import de Clerk dans le code", () => {
+    const dossiers = ["app", "lib", "components", "scripts", "e2e", "e2e-captures"];
+    const fichiers = dossiers.flatMap((d) =>
+      (readdirSync(path.join(process.cwd(), d), { recursive: true }) as string[])
+        .filter((f) => /\.(ts|tsx)$/.test(f))
+        .map((f) => path.join(d, f))
+    );
+    const avecClerk = [...fichiers, "middleware.ts", "instrumentation.ts"].filter((f) => /from ["']@clerk\//.test(lire(f)));
+    assert.deepEqual(avecClerk, []);
+  });
+
+  it("middleware : session interne, pages ouvertes limitées, mot de passe provisoire imposé", () => {
+    const m = lire("middleware.ts");
+    assert.match(m, /lireJeton\(req\.cookies\.get\(COOKIE_SESSION\)/);
+    assert.match(m, /\/changer-mot-de-passe/);
+    assert.match(m, /runtime: "nodejs"/);
+  });
+
+  it("le mot de passe chiffré ne sort jamais par l'API des comptes", () => {
+    assert.match(lire("app/api/users/route.ts"), /aUnMotDePasse: !!motDePasseHash/);
+    assert.match(lire("app/api/users/route.ts"), /omit: \{ motDePasseHash: true \}/);
+    assert.match(lire("app/api/users/[id]/route.ts"), /omit: \{ motDePasseHash: true \}/);
+  });
+
+  it("compte désactivé ou mot de passe remis : sessions coupées", () => {
+    assert.match(lire("app/api/users/[id]/route.ts"), /fermerSessionsDuCompte\(id\)/);
+    assert.match(lire("app/api/auth/mot-de-passe/route.ts"), /fermerSessionsDuCompte\(user\.id\)/);
   });
 });

@@ -1,5 +1,4 @@
 import { test } from "@playwright/test";
-import { clerk, setupClerkTestingToken } from "@clerk/testing/playwright";
 import { PrismaClient } from "@prisma/client";
 import { mkdirSync } from "fs";
 import path from "path";
@@ -75,9 +74,12 @@ test("captures des pages", async ({ page }, info) => {
   ];
 
   test.setTimeout(pages.length * 120_000);
-  await setupClerkTestingToken({ page });
+  // Connexion par le formulaire de Proforma (docs/plan-auth-interne.md).
   await page.goto("/sign-in");
-  await clerk.signIn({ page, signInParams: { strategy: "password", identifier: process.env.E2E_ADMIN_EMAIL!, password: process.env.E2E_ADMIN_PASSWORD! } });
+  await page.getByLabel("E-mail").fill(process.env.E2E_ADMIN_EMAIL!);
+  await page.getByLabel("Mot de passe", { exact: true }).fill(process.env.E2E_ADMIN_PASSWORD!);
+  await page.getByRole("button", { name: "Se connecter" }).click();
+  await page.waitForURL((url) => !url.pathname.startsWith("/sign-in"));
 
   const dossier = path.join("captures", info.project.name);
   mkdirSync(dossier, { recursive: true });

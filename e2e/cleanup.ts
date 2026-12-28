@@ -46,10 +46,9 @@ export async function nettoyer(ctx: RunContext): Promise<void> {
     await prisma.client.deleteMany({ where: { id: ctx.clientId } });
     bilan.push("proforma et client de test");
 
-    // Comptes : base puis Clerk (même si la ligne en base manque, le compte Clerk peut exister).
+    // Comptes (et leurs sessions, supprimées avec eux).
     const users = await prisma.user.deleteMany({ where: { email: { in: emails } } });
-    const clerk = await supprimerComptesClerk(emails);
-    bilan.push(`${users.count} compte(s) en base, ${clerk} compte(s) Clerk`);
+    bilan.push(`${users.count} compte(s)`);
 
     const roles = await prisma.role.deleteMany({ where: { nom: { in: Object.values(ctx.roles) } } });
     bilan.push(`${roles.count} rôle(s)`);
@@ -62,19 +61,4 @@ export async function nettoyer(ctx: RunContext): Promise<void> {
     await prisma.$disconnect();
   }
   console.log(`Nettoyage ${ctx.run} : ${bilan.join(" ; ")}.`);
-}
-
-async function supprimerComptesClerk(emails: string[]): Promise<number> {
-  const headers = { Authorization: `Bearer ${process.env.CLERK_SECRET_KEY}` };
-  let n = 0;
-  for (const email of emails) {
-    const res = await fetch(`https://api.clerk.com/v1/users?email_address=${encodeURIComponent(email)}`, { headers });
-    if (!res.ok) continue;
-    const users = (await res.json()) as { id: string }[];
-    for (const u of users) {
-      const del = await fetch(`https://api.clerk.com/v1/users/${u.id}`, { method: "DELETE", headers });
-      if (del.ok) n++;
-    }
-  }
-  return n;
 }

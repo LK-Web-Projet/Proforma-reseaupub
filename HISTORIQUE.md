@@ -21,6 +21,49 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-28 — Connexion interne (fin de Clerk), étape 2 : la bascule
+
+**Demande / Contexte**
+Suite de `docs/plan-auth-interne.md` : Proforma gère seul la connexion. Branche `feature/connexion-interne` (depuis `review_code`), pas encore en production.
+
+**Modifications apportées**
+- Connexion :
+  - page `/sign-in` : même présentation, formulaire de Proforma (`components/auth/FormulaireConnexion.tsx`), retour à la page demandée après connexion ;
+  - `POST /api/auth/connexion` : même message que l'e-mail existe ou non ; 5 essais ratés → attente de 15 minutes ; compte désactivé refusé ;
+  - `POST /api/auth/deconnexion`.
+- Mot de passe :
+  - `POST /api/auth/mot-de-passe` : l'utilisateur change le sien (icône clé en bas du menu) ; ses autres appareils sont déconnectés ;
+  - mot de passe provisoire : page `/changer-mot-de-passe` imposée par le middleware tant qu'il n'est pas changé.
+- `middleware.ts` : lit le jeton signé du cookie (plus de Clerk). Pages ouvertes : connexion, accès refusé, intégration, connexion/déconnexion. Contrôle par page inchangé (`ENABLE_PAGE_PERMISSIONS`). Exécuté sous Node (`runtime: "nodejs"`).
+- `lib/auth/serveur.ts` : `auth()` (même forme que celle de Clerk) et `utilisateurConnecte()`.
+  - Relit la session en base à chaque requête.
+  - Réémet le cookie quand il le faut, et le retire si la session est coupée.
+  - Toutes les routes et `lib/authz.ts` / `lib/budgetAuth.ts` l'utilisent.
+- Identité à l'écran : `GET /api/me/droits` renvoie aussi le compte (nom, e-mail, rôle) ; `DroitsProvider` l'expose. Menu latéral (nom, e-mail, changer le mot de passe, déconnexion), Paramètres et formulaire de budget s'en servent.
+- Utilisateurs (admin, `Paramètres → Utilisateurs`) :
+  - création avec mot de passe provisoire (bouton « Proposer ») ;
+  - clé « mot de passe provisoire » : l'utilisateur est déconnecté de partout ;
+  - interrupteur « Sans expiration » : compte d'agent, connexion d'un an, mot de passe non provisoire ;
+  - dernière connexion, et marques « Aucun » / « Provisoire » ;
+  - compte désactivé : sessions coupées.
+  - Le mot de passe chiffré ne sort jamais par l'API.
+- Plus de synchronisation Clerk : `syncUserMetadata` et `syncAllUsersForRole` retirés. Un rôle modifié se répercute au prochain renouvellement du jeton (5 minutes au plus).
+- Démarrage (`instrumentation.ts`) : plus de création automatique des comptes depuis Clerk. `lib/bootstrapAdminUsers.ts` et `scripts/seed-admin-users.ts` supprimés, remplacés par `scripts/creer-admin.ts` (premier admin ou reprise de la main, mot de passe provisoire affiché une fois).
+- `scripts/rattacher-compte-lecture-seule.ts` : sans Clerk ; coche aussi « connexion sans expiration » pour l'agent IA.
+- Planificateur : ménage des sessions expirées chaque nuit à 3 h.
+- Tests de bout en bout : connexion par le formulaire ; plus de comptes Clerk à supprimer.
+- Paquets `@clerk/nextjs` et `@clerk/testing` retirés (`package.json`, `package-lock.json`, `pnpm-lock.yaml`).
+- Tests : `tests/authInterne.test.ts` (+5 tests), `tests/droitsRoutes.test.ts` (routes de connexion et déconnexion déclarées ouvertes) ; 194 au total.
+
+**Erreurs rencontrées & solutions**
+- Une session coupée en base mais un cookie encore valide aurait fait tourner en boucle (connexion → accueil → connexion). Corrigé : `auth()` retire le cookie, et le menu ne renvoie à la connexion que sur une vraie réponse « non connecté » (pas sur une panne).
+
+**À tester / points d'attention**
+- Pas essayé dans le navigateur ici : la migration `20261230100000_connexion_interne` doit d'abord être appliquée et les mots de passe importés sur la base de test, avec `AUTH_SECRET` (32 caractères au moins) dans `.env`.
+- À essayer : connexion, mauvais mot de passe, attente après 5 essais, déconnexion, changement de mot de passe, mot de passe provisoire donné par l'admin, compte désactivé pendant qu'il est connecté, agent IA.
+- Production (DevOps) : `AUTH_SECRET` avant le déploiement ; import des mots de passe ; plus tard, retirer `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` de `infra/Dockerfile` et `.github/workflows/deploy.yml` (non touchés : inutilisée et sans danger d'ici là).
+
+---
 ## 2026-12-28 — Connexion interne (fin de Clerk), étape 1 : préparation
 
 **Demande / Contexte**

@@ -9,7 +9,7 @@ La base locale est celle de la production. Chaque exécution :
 
 - marque tout ce qu'elle crée avec un préfixe unique `E2E-xxxx` (rôles, comptes, caisse, client,
   proforma, budgets) et utilise **sa propre caisse de test** — les vraies caisses ne sont jamais débitées ;
-- **supprime tout à la fin** (`e2e/global-teardown.ts`), y compris les comptes Clerk et les fichiers
+- **supprime tout à la fin** (`e2e/global-teardown.ts`), y compris les comptes de test et les fichiers
   déposés ; si une exécution est interrompue, le lancement suivant nettoie d'abord ses restes.
 
 Les emails doivent être coupés : lancer le serveur avec `EMAIL_DISABLED=true` (les emails sont

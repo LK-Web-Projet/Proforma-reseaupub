@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
-import { ClerkProvider } from "@clerk/nextjs";
 import { archiveOldInvoices } from "@/lib/archive-service";
 
 import Providers from "./providers";
@@ -46,8 +45,7 @@ export const viewport: Viewport = {
 // L'archivage automatique ne doit JAMAIS bloquer le rendu d'une page : ce layout racine
 // s'exécute sur CHAQUE requête (force-dynamic), donc un `await` ici ajoute la latence d'une
 // requête DB à chaque chargement de page pour chaque utilisateur — si la base est lente
-// (déjà observé avec Supabase), ça retarde le HTML et peut faire échouer le chargement du
-// script Clerk côté client (timeout). On le lance en fire-and-forget, et on le limite à une
+// (déjà observé avec Supabase), ça retarde le HTML. On le lance en fire-and-forget, et on le limite à une
 // fois par heure par process serveur pour ne pas marteler la base à chaque requête.
 let lastArchiveRun = 0;
 const ARCHIVE_INTERVAL_MS = 60 * 60 * 1000; // 1 heure
@@ -66,7 +64,6 @@ export default async function RootLayout({
   }
 
   return (
-    <ClerkProvider afterSignOutUrl="/sign-in">
       <html lang="fr">
         <body
           className={`${geistSans.variable} ${geistMono.variable} antialiased bg-gray-50`}
@@ -78,6 +75,5 @@ export default async function RootLayout({
           </div>
         </body>
       </html>
-    </ClerkProvider>
   );
 }

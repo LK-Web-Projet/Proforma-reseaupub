@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { auth } from "@clerk/nextjs/server";
+import { auth } from "@/lib/auth/serveur";
 import prisma from "@/lib/prisma";
 import { requirePermission } from "@/lib/authz";
 import {

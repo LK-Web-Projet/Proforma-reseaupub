@@ -1,9 +1,11 @@
 "use client";
 
-import { useUser } from "@clerk/nextjs";
 import { useEffect, useState } from "react";
 import { useRouter } from "next-nprogress-bar";
-import { SignedIn, UserButton } from "@clerk/nextjs";
+import { KeyRound, LogOut } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import FormulaireMotDePasse from "@/components/auth/FormulaireMotDePasse";
+import { seDeconnecter } from "@/components/auth/BoutonDeconnexion";
 import { cn } from "@/lib/utils";
 import { APP_VERSION } from "@/lib/version";
 import { usePathname } from "next/navigation";
@@ -56,7 +58,7 @@ import {
   SidebarMenuItem,
   SidebarFooter,
 } from "@/components/ui/sidebar";
-import type { AppPublicMetadata, PageKey } from "@/lib/permissions";
+import type { PageKey } from "@/lib/permissions";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { useDroits } from "@/components/DroitsProvider";
 import { InstallerApplication } from "@/components/pwa/InstallerApplication";
@@ -269,24 +271,11 @@ function NavLink({ item }: { item: NavItem }) {
 }
 
 export function AppSidebar() {
-  const { user, isLoaded, isSignedIn } = useUser();
-  const role = user?.organizationMemberships?.[0]?.role ?? "no-role";
-
-  // Nouveau système de rôles/permissions par page (voir lib/authz.ts, lib/permissions.ts).
-  // Tant qu'un compte n'a pas encore été synchronisé (metadata.pages absent — compte créé
-  // avant le déploiement de ce système et script de bootstrap pas encore lancé), on reproduit
-  // l'ancien comportement (sections admin visibles seulement si org:admin Clerk) pour ne rien
-  // casser visuellement pendant la transition.
-  const metadata = user?.publicMetadata as AppPublicMetadata | undefined;
-  const hasSyncedPermissions = Array.isArray(metadata?.pages);
-  const allowedPages = metadata?.pages ?? [];
-  const canSeePage = (key: PageKey, legacyAdminOnly: boolean) =>
-    hasSyncedPermissions ? allowedPages.includes(key) : legacyAdminOnly ? role === "org:admin" : true;
-
-  // Budget : lu en base (droits à jour) dès qu'ils sont chargés — le metadata de connexion peut
-  // ne pas encore contenir cette page, ajoutée par une mise à jour de la base.
-  const { droits } = useDroits();
-  const voitBudget = droits ? droits.pages.includes("budget") : canSeePage("budget", false);
+  // Sections et compte lus en base (components/DroitsProvider.tsx, GET /api/me/droits).
+  const { droits, utilisateur, nonConnecte, charge } = useDroits();
+  const canSeePage = (key: PageKey) => !!droits?.pages.includes(key);
+  const voitBudget = canSeePage("budget");
+  const [motDePasseOuvert, setMotDePasseOuvert] = useState(false);
 
   const router = useRouter();
   const [isDashboardOpen, setIsDashboardOpen] = useState(false);
@@ -299,12 +288,10 @@ export function AppSidebar() {
   const [isBudgetOpen, setIsBudgetOpen] = useState(false);
 
   useEffect(() => {
-    if (isLoaded && !isSignedIn) {
-      router.push("/sign-in"); // Redirige si l'utilisateur n'est pas connecté
-    }
-  }, [isLoaded, isSignedIn, router]);
+    if (nonConnecte) router.push("/sign-in"); // Session absente, expirée ou coupée
+  }, [nonConnecte, router]);
 
-  if (!isLoaded || !isSignedIn) {
+  if (!charge || !utilisateur) {
     return null;
   }
 
@@ -332,7 +319,7 @@ export function AppSidebar() {
           </SidebarMenu>
           <NotificationBell />
         </div>
-        {canSeePage("dashboard", true) && (
+        {canSeePage("dashboard") && (
         <Collapsible open={isDashboardOpen} onOpenChange={setIsDashboardOpen}>
           <CollapsibleTrigger asChild>
             <SidebarMenuButton>
@@ -355,7 +342,7 @@ export function AppSidebar() {
           </CollapsibleContent>
         </Collapsible>
         )}
-        {canSeePage("proforma", false) && (
+        {canSeePage("proforma") && (
         <Collapsible
           open={isFactureOpen}
           onOpenChange={setIsFactureOpen}
@@ -382,7 +369,7 @@ export function AppSidebar() {
           </CollapsibleContent>
         </Collapsible>
         )}
-        {canSeePage("client", false) && (
+        {canSeePage("client") && (
         <Collapsible open={isClientOpen} onOpenChange={setIsClientOpen}>
           <CollapsibleTrigger asChild>
             <SidebarMenuButton>
@@ -405,7 +392,7 @@ export function AppSidebar() {
           </CollapsibleContent>
         </Collapsible>
         )}
-        {canSeePage("fournisseurs", true) && (
+        {canSeePage("fournisseurs") && (
           <Collapsible
             open={isFournisseurOpen}
             onOpenChange={setIsFournisseurOpen}
@@ -431,7 +418,7 @@ export function AppSidebar() {
             </CollapsibleContent>
           </Collapsible>
         )}
-        {canSeePage("produits", true) && (
+        {canSeePage("produits") && (
           <Collapsible
             open={isProduitsOpen}
             onOpenChange={setIsProduitsOpen}
@@ -457,7 +444,7 @@ export function AppSidebar() {
             </CollapsibleContent>
           </Collapsible>
         )}
-        {canSeePage("commercial", true) && (
+        {canSeePage("commercial") && (
           <Collapsible
             open={isCommercialOpen}
             onOpenChange={setIsCommercialOpen}
@@ -483,7 +470,7 @@ export function AppSidebar() {
             </CollapsibleContent>
           </Collapsible>
         )}
-        {canSeePage("finance", true) && (
+        {canSeePage("finance") && (
           <Collapsible open={isFinanceOpen} onOpenChange={setIsFinanceOpen}>
             <CollapsibleTrigger asChild>
               <SidebarMenuButton>
@@ -534,25 +521,35 @@ export function AppSidebar() {
         <SidebarMenu>
           <NavLink item={{ title: "Aide", url: "/aide", icon: BookOpen }} />
         </SidebarMenu>
-        {canSeePage("parametres", false) && (
+        {canSeePage("parametres") && (
           <SidebarMenu>
             <NavLink item={{ title: "Paramètres", url: "/parametres", icon: Settings }} />
           </SidebarMenu>
         )}
         <InstallerApplication className="mx-2 w-auto" />
-        <div className="flex facture-center gap-2 pl-4">
-          <SignedIn>
-            <UserButton />
-          </SignedIn>
-          <SignedIn>
-            <div className="flex flex-col gap-1 ">
-              <div className="font-semibold">{user?.username}</div>
-              <div className="text-xs text-gray-400">
-                {user?.emailAddresses[0].emailAddress}
-              </div>
-            </div>
-          </SignedIn>
+        <div className="flex items-center gap-2 pl-2">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary text-xs font-bold uppercase">
+            {(utilisateur.nom || utilisateur.email).slice(0, 2)}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-sm font-semibold">{utilisateur.nom}</div>
+            <div className="truncate text-xs text-gray-400">{utilisateur.email}</div>
+          </div>
+          <button type="button" onClick={() => setMotDePasseOuvert(true)} title="Changer mon mot de passe" aria-label="Changer mon mot de passe" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-900">
+            <KeyRound className="h-4 w-4" />
+          </button>
+          <button type="button" onClick={() => void seDeconnecter()} title="Se déconnecter" aria-label="Se déconnecter" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-900">
+            <LogOut className="h-4 w-4" />
+          </button>
         </div>
+        <Dialog open={motDePasseOuvert} onOpenChange={setMotDePasseOuvert}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Changer mon mot de passe</DialogTitle>
+            </DialogHeader>
+            <FormulaireMotDePasse apres={() => setMotDePasseOuvert(false)} />
+          </DialogContent>
+        </Dialog>
         <div className="border-t border-gray-200 pt-4 text-xs text-gray-500">
           <span>
             V-{APP_VERSION} © {new Date().getFullYear()} Proforma. All rights reserved. By Bryan Lk - lk.corp

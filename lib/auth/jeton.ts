@@ -59,8 +59,10 @@ export async function signerJeton(contenu: ContenuJeton, dureeSecondes: number, 
 /** Contenu du jeton s'il est intact et pas expiré, sinon null. */
 export async function lireJeton(jeton: string | null | undefined, maintenant = Date.now()): Promise<JetonLu | null> {
   if (!jeton) return null;
+  // Hors du try : sans AUTH_SECRET, l'erreur doit se voir (et pas déconnecter tout le monde en silence).
+  const secret = cle();
   try {
-    const { payload } = await jwtVerify(jeton, cle(), { algorithms: ["HS256"], currentDate: new Date(maintenant) });
+    const { payload } = await jwtVerify(jeton, secret, { algorithms: ["HS256"], currentDate: new Date(maintenant) });
     if (typeof payload.sid !== "string" || typeof payload.uid !== "string" || typeof payload.iat !== "number" || typeof payload.exp !== "number") return null;
     const pages = Array.isArray(payload.pages) ? payload.pages.filter((p): p is string => typeof p === "string") : [];
     return { sid: payload.sid, uid: payload.uid, pages, changerMdp: payload.changerMdp === true, iat: payload.iat, exp: payload.exp };

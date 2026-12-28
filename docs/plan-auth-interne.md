@@ -21,23 +21,34 @@ a déjà sa connexion interne : il n'est pas concerné.
 
 ## Étapes
 
-1. **Préparation (Clerk toujours actif, rien ne change pour les utilisateurs)**
+1. **Préparation (Clerk toujours actif, rien ne change pour les utilisateurs)** — fait (branche `feature/connexion-interne`)
    - Base : mot de passe chiffré, « doit changer son mot de passe », « connexion sans expiration », dernière connexion ; table des sessions.
    - Outils : chiffrement et vérification des mots de passe, sessions, limitation des essais. Avec tests.
    - Script d'import de l'export Clerk (`scripts/importer-mots-de-passe-clerk.ts`) : dit combien de comptes ont été repris et lesquels n'ont pas de mot de passe.
    - → déployer, puis lancer l'import sur la base de production (DevOps).
-2. **Bascule**
+2. **Bascule** — faite (même branche, pas encore en production)
    - Page de connexion de Proforma (même présentation) ; déconnexion ; « Changer mon mot de passe » ; changement obligatoire après un mot de passe provisoire.
    - Middleware, routes, menu, paramètres : `auth()` / utilisateur interne au lieu de Clerk.
    - Utilisateurs (admin) : création avec mot de passe, « Remettre un mot de passe provisoire », case « connexion sans expiration », sessions coupées à la désactivation.
    - Plus de synchronisation Clerk au démarrage (`instrumentation.ts`).
    - Tests de bout en bout : connexion par le formulaire au lieu de Clerk.
-3. **Nettoyage**
-   - Retrait des paquets `@clerk/*` et des variables Clerk ; nouvelle variable `AUTH_SECRET` (DevOps).
-   - Documentation et historique.
+   - Premier admin d'une base neuve, ou reprise de la main : `scripts/creer-admin.ts` (mot de passe provisoire affiché une fois).
+   - Agent IA : `scripts/rattacher-compte-lecture-seule.ts` coche aussi « connexion sans expiration ».
+   - Paquets `@clerk/*` retirés dès cette étape (le code ne les utilise plus).
+3. **Nettoyage (DevOps)**
+   - Retrait des variables Clerk du serveur et de `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` dans `infra/Dockerfile` et `.github/workflows/deploy.yml` (inutilisées, sans danger d'ici là).
+   - Fermeture du compte Clerk.
 
 ## À faire par le DevOps (production)
 
 - Étape 1 : après le déploiement, lancer l'import avec l'export Clerk sur la base de production.
-- Étape 2 : ajouter `AUTH_SECRET` (longue chaîne aléatoire) avant de déployer la bascule.
+- Étape 2 : ajouter `AUTH_SECRET` (au moins 32 caractères aléatoires, par exemple `openssl rand -base64 48`) dans le .env du serveur **avant** de déployer la bascule. Sans elle, personne ne peut se connecter.
 - Étape 3 : retirer les variables Clerk.
+
+## Ordre de mise en production
+
+1. Déployer l'étape 1 seule (ou la branche entière si l'import peut être lancé juste après le démarrage) : la migration s'applique au démarrage du conteneur.
+2. Lancer l'import des mots de passe sur la base de production (essai, puis `--appliquer`).
+3. Ajouter `AUTH_SECRET`, puis déployer la bascule.
+4. Vérifier : se connecter, se déconnecter, changer son mot de passe ; l'agent IA se connecte et reste connecté.
+5. Comptes sans mot de passe repris : l'admin leur donne un mot de passe provisoire (Paramètres → Utilisateurs, clé).

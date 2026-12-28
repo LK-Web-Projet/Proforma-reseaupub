@@ -1,101 +1,82 @@
-import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { resolvePageKeyFromPathname, resolveLandingUrl, type AppPublicMetadata } from "@/lib/permissions";
+import { resolvePageKeyFromPathname, resolveLandingUrl, isPageKey } from "@/lib/permissions";
+import { COOKIE_SESSION, lireJeton } from "@/lib/auth/jeton";
 
-// --- Routes publiques (ne nécessitent pas d'auth) ---
-// Les routes /api/integration/* sont pour les appels serveur-à-serveur (autre app),
-// elles ne sont pas protégées par Clerk mais par une clé API (voir lib/integrationAuth.ts)
-// Note : "/" n'est plus listée ici, elle est gérée explicitement en tout premier dans le
-// middleware (voir plus bas) pour éviter un bug connu de React (facebook/react#33580 /
-// vercel/next.js#63121, non corrigé sur Next 15.4.x / React 19.1.0) où un `redirect()`
-// appelé depuis un Server Component juste après un `await auth()`/`currentUser()` peut
-// faire planter le Router interne de Next.js ("Rendered more hooks than during the
-// previous render"). Une redirection HTTP faite ici, dans le middleware, évite complètement
-// ce chemin de code buggé.
-const isPublicRoute = createRouteMatcher([
-  "/sign-in(.*)",
-  "/favicon.ico",
-  "/acces-refuse",
-  "/api/integration(.*)",
-]);
+// Connexion gérée par Proforma (docs/plan-auth-interne.md). Le middleware lit le jeton signé du
+// cookie (sans base) : connecté ou non, sections autorisées, mot de passe provisoire à changer.
+// Les routes API relisent la session en base (lib/auth/serveur.ts) : une session coupée l'est tout de
+// suite pour elles.
+//
+// "/" est redirigée ici (et pas dans un composant serveur) : voir app/page.tsx (bug React/Next connu
+// sur un redirect() juste après une lecture de session).
+
+/** Routes ouvertes sans connexion. Les /api/integration/* sont protégées par une clé (lib/integrationAuth.ts). */
+const ROUTES_PUBLIQUES = [/^\/sign-in(\/.*)?$/, /^\/favicon\.ico$/, /^\/acces-refuse$/, /^\/api\/integration(\/.*)?$/, /^\/api\/auth\/(connexion|deconnexion)$/];
+
+/** Seules routes permises tant qu'un mot de passe provisoire n'a pas été changé. */
+const ROUTES_CHANGEMENT_MDP = [/^\/changer-mot-de-passe$/, /^\/api\/auth\/mot-de-passe$/, /^\/api\/me\/droits$/];
+
+const estPublique = (chemin: string) => ROUTES_PUBLIQUES.some((r) => r.test(chemin));
 
 // --- Origines autorisées pour CORS depuis .env ---
-const allowedOrigins = process.env.NEXT_PUBLIC_ALLOWED_ORIGINS
-  ? process.env.NEXT_PUBLIC_ALLOWED_ORIGINS.split(",")
-  : [];
+const allowedOrigins = process.env.NEXT_PUBLIC_ALLOWED_ORIGINS ? process.env.NEXT_PUBLIC_ALLOWED_ORIGINS.split(",") : [];
 
-// Bascule de sécurité pour le contrôle d'accès par page (rôles/permissions).
-// Tant que (1) le token de session Clerk n'a pas été configuré pour inclure le
-// custom claim "metadata" (Dashboard Clerk → Sessions → Customize session token →
-// { "metadata": "{{user.public_metadata}}" }), et (2) le script de bootstrap n'a pas
-// attribué un rôle Admin à tous les comptes existants, laisser cette variable absente
-// désactive le contrôle par page : seule l'authentification (comme avant) s'applique,
-// pour éviter de bloquer tout le monde par erreur. Voir HISTORIQUE.md pour la procédure
-// complète d'activation. Une fois prêt, mettre ENABLE_PAGE_PERMISSIONS=true dans .env.
+// Contrôle d'accès par page (rôles) : ENABLE_PAGE_PERMISSIONS=true dans .env.
 const ENABLE_PAGE_PERMISSIONS = process.env.ENABLE_PAGE_PERMISSIONS === "true";
 
-export default clerkMiddleware(async (auth, req: NextRequest) => {
-  const origin = req.headers.get("origin") || "";
-  const res = NextResponse.next();
+function refus(req: NextRequest, status: 401 | 403, page: string, message: string) {
+  if (req.nextUrl.pathname.startsWith("/api")) return NextResponse.json({ error: message }, { status });
+  const url = new URL(page, req.url);
+  if (page === "/sign-in" && req.nextUrl.pathname !== "/") url.searchParams.set("retour", req.nextUrl.pathname + req.nextUrl.search);
+  return NextResponse.redirect(url);
+}
 
-  // ----- Racine "/" : redirection HTTP directe vers la bonne destination (sign-in, ou la
-  // première section autorisée par le rôle) — voir le commentaire sur isPublicRoute ci-dessus.
-  if (req.nextUrl.pathname === "/") {
-    const { userId, sessionClaims } = await auth();
-    if (!userId) {
-      return NextResponse.redirect(new URL("/sign-in", req.url));
-    }
-    const pagePermissionsEnabled = process.env.ENABLE_PAGE_PERMISSIONS === "true";
-    const metadata = sessionClaims?.metadata as AppPublicMetadata | undefined;
-    const target = pagePermissionsEnabled ? resolveLandingUrl(metadata?.pages) : "/facture";
-    return NextResponse.redirect(new URL(target, req.url));
+export default async function middleware(req: NextRequest) {
+  const chemin = req.nextUrl.pathname;
+  const origin = req.headers.get("origin") || "";
+  const jeton = estPublique(chemin) && chemin !== "/sign-in" ? null : await lireJeton(req.cookies.get(COOKIE_SESSION)?.value);
+  const pages = (jeton?.pages ?? []).filter(isPageKey);
+
+  // ----- Racine "/" : vers la connexion ou la première section autorisée.
+  if (chemin === "/") {
+    if (!jeton) return NextResponse.redirect(new URL("/sign-in", req.url));
+    if (jeton.changerMdp) return NextResponse.redirect(new URL("/changer-mot-de-passe", req.url));
+    return NextResponse.redirect(new URL(ENABLE_PAGE_PERMISSIONS ? resolveLandingUrl(pages) : "/facture", req.url));
   }
 
-  // ----- Authentification -----
-  if (!isPublicRoute(req)) {
-    try {
-      await auth.protect(); // Vérifie si l'utilisateur est connecté
-    } catch {
-      // Si route API → renvoyer 401
-      if (req.nextUrl.pathname.startsWith("/api")) {
-        return new NextResponse("Unauthorized", { status: 401 });
-      }
-      // Sinon → rediriger vers la page de login
-      return NextResponse.redirect(new URL("/sign-in", req.url));
+  // Déjà connecté : la page de connexion renvoie à l'accueil.
+  if (chemin === "/sign-in" && jeton) return NextResponse.redirect(new URL("/", req.url));
+
+  if (!estPublique(chemin)) {
+    // ----- Connexion -----
+    if (!jeton) return refus(req, 401, "/sign-in", "Non authentifié.");
+
+    // ----- Mot de passe provisoire : à changer avant tout le reste.
+    if (jeton.changerMdp && !ROUTES_CHANGEMENT_MDP.some((r) => r.test(chemin))) {
+      return refus(req, 403, "/changer-mot-de-passe", "Changez d'abord votre mot de passe provisoire.");
     }
 
-    // ----- Autorisation par page (rôles/permissions) -----
-    if (ENABLE_PAGE_PERMISSIONS && !req.nextUrl.pathname.startsWith("/api")) {
-      const pageKey = resolvePageKeyFromPathname(req.nextUrl.pathname);
-      if (pageKey) {
-        const { sessionClaims } = await auth();
-        const metadata = sessionClaims?.metadata as AppPublicMetadata | undefined;
-        const allowedPages = metadata?.pages ?? [];
-        if (!allowedPages.includes(pageKey)) {
-          return NextResponse.redirect(new URL("/acces-refuse", req.url));
-        }
-      }
+    // ----- Autorisation par page (rôles) -----
+    if (ENABLE_PAGE_PERMISSIONS && !chemin.startsWith("/api")) {
+      const pageKey = resolvePageKeyFromPathname(chemin);
+      if (pageKey && !pages.includes(pageKey)) return NextResponse.redirect(new URL("/acces-refuse", req.url));
     }
   }
 
   // ----- CORS -----
+  const res = NextResponse.next();
   if (allowedOrigins.includes(origin)) {
     res.headers.set("Access-Control-Allow-Origin", origin);
-    res.headers.set(
-      "Access-Control-Allow-Methods",
-      "GET,POST,PUT,DELETE,OPTIONS",
-    );
-    res.headers.set(
-      "Access-Control-Allow-Headers",
-      "Content-Type, Authorization",
-    );
+    res.headers.set("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
+    res.headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
   }
-
   return res;
-});
+}
 
 export const config = {
+  // Node (et pas Edge) : AUTH_SECRET lu au démarrage du serveur, comme les autres variables.
+  runtime: "nodejs",
   matcher: [
     // Toutes les pages sauf assets (_next, fichiers statiques)
     "/((?!_next|.*\\..*).*)",

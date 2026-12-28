@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState, useRef } from "react";
 import Link from "next/link";
-import { useUser } from "@clerk/nextjs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -13,7 +12,6 @@ import {
     Building2, Mail, Phone, MapPin, Globe, FileText,
     User, Save, Upload, Image as ImageIcon, Users, ShieldCheck, ChevronRight, BellRing, Megaphone,
 } from "lucide-react";
-import type { AppPublicMetadata } from "@/lib/permissions";
 import { useDroits } from "@/components/DroitsProvider";
 
 interface EntrepriseConfig {
@@ -49,10 +47,9 @@ const defaultForm: FormData = {
 };
 
 export default function ParametresPage() {
-    const { user } = useUser();
-    const canManageUsers = Boolean((user?.publicMetadata as AppPublicMetadata | undefined)?.canManageUsers);
     // Sous-droits des Paramètres (Paramètres → Rôles) : chaque carte selon son droit.
-    const { peut } = useDroits();
+    const { peut, droits } = useDroits();
+    const canManageUsers = !!droits?.flags.canManageUsers;
     const peutEntreprise = peut("parametres.entreprise");
     const peutReglages = peut("parametres.reglages");
     const peutNotifications = peut("parametres.notifications");

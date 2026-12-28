@@ -8,6 +8,7 @@ import { notifierEcheancesEnRetard } from "@/lib/echeancierServeur";
 import { notifierRappelsSaisie } from "@/lib/budgetCollectifServeur";
 import { creerRelancesDevis, envoyerRappelsActivites, envoyerResumesMatin } from "@/lib/crmTachesServeur";
 import { reprendreEnvoisEnAttente } from "@/lib/campagnesCamptrackServeur";
+import { purgerSessionsExpirees } from "@/lib/auth/session";
 
 /**
  * Minuterie interne : l'application déclenche elle-même ses tâches à heure fixe, sans crontab.
@@ -32,6 +33,13 @@ interface Tache {
 }
 
 const TACHES: Tache[] = [
+  {
+    // Ménage des sessions de connexion expirées (docs/plan-auth-interne.md).
+    nom: "purge-sessions",
+    heure: 3,
+    joursOuvresSeulement: false,
+    executer: async () => `${await purgerSessionsExpirees()} session(s) expirée(s) supprimée(s)`,
+  },
   {
     nom: "cloture-mensuels",
     heure: 6,

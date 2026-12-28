@@ -1,21 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { clerkClient } from "@clerk/nextjs/server";
+import { randomUUID } from "node:crypto";
 import prisma from "@/lib/prisma";
-import { requireCanManageUsers, syncUserMetadata } from "@/lib/authz";
-
-/**
- * Dérive un username valide pour Clerk à partir de l'email (l'app n'utilise jamais de
- * username nulle part dans son flux — uniquement email/mot de passe — mais l'instance Clerk
- * exige un username au format valide à la création d'un compte). Ajoute un suffixe numérique
- * aléatoire pour limiter le risque de collision avec un compte existant.
- */
-function generateUsername(email: string, nom: string): string {
-  const clean = (value: string) => value.toLowerCase().replace(/[^a-z0-9_-]/g, "");
-  const base = clean(email.split("@")[0]) || clean(nom) || "user";
-  const suffix = Math.floor(1000 + Math.random() * 9000);
-  return `${base.slice(0, 20)}${suffix}`;
-}
+import { requireCanManageUsers } from "@/lib/authz";
+import { chiffrerMotDePasse, refusMotDePasse } from "@/lib/auth/motDePasse";
 
 // GET /api/users - Liste des comptes locaux avec leur rôle
 export async function GET() {
@@ -28,7 +16,8 @@ export async function GET() {
       orderBy: { createdAt: "desc" },
     });
 
-    return NextResponse.json(users);
+    // Jamais le mot de passe chiffré : seulement s'il y en a un.
+    return NextResponse.json(users.map(({ motDePasseHash, ...u }) => ({ ...u, aUnMotDePasse: !!motDePasseHash })));
   } catch (error) {
     console.error("Erreur lors de la récupération des utilisateurs:", error);
     return NextResponse.json({ error: "Erreur interne du serveur" }, { status: 500 });
@@ -38,11 +27,13 @@ export async function GET() {
 const createUserSchema = z.object({
   email: z.string().email("Email invalide."),
   nom: z.string().min(1, "Le nom est requis."),
-  password: z.string().min(8, "Le mot de passe doit contenir au moins 8 caractères."),
+  password: z.string().max(200),
+  sessionSansExpiration: z.boolean().optional(),
   roleId: z.string().min(1, "Le rôle est requis."),
 });
 
-// POST /api/users - Créer un compte (admin définit directement le mot de passe)
+// POST /api/users - Créer un compte. Le mot de passe donné par l'admin est provisoire : à changer à la
+// première connexion.
 export async function POST(request: NextRequest) {
   const authError = await requireCanManageUsers();
   if (authError) return authError;
@@ -54,43 +45,32 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: validation.error.format() }, { status: 400 });
     }
 
-    const { email, nom, password, roleId } = validation.data;
+    const { nom, password, roleId, sessionSansExpiration } = validation.data;
+    const email = validation.data.email.trim().toLowerCase();
+    const refus = refusMotDePasse(password);
+    if (refus) return NextResponse.json({ error: refus }, { status: 400 });
 
     const role = await prisma.role.findUnique({ where: { id: roleId } });
     if (!role) {
       return NextResponse.json({ error: "Rôle introuvable." }, { status: 400 });
     }
-
-    const client = await clerkClient();
-
-    let clerkUserId: string;
-    try {
-      const clerkUser = await client.users.createUser({
-        emailAddress: [email],
-        password,
-        firstName: nom,
-        username: generateUsername(email, nom),
-      });
-      clerkUserId = clerkUser.id;
-    } catch (clerkError: unknown) {
-      console.error("Erreur Clerk lors de la création du compte:", clerkError);
-      const message =
-        clerkError && typeof clerkError === "object" && "errors" in clerkError
-          ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            (clerkError as any).errors?.[0]?.longMessage
-          : undefined;
-      return NextResponse.json(
-        { error: message || "Impossible de créer le compte (email déjà utilisé ou mot de passe trop faible)." },
-        { status: 400 }
-      );
-    }
+    const dejaPris = await prisma.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } }, select: { id: true } });
+    if (dejaPris) return NextResponse.json({ error: "Un compte utilise déjà cet e-mail." }, { status: 400 });
 
     const user = await prisma.user.create({
-      data: { id: clerkUserId, email, nom, roleId },
+      data: {
+        id: randomUUID(),
+        email,
+        nom,
+        roleId,
+        motDePasseHash: await chiffrerMotDePasse(password),
+        // Provisoire, sauf pour un compte d'agent (connexion sans expiration) qui garde celui donné.
+        doitChangerMotDePasse: !sessionSansExpiration,
+        sessionSansExpiration: sessionSansExpiration ?? false,
+      },
+      omit: { motDePasseHash: true },
       include: { role: true },
     });
-
-    await syncUserMetadata(user.id);
 
     return NextResponse.json(user, { status: 201 });
   } catch (error) {

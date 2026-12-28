@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import bcrypt from "bcryptjs";
 
 /**
@@ -38,4 +39,14 @@ export async function verifierMotDePasse(motDePasse: string, hash: string | null
   const cible = estHashBcrypt(hash) ? hash.replace(/^\$2y\$/, () => "$2b$") : HASH_FACTICE;
   const ok = await bcrypt.compare(motDePasse, cible);
   return ok && cible !== HASH_FACTICE;
+}
+
+// Sans caractères faciles à confondre (0/O, 1/l/I) : il est lu puis tapé par l'utilisateur.
+const ALPHABET_PROVISOIRE = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+/** Mot de passe provisoire (donné par l'admin, à changer à la connexion suivante) : 12 caractères. */
+export function motDePasseProvisoire(): string {
+  let mdp = "";
+  for (let i = 0; i < 12; i++) mdp += ALPHABET_PROVISOIRE[randomInt(ALPHABET_PROVISOIRE.length)];
+  return mdp;
 }

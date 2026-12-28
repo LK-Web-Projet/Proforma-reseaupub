@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { auth } from '@clerk/nextjs/server';
+import { auth } from "@/lib/auth/serveur";
 import prisma from '@/lib/prisma';
 import { normaliserIfu } from '@/lib/ficheClient';
 import { differencesFiche, journaliserFicheFournisseur, SELECT_FICHE_FOURNISSEUR } from '@/lib/ficheFournisseurHistorique';

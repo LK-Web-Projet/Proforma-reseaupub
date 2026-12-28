@@ -1,4 +1,3 @@
-import { clerkSetup } from "@clerk/testing/playwright";
 import { PrismaClient } from "@prisma/client";
 import { randomBytes } from "crypto";
 import { writeRunContext, runContextExists, readRunContext } from "./run-context";
@@ -10,10 +9,9 @@ import { nettoyer } from "./cleanup";
  * - nettoie une éventuelle exécution précédente interrompue ;
  * - crée la proforma de test (client + proforma « E2E-… ») à laquelle le budget de campagne sera lié,
  *   pour ne jamais imputer de dépense de test à une vraie proforma ;
- * - prépare la connexion Clerk automatisée (jeton de test, contourne la protection anti-robot).
  */
 export default async function globalSetup() {
-  const manquantes = ["E2E_ADMIN_EMAIL", "E2E_ADMIN_PASSWORD", "INTEGRATION_API_KEY", "DATABASE_URL", "CLERK_SECRET_KEY"].filter(
+  const manquantes = ["E2E_ADMIN_EMAIL", "E2E_ADMIN_PASSWORD", "INTEGRATION_API_KEY", "DATABASE_URL"].filter(
     (v) => !process.env[v]
   );
   if (manquantes.length > 0) {
@@ -72,5 +70,4 @@ export default async function globalSetup() {
     await prisma.$disconnect();
   }
 
-  await clerkSetup({ publishableKey: process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY });
 }
