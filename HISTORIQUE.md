@@ -21,6 +21,23 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-31 — Correction : « Motif de perte inconnu. Invalid input » à chaque enregistrement d'une proforma
+
+**Demande / Contexte**
+Toute modification d'une proforma échouait à l'enregistrement avec ce message, alors que le motif de perte ne doit être demandé qu'à l'archivage ou à l'annulation.
+
+**Modifications apportées**
+- `app/(main)/facture/[id]/page.tsx` : l'écran renvoyait la fiche entière, y compris le motif de perte vide (null). Il ne l'envoie plus ; seule la fenêtre d'archivage / annulation l'envoie.
+- `app/api/factures/[id]/route.ts` : le serveur accepte un motif de perte vide (null) et le traite comme « non fourni », au lieu de le refuser.
+
+**Erreurs rencontrées & solutions**
+- Cause : le contrôle du serveur acceptait « absent » mais pas « vide » ; l'écran envoyait « vide ». Corrigé des deux côtés.
+
+**À tester / points d'attention**
+- Modifier une proforma en brouillon puis enregistrer : plus d'erreur.
+- Archiver ou annuler une proforma : la fenêtre du motif s'ouvre toujours.
+
+---
 ## 2026-12-31 — Page « Mon profil » et modification des comptes par l'admin
 
 **Demande / Contexte**

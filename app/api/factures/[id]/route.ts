@@ -81,8 +81,9 @@ const updateInvoiceSchema = z.object({
   // Motif d'une remise au-dessus du seuil des réglages (remise encadrée).
   motifRemise: z.string().trim().max(500).optional(),
   // Motif de perte, exigé quand la proforma est archivée ou annulée sans avoir été soldée.
-  motifPerte: z.enum(MOTIFS_PERTE, { message: "Motif de perte inconnu." }).optional(),
-  motifPerteDetail: z.string().trim().max(500).optional(),
+  // Vide (null) = non fourni : l'écran renvoie la fiche entière, où ces champs sont vides hors archivage.
+  motifPerte: z.enum(MOTIFS_PERTE, { message: "Motif de perte inconnu." }).nullish().transform((v) => v ?? undefined),
+  motifPerteDetail: z.string().trim().max(500).nullish().transform((v) => v ?? undefined),
 });
 
 // ---------- Helpers ----------
