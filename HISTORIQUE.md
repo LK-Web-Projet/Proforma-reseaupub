@@ -21,6 +21,43 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-28 — Connexion interne (fin de Clerk), étape 1 : préparation
+
+**Demande / Contexte**
+Gérer la connexion dans Proforma, sans Clerk. Décisions de l'utilisateur :
+- mots de passe actuels repris de l'export Clerk ;
+- mot de passe oublié : l'admin seul (mot de passe provisoire) ;
+- 7 jours sans venir → déconnecté ;
+- connexion sans expiration pour le compte agent IA.
+
+Plan complet : `docs/plan-auth-interne.md`. Cette étape ne change rien pour les utilisateurs : Clerk reste la connexion utilisée.
+
+**Modifications apportées**
+- Base (`prisma/schema.prisma`, migration `20261230100000_connexion_interne`) :
+  - sur les comptes : mot de passe chiffré, « doit changer son mot de passe », « connexion sans expiration », dernière connexion ;
+  - nouvelle table `SessionUtilisateur` (une ligne par connexion, coupée à la déconnexion, à la désactivation ou au changement de mot de passe).
+  - Les identifiants des comptes (ceux de Clerk) sont gardés : aucune donnée liée n'est touchée.
+- `lib/auth/motDePasse.ts` : chiffrement et vérification bcrypt (même format et même coût que Clerk et CampTrack), règles d'un nouveau mot de passe, temps de réponse égal qu'un compte existe ou non.
+- `lib/auth/jeton.ts` : jeton signé du cookie de session (compte, session, sections), lisible par le middleware. Réémis toutes les 5 minutes. 7 jours, ou 1 an pour un compte sans expiration. Nouvelle variable `AUTH_SECRET`.
+- `lib/auth/session.ts` : ouverture, lecture (refuse une session coupée, expirée ou d'un compte désactivé ; repousse l'échéance à l'usage), fermeture, purge.
+- `lib/auth/essaisConnexion.ts` : 5 essais ratés en 15 minutes pour un e-mail → attente de 15 minutes.
+- `lib/auth/importClerk.ts` + `scripts/importer-mots-de-passe-clerk.ts` : reprise des mots de passe depuis l'export CSV de Clerk.
+  - Essai par défaut, `--appliquer` pour écrire.
+  - Comptes retrouvés par identifiant Clerk, sinon par e-mail.
+  - Liste des comptes sans mot de passe repris.
+  - N'affiche jamais les mots de passe chiffrés.
+- Paquets `bcryptjs` 3.0.3 et `jose` 5.10.0, versions exactes, dans `package.json`, `package-lock.json` et `pnpm-lock.yaml`.
+- Tests : `tests/authInterne.test.ts` (9 tests, 189 au total).
+
+**Erreurs rencontrées & solutions**
+- Coût bcrypt 12 trop lent en JavaScript pur (environ 1 s par vérification) → 10, comme Clerk et CampTrack.
+
+**À tester / points d'attention**
+- Migration à appliquer (base de test, puis production au démarrage du conteneur).
+- Récupérer l'export des utilisateurs dans Clerk et vérifier qu'il contient bien `password_digest`. Lancer l'import en essai, puis avec `--appliquer`, dans chaque base. Supprimer l'export ensuite.
+- Étape suivante : la bascule (page de connexion, déconnexion, changement de mot de passe, gestion admin, fin de Clerk dans le code).
+
+---
 ## 2026-12-24 — CampTrack : les campagnes prévues par la proforma sont envoyées avec la liste des proformas
 
 **Demande / Contexte**
