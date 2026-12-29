@@ -863,6 +863,8 @@ model CashJournal {
   imputationsCommande  ImputationCommande[]
   lotPaiement          LotPaiement?
   paiementCampTrack    PaiementCampTrack?
+  // Paiement d'un décaissement hors budget.
+  decaissement         DecaissementBudget?     @relation("DecaissementEcriture")
   // Transfert entre caisses : même valeur sur la sortie et sur l'entrée (null = pas un transfert).
   transfertId          String?
   // Contre-écriture : cette écriture annule `ecritureAnnulee` (même montant, sens inverse). Une
@@ -995,6 +997,7 @@ model Departement {
   demandesLignes BudgetDemandeLigne[]
   utilisateurs   UtilisateurDepartement[]
   prestataires   Fournisseur[]
+  decaissements  DecaissementBudget[]
   arrivees       FournisseurDepartementHistorique[] @relation("HistoriqueNouveauDepartement")
   departs        FournisseurDepartementHistorique[] @relation("HistoriqueAncienDepartement")
 }
@@ -1649,6 +1652,7 @@ model BudgetDepense {
 // Étapes d'un décaissement (docs/plan-decaissements-budget.md). DEMANDEE et A_PAYER réservent le
 // montant sur la ligne ; PAYEE = sortie de caisse faite, preuve attendue ; JUSTIFIEE = preuve jointe.
 enum StatutDecaissement {
+  A_VALIDER // hors budget : en attente de validation (comptable ou administrateur)
   DEMANDEE
   A_PAYER
   PAYEE
@@ -1664,8 +1668,8 @@ enum StatutDecaissement {
 model DecaissementBudget {
   id                    String             @id @default(uuid())
   numero                String             @unique // DEC-AAAA-0001
-  demandeBudgetId       String
-  ligneId               String
+  demandeBudgetId       String?
+  ligneId               String?
   montant               Decimal            @db.Decimal(12, 2)
   objet                 String
   beneficiaireNom       String
@@ -1706,14 +1710,44 @@ model DecaissementBudget {
   motifPreuveRefusee    String?
   preuveRefuseeAt       DateTime?
 
-  demandeBudget DemandeBudget      @relation(fields: [demandeBudgetId], references: [id], onDelete: Cascade)
-  ligne         DemandeBudgetLigne @relation(fields: [ligneId], references: [id], onDelete: Cascade)
+  demandeBudget DemandeBudget?      @relation(fields: [demandeBudgetId], references: [id], onDelete: Cascade)
+  ligne         DemandeBudgetLigne? @relation(fields: [ligneId], references: [id], onDelete: Cascade)
+
+  // Hors budget (sans ligne) : département et catégorie de la sortie, raison, validation (comptable ou
+  // administrateur), et écriture de caisse du paiement (il n'y a pas de dépense de budget).
+  horsBudget         Boolean                  @default(false)
+  departementId      String?
+  departement        Departement?             @relation(fields: [departementId], references: [id])
+  categorie          CategorieDepense?
+  raisonHorsBudget   String?
+  valideParEmail     String?
+  valideParNom       String?
+  valideAt           DateTime?
+  cashJournalEntryId Int?                     @unique
+  cashJournalEntry   CashJournal?             @relation("DecaissementEcriture", fields: [cashJournalEntryId], references: [id])
+  historique         HistoriqueDecaissement[]
 
   @@index([statut])
   @@index([ligneId, statut])
   @@index([demandeParEmail, statut])
   @@index([cashRegisterId, statut])
   @@index([demandeBudgetId])
+}
+
+// Historique d'un décaissement : une ligne par étape (qui, quand, quoi). Jamais modifié. Les décaissements
+// sur budget vont aussi dans l'historique du budget ; les hors budget n'ont que celui-ci.
+model HistoriqueDecaissement {
+  id             String             @id @default(uuid())
+  decaissementId String
+  action         String
+  details        String?
+  montant        Decimal?           @db.Decimal(12, 2)
+  auteurEmail    String
+  auteurNom      String?
+  createdAt      DateTime           @default(now())
+  decaissement   DecaissementBudget @relation(fields: [decaissementId], references: [id], onDelete: Cascade)
+
+  @@index([decaissementId, createdAt])
 }
 
 // Personnes autorisées à payer les décaissements envoyés à une caisse (Finance → Caisses).

@@ -9,6 +9,11 @@ import { SELECT_CAMPAGNE_PROFORMA } from "@/lib/campagneProforma";
 import { commandesDeLaLigne } from "@/lib/commandeFournisseurLiasse";
 import { commandesLigneInclude } from "@/lib/depenses/budgetsDepensables";
 import { demandeLigneTousDepartements, droitsLigne, refusAccorderNouvelleLigne, refusDeciderDemandeLigne, refusDemanderLigne } from "@/lib/budgetDiscussion";
+import { SELECT_DECAISSEMENT } from "@/lib/decaissements/select";
+import { refusDemande } from "@/lib/decaissements/regles";
+
+// Statuts d'un budget ouvert aux dépenses (lib/budgetSuivi.ts, etatDepensable).
+const STATUTS_BUDGET_OUVERT: string[] = ["VALIDEE", "EN_COURS", "VALIDATION_PARTIELLE"];
 
 export async function GET(
   _request: NextRequest,
@@ -27,6 +32,8 @@ export async function GET(
           // Bons de commande financés par la ligne (avances / solde, liasse) — Lot C.
           include: {
             departement: { select: { id: true, nom: true, code: true, couleur: true } },
+            // Décaissements demandés sur la ligne (docs/plan-decaissements-budget.md).
+            decaissements: { orderBy: { createdAt: "desc" }, select: SELECT_DECAISSEMENT },
             // Bons entiers sur la ligne (anciens) ou dont une part est financée par elle (répartition).
             ...commandesLigneInclude,
           },
@@ -58,6 +65,7 @@ export async function GET(
     // Lignes qui ne se dépensent pas encore faute de nouveau scan (budget entièrement décidé).
     const aSigner = await lignesASignerBloquees(prisma, budget);
     // Ce que ce compte peut faire sur chaque ligne : l'écran suit exactement les règles du serveur.
+    const compteRegles = { email: caps.email, departementIds: caps.departementIds, canPay: caps.canPay, canValidateMensuel: caps.canValidateMensuel, canManageUsers: caps.canManageUsers, caissesPayees: [] };
     const demande = {
       ...budget,
       lignes: budget.lignes.map(({ partsCommandes, ...l }) => ({
@@ -66,6 +74,12 @@ export async function GET(
         commandes: commandesDeLaLigne(l.id, [...l.commandes, ...partsCommandes.map((p) => p.ligneCommande.commande)]),
         droits: droitsLigne(caps, budget, l),
         aSigner: aSigner.has(l.id),
+        // Demander un décaissement : ligne accordée d'un budget ouvert, membre du département ou demandeur.
+        peutDemanderDecaissement:
+          l.statutValidation === "ACCORDEE" &&
+          !aSigner.has(l.id) &&
+          STATUTS_BUDGET_OUVERT.includes(budget.statut) &&
+          refusDemande(compteRegles, { departementId: l.departementId, demandeurBudgetEmail: budget.requesterEmail }) === null,
       })),
     };
 

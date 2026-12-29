@@ -20,6 +20,9 @@ const updateUserSchema = z.object({
   sessionSansExpiration: z.boolean().optional(),
   // Départements du compte (budgets collectifs) : la liste complète remplace l'ancienne.
   departementIds: z.array(z.string()).optional(),
+  // Départements dont le compte est responsable (prévenu des décaissements demandés) : parmi les siens.
+  // Absent : les responsabilités déjà enregistrées sont gardées.
+  responsableIds: z.array(z.string()).optional(),
 });
 
 // PATCH /api/users/[id] - Changer le nom, l'e-mail, le rôle, activer/désactiver un compte, donner un
@@ -46,7 +49,7 @@ export async function PATCH(
       return NextResponse.json({ error: "Utilisateur introuvable." }, { status: 404 });
     }
 
-    const { nom, email, deconnecter, roleId, active, password, departementIds, sessionSansExpiration } = validation.data;
+    const { nom, email, deconnecter, roleId, active, password, departementIds, responsableIds, sessionSansExpiration } = validation.data;
 
     // Garde-fou : un admin ne se bloque pas lui-même (compte désactivé, ou rôle sans la gestion des comptes).
     const { userId: moi } = await auth();
@@ -71,11 +74,18 @@ export async function PATCH(
       const uniques = [...new Set(departementIds)];
       const trouves = await prisma.departement.count({ where: { id: { in: uniques } } });
       if (trouves !== uniques.length) return NextResponse.json({ error: "Un département choisi n'existe plus : rechargez la page." }, { status: 400 });
+      const responsables = new Set(
+        responsableIds ??
+          (await prisma.utilisateurDepartement.findMany({ where: { userId: id, responsable: true }, select: { departementId: true } })).map((r) => r.departementId)
+      );
       await prisma.$transaction([
         prisma.utilisateurDepartement.deleteMany({ where: { userId: id } }),
-        prisma.utilisateurDepartement.createMany({ data: uniques.map((departementId) => ({ userId: id, departementId })) }),
+        prisma.utilisateurDepartement.createMany({
+          data: uniques.map((departementId) => ({ userId: id, departementId, responsable: responsables.has(departementId) })),
+        }),
       ]);
-      if ([nom, email, deconnecter, roleId, active, password, sessionSansExpiration].every((v) => v === undefined)) return NextResponse.json({ success: true, departementIds: uniques });
+      const responsableDe = uniques.filter((d) => responsables.has(d));
+      if ([nom, email, deconnecter, roleId, active, password, sessionSansExpiration].every((v) => v === undefined)) return NextResponse.json({ success: true, departementIds: uniques, responsableIds: responsableDe });
     }
 
     if (roleId) {

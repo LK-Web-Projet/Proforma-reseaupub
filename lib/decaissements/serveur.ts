@@ -1,12 +1,12 @@
 /**
- * Décaissements de budget (docs/plan-decaissements-budget.md) : opérations en base. Chaque fonction
- * s'appelle dans une transaction Prisma ; les règles (étapes, droits, moyen proposé, blocage) sont
- * dans lib/decaissements/regles.ts.
+ * Décaissements (docs/plan-decaissements-budget.md) : opérations en base, sur budget et hors budget.
+ * Chaque fonction s'appelle dans une transaction Prisma ; les règles (étapes, droits, moyen proposé,
+ * blocage) sont dans lib/decaissements/regles.ts.
  *
  * Le changement d'étape se fait par une mise à jour conditionnelle (« seulement si l'étape est
  * encore X ») : deux clics simultanés ne font jamais deux paiements ni deux décisions.
  */
-import { ActionBudget, Prisma, SourceDepense, StatutLigneBudget, type DecaissementBudget } from "@prisma/client";
+import { ActionBudget, CategorieDepense, Prisma, SourceDepense, StatutLigneBudget } from "@prisma/client";
 import { BUDGET_EPSILON, etatDepensable, getLigneDisponible, logBudget } from "@/lib/budgetSuivi";
 import { enregistrerDepense } from "@/lib/depenses/enregistrerDepense";
 import { erreurMoyenEtCaisse } from "@/lib/moyensPaiementServeur";
@@ -16,14 +16,17 @@ import {
   ETAPE_ARRIVEE,
   ETAPES_DE_DEPART,
   peutOrienter,
+  peutRefuser,
   peutRefuserPreuve,
   prochainNumeroDecaissement,
   referenceRequise,
   refusAnnulation,
   refusDemande,
+  refusDemandeHorsBudget,
   refusEtape,
   refusPaiement,
   refusPreuve,
+  refusValidationHorsBudget,
   type ActionDecaissement,
   type CompteDecaissement,
   type StatutDecaissementValue,
@@ -54,16 +57,28 @@ export async function caissesPayeesDuCompte(db: Db, userId: string): Promise<num
 }
 
 async function trouver(db: Db, id: string) {
-  const d = await db.decaissementBudget.findUnique({ where: { id }, include: { ligne: { select: { designation: true } } } });
+  const d = await db.decaissementBudget.findUnique({
+    where: { id },
+    include: { ligne: { select: { designation: true } }, departement: { select: { nom: true } } },
+  });
   if (!d) throw new DecaissementError("Décaissement introuvable.", 404);
   return d;
 }
+
+/** Ce qui est décaissé : la ligne de budget, ou « hors budget — département ». */
+const libelleObjet = (d: { horsBudget: boolean; ligne: { designation: string } | null; departement: { nom: string } | null }) =>
+  d.horsBudget ? `hors budget — ${d.departement?.nom ?? "département ?"}` : d.ligne?.designation ?? "ligne ?";
 
 /**
  * Passe le décaissement à l'étape d'arrivée de `action`, seulement s'il est encore à une étape de
  * départ autorisée. Sinon (déjà traité entre-temps par quelqu'un d'autre) : refus.
  */
-async function changerEtape(db: Db, d: { id: string; statut: StatutDecaissementValue }, action: ActionDecaissement, data: Prisma.DecaissementBudgetUncheckedUpdateManyInput) {
+async function changerEtape(
+  db: Db,
+  d: { id: string; statut: StatutDecaissementValue },
+  action: ActionDecaissement,
+  data: Prisma.DecaissementBudgetUncheckedUpdateManyInput
+) {
   const refus = refusEtape(d.statut, action);
   if (refus) throw new DecaissementError(refus, 409);
   const { count } = await db.decaissementBudget.updateMany({
@@ -73,18 +88,66 @@ async function changerEtape(db: Db, d: { id: string; statut: StatutDecaissementV
   if (count === 0) throw new DecaissementError("Ce décaissement vient d'être traité par quelqu'un d'autre : rechargez la page.", 409);
 }
 
-function journal(db: Db, d: Pick<DecaissementBudget, "demandeBudgetId" | "numero">, c: CompteServeurDecaissement, action: ActionBudget, details: string, montant?: number) {
-  return logBudget(db, { demandeBudgetId: d.demandeBudgetId, action, auteurEmail: c.email, auteurNom: c.nom, details: `${d.numero} — ${details}`, montant: montant ?? null });
+/** Historique du décaissement, et de son budget s'il en a un. */
+async function journal(
+  db: Db,
+  d: { id: string; numero: string; demandeBudgetId: string | null },
+  c: CompteServeurDecaissement,
+  action: ActionBudget,
+  details: string,
+  montant?: number
+) {
+  await db.historiqueDecaissement.create({
+    data: { decaissementId: d.id, action, details, montant: montant ?? null, auteurEmail: c.email, auteurNom: c.nom },
+  });
+  if (d.demandeBudgetId) {
+    await logBudget(db, { demandeBudgetId: d.demandeBudgetId, action, auteurEmail: c.email, auteurNom: c.nom, details: `${d.numero} — ${details}`, montant: montant ?? null });
+  }
 }
 
-// ── Demande ──────────────────────────────────────────────────────────────────────────────────
+// ── Demandes ─────────────────────────────────────────────────────────────────────────────────
 
-export interface EntreeDemandeDecaissement {
-  ligneId: string;
+interface EntreeCommune {
   montant: number;
   objet: string;
   beneficiaireNom: string;
   beneficiaireTelephone?: string | null;
+}
+
+export interface EntreeDemandeDecaissement extends EntreeCommune {
+  ligneId: string;
+}
+
+export interface EntreeDemandeHorsBudget extends EntreeCommune {
+  departementId: string;
+  categorie: CategorieDepense;
+  raisonHorsBudget: string;
+}
+
+function controlerEntree(e: EntreeCommune) {
+  if (!(e.montant > 0)) throw new DecaissementError("Le montant doit être supérieur à 0.");
+  const objet = texte(e.objet);
+  const beneficiaireNom = texte(e.beneficiaireNom);
+  if (objet.length < 3) throw new DecaissementError("Indiquez l'objet du décaissement (3 caractères au moins).");
+  if (beneficiaireNom.length < 2) throw new DecaissementError("Indiquez à qui remettre l'argent.");
+  return { objet, beneficiaireNom, beneficiaireTelephone: texte(e.beneficiaireTelephone) || null };
+}
+
+/** Demandeur en retard de preuves (plus de 72 h ouvrées) : sa nouvelle demande arrive « bloquée ». */
+async function estBloque(db: Db, email: string, maintenant: Date) {
+  const sesPaiements = await db.decaissementBudget.findMany({
+    where: { demandeParEmail: email.toLowerCase(), statut: "PAYEE" },
+    select: { statut: true, payeAt: true, preuveRefuseeAt: true },
+  });
+  return demandeurBloque(sesPaiements, maintenant);
+}
+
+/** Numéro de l'année : verrou le temps de la transaction, pour que deux demandes n'aient pas le même. */
+async function nouveauNumero(db: Db, maintenant: Date) {
+  await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('numero-decaissement'))`;
+  const annee = maintenant.getFullYear();
+  const existants = await db.decaissementBudget.findMany({ where: { numero: { startsWith: `DEC-${annee}-` } }, select: { numero: true } });
+  return prochainNumeroDecaissement(annee, existants.map((x) => x.numero));
 }
 
 /**
@@ -93,12 +156,7 @@ export interface EntreeDemandeDecaissement {
  * enregistrée mais « bloquée » (le comptable doit la débloquer pour l'orienter).
  */
 export async function demanderDecaissement(db: Db, c: CompteServeurDecaissement, e: EntreeDemandeDecaissement, maintenant = new Date()) {
-  if (!(e.montant > 0)) throw new DecaissementError("Le montant doit être supérieur à 0.");
-  const objet = texte(e.objet);
-  const beneficiaireNom = texte(e.beneficiaireNom);
-  if (objet.length < 3) throw new DecaissementError("Indiquez l'objet du décaissement (3 caractères au moins).");
-  if (beneficiaireNom.length < 2) throw new DecaissementError("Indiquez à qui remettre l'argent.");
-
+  const saisie = controlerEntree(e);
   const ligne = await db.demandeBudgetLigne.findUnique({ where: { id: e.ligneId }, include: { demandeBudget: true } });
   if (!ligne) throw new DecaissementError("Ligne de budget introuvable.", 404);
   const demande = ligne.demandeBudget;
@@ -118,39 +176,76 @@ export async function demanderDecaissement(db: Db, c: CompteServeurDecaissement,
     );
   }
 
-  const sesPaiements = await db.decaissementBudget.findMany({
-    where: { demandeParEmail: c.email.toLowerCase(), statut: "PAYEE" },
-    select: { statut: true, payeAt: true, preuveRefuseeAt: true },
-  });
-  const bloquee = demandeurBloque(sesPaiements, maintenant);
-
-  // Numéro de l'année : verrou le temps de la transaction, pour que deux demandes n'aient pas le même.
-  await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('numero-decaissement'))`;
-  const annee = maintenant.getFullYear();
-  const existants = await db.decaissementBudget.findMany({ where: { numero: { startsWith: `DEC-${annee}-` } }, select: { numero: true } });
-  const numero = prochainNumeroDecaissement(annee, existants.map((x) => x.numero));
-
+  const bloquee = await estBloque(db, c.email, maintenant);
+  const numero = await nouveauNumero(db, maintenant);
   const d = await db.decaissementBudget.create({
     data: {
       numero,
       demandeBudgetId: demande.id,
       ligneId: ligne.id,
+      departementId: ligne.departementId,
+      categorie: ligne.categorie,
       montant: e.montant,
-      objet,
-      beneficiaireNom,
-      beneficiaireTelephone: texte(e.beneficiaireTelephone) || null,
+      ...saisie,
       demandeParEmail: c.email.toLowerCase(),
       demandeParNom: c.nom,
       bloquee,
     },
   });
-  await journal(db, d, c, ActionBudget.DECAISSEMENT_DEMANDE, `${ligne.designation} — ${objet} — pour ${beneficiaireNom}${bloquee ? " — BLOQUÉE (preuves en retard)" : ""}`, e.montant);
+  await journal(db, d, c, ActionBudget.DECAISSEMENT_DEMANDE, `${ligne.designation} — ${saisie.objet} — pour ${saisie.beneficiaireNom}${bloquee ? " — BLOQUÉE (preuves en retard)" : ""}`, e.montant);
   return d;
 }
 
-// ── Comptable : orienter, refuser ────────────────────────────────────────────────────────────
+/**
+ * Demande hors budget (sans ligne), pour un des départements du demandeur : « À valider » par le
+ * comptable ou un administrateur. Pas de réservation ; même règle de blocage.
+ */
+export async function demanderDecaissementHorsBudget(db: Db, c: CompteServeurDecaissement, e: EntreeDemandeHorsBudget, maintenant = new Date()) {
+  const saisie = controlerEntree(e);
+  const refus = refusDemandeHorsBudget(c, e.departementId);
+  if (refus) throw new DecaissementError(refus, 403);
+  const raison = texte(e.raisonHorsBudget);
+  if (raison.length < 5) throw new DecaissementError("Expliquez pourquoi cette dépense n'est pas dans un budget (5 caractères au moins).");
+  const departement = await db.departement.findUnique({ where: { id: e.departementId }, select: { nom: true, actif: true } });
+  if (!departement || !departement.actif) throw new DecaissementError("Département introuvable ou désactivé.");
 
-/** Moyen et caisse choisis par le comptable (ou la direction) : la demande passe « À payer ». */
+  const bloquee = await estBloque(db, c.email, maintenant);
+  const numero = await nouveauNumero(db, maintenant);
+  const d = await db.decaissementBudget.create({
+    data: {
+      numero,
+      horsBudget: true,
+      statut: "A_VALIDER",
+      departementId: e.departementId,
+      categorie: e.categorie,
+      raisonHorsBudget: raison,
+      montant: e.montant,
+      ...saisie,
+      demandeParEmail: c.email.toLowerCase(),
+      demandeParNom: c.nom,
+      bloquee,
+    },
+  });
+  await journal(db, d, c, ActionBudget.DECAISSEMENT_DEMANDE, `hors budget — ${departement.nom} — ${saisie.objet} — pour ${saisie.beneficiaireNom}${bloquee ? " — BLOQUÉE (preuves en retard)" : ""}`, e.montant);
+  return d;
+}
+
+// ── Validation (hors budget), orientation, refus, annulation ─────────────────────────────────
+
+/** Validation d'une demande hors budget par un administrateur : elle va au comptable pour l'orientation. */
+export async function validerDecaissement(db: Db, c: CompteServeurDecaissement, id: string) {
+  const d = await trouver(db, id);
+  const refus = refusValidationHorsBudget(c, d);
+  if (refus) throw new DecaissementError(refus, 403);
+  await changerEtape(db, d, "valider", { valideParEmail: c.email, valideParNom: c.nom, valideAt: new Date() });
+  await journal(db, d, c, ActionBudget.DECAISSEMENT_ORIENTE, "hors budget validé", Number(d.montant));
+  return d;
+}
+
+/**
+ * Moyen et caisse choisis par le comptable (ou la direction) : la demande passe « À payer ». Hors
+ * budget pas encore validée : le comptable la valide en même temps (jamais sa propre demande).
+ */
 export async function orienterDecaissement(
   db: Db,
   c: CompteServeurDecaissement,
@@ -159,6 +254,11 @@ export async function orienterDecaissement(
 ) {
   if (!peutOrienter(c)) throw new DecaissementError("Réservé au comptable et à la direction.", 403);
   const d = await trouver(db, id);
+  const validationEnMemeTemps = d.statut === "A_VALIDER";
+  if (validationEnMemeTemps) {
+    const refus = refusValidationHorsBudget(c, d);
+    if (refus) throw new DecaissementError(refus, 403);
+  }
   const motifDeblocage = texte(o.motifDeblocage);
   if (d.bloquee && !d.motifDeblocage && motifDeblocage.length < 3) {
     throw new DecaissementError("Le demandeur a des preuves en retard (plus de 72 h) : indiquez le motif du déblocage pour orienter cette demande.");
@@ -166,52 +266,59 @@ export async function orienterDecaissement(
   const erreur = await erreurMoyenEtCaisse(db, o.modePaiement, o.cashRegisterId);
   if (erreur) throw new DecaissementError(erreur);
 
-  const deblocage = d.bloquee && !d.motifDeblocage ? { motifDeblocage, debloqueParEmail: c.email } : {};
+  const maintenant = new Date();
+  const debloque = d.bloquee && !d.motifDeblocage;
   await changerEtape(db, d, "orienter", {
     modePaiement: o.modePaiement,
     cashRegisterId: o.cashRegisterId,
     noteOrientation: texte(o.note) || null,
     orienteParEmail: c.email,
     orienteParNom: c.nom,
-    orienteAt: new Date(),
-    ...deblocage,
+    orienteAt: maintenant,
+    ...(debloque ? { motifDeblocage, debloqueParEmail: c.email } : {}),
+    ...(validationEnMemeTemps ? { valideParEmail: c.email, valideParNom: c.nom, valideAt: maintenant } : {}),
   });
   await journal(
     db,
     d,
     c,
     ActionBudget.DECAISSEMENT_ORIENTE,
-    [`moyen ${o.modePaiement}`, `caisse n° ${o.cashRegisterId}`, "motifDeblocage" in deblocage ? `débloquée : ${motifDeblocage}` : null].filter(Boolean).join(" — "),
+    [validationEnMemeTemps ? "hors budget validé" : null, `moyen ${o.modePaiement}`, `caisse n° ${o.cashRegisterId}`, debloque ? `débloquée : ${motifDeblocage}` : null]
+      .filter(Boolean)
+      .join(" — "),
     Number(d.montant)
   );
+  return { decaissement: d, valideEnMemeTemps: validationEnMemeTemps };
 }
 
-/** Refus avant paiement (comptable ou direction), avec motif : la réservation est libérée. */
+/** Refus avant paiement (comptable, direction ; hors budget à valider : administrateurs aussi), avec motif. */
 export async function refuserDecaissement(db: Db, c: CompteServeurDecaissement, id: string, motif: string) {
-  if (!peutOrienter(c)) throw new DecaissementError("Réservé au comptable et à la direction.", 403);
   const m = texte(motif);
   if (m.length < 3) throw new DecaissementError("Indiquez le motif du refus (3 caractères au moins).");
   const d = await trouver(db, id);
+  if (!peutRefuser(c, d)) throw new DecaissementError("Réservé au comptable et aux administrateurs.", 403);
   await changerEtape(db, d, "refuser", { motifRefus: m, refuseParEmail: c.email, refuseAt: new Date() });
   await journal(db, d, c, ActionBudget.DECAISSEMENT_REFUSE, m, Number(d.montant));
+  return d;
 }
 
-/** Annulation par le demandeur, avant paiement : la réservation est libérée. */
+/** Annulation par le demandeur, avant paiement : la réservation éventuelle est libérée. */
 export async function annulerDecaissement(db: Db, c: CompteServeurDecaissement, id: string) {
   const d = await trouver(db, id);
   const refus = refusAnnulation(c, d);
   if (refus) throw new DecaissementError(refus, 403);
   await changerEtape(db, d, "annuler", { annuleAt: new Date() });
   await journal(db, d, c, ActionBudget.DECAISSEMENT_ANNULE, "annulée par le demandeur", Number(d.montant));
+  return d;
 }
 
 // ── Caisse : payer ───────────────────────────────────────────────────────────────────────────
 
 /**
- * Paiement : la demande passe « Payée » (une seule fois), puis la sortie de caisse et la dépense
- * sur la ligne sont enregistrées dans la même transaction (lib/depenses/enregistrerDepense.ts :
- * budget ouvert, plafond, solde de la caisse, séparation des tâches). Avec une preuve : directement
- * « Justifiée ».
+ * Paiement : la demande passe « Payée » (une seule fois), puis la sortie de caisse est enregistrée
+ * dans la même transaction (lib/depenses/enregistrerDepense.ts : solde de la caisse ; sur budget,
+ * budget ouvert, plafond, séparation des tâches et dépense sur la ligne ; hors budget, sortie de
+ * caisse seule avec sa catégorie). Avec une preuve : directement « Justifiée ».
  */
 export async function payerDecaissement(
   db: Db,
@@ -231,11 +338,12 @@ export async function payerDecaissement(
   }
 
   const maintenant = new Date();
-  // D'abord l'étape (libère la réservation de cette demande), puis la dépense qui la remplace.
+  // D'abord l'étape (libère la réservation de cette demande), puis la sortie qui la remplace.
   await changerEtape(db, d, "payer", { payeParEmail: c.email, payeParNom: c.nom, payeAt: maintenant, referencePaiement: reference || null });
   const justificatifs = p.justificatifs ?? [];
   const montant = Number(d.montant);
-  const { budgetDepense } = await enregistrerDepense(db, {
+  const quoi = libelleObjet(d);
+  const { budgetDepense, cashJournalEntry } = await enregistrerDepense(db, {
     source: SourceDepense.MANUEL,
     auteur: { userId: c.userId, email: c.email, name: c.nom },
     montant,
@@ -244,37 +352,50 @@ export async function payerDecaissement(
     nomReceveur: d.beneficiaireNom,
     modePaiement: d.modePaiement,
     notes: `Décaissement ${d.numero} — ${d.objet}`,
-    ligneBudgetId: d.ligneId,
-    demandeBudgetId: d.demandeBudgetId,
+    ...(d.horsBudget ? { sansBudget: true, categorie: d.categorie } : { ligneBudgetId: d.ligneId, demandeBudgetId: d.demandeBudgetId }),
     justificatifs,
     motifSansJustificatif: `Preuve attendue (décaissement ${d.numero})`,
-    libelle: `Décaissement ${d.numero} — ${d.ligne.designation} — ${d.beneficiaireNom}`,
+    libelle: `Décaissement ${d.numero} — ${quoi} — ${d.beneficiaireNom}`,
     methode: d.modePaiement,
     reference: reference || d.numero,
   });
-  if (!budgetDepense) throw new DecaissementError("La dépense n'a pas pu être enregistrée sur la ligne.");
+  if (!d.horsBudget && !budgetDepense) throw new DecaissementError("La dépense n'a pas pu être enregistrée sur la ligne.");
+  // Hors budget : les pièces jointes au paiement vont sur l'écriture de caisse.
+  if (d.horsBudget && justificatifs.length > 0) {
+    await db.cashJournalAttachment.createMany({ data: justificatifs.map((f) => ({ cashJournalId: cashJournalEntry.id, ...f })) });
+  }
   await db.decaissementBudget.update({
     where: { id: d.id },
-    data: { budgetDepenseId: budgetDepense.id, ...(justificatifs.length > 0 ? { statut: "JUSTIFIEE", justifieAt: maintenant } : {}) },
+    data: {
+      ...(budgetDepense ? { budgetDepenseId: budgetDepense.id } : { cashJournalEntryId: cashJournalEntry.id }),
+      ...(justificatifs.length > 0 ? { statut: "JUSTIFIEE", justifieAt: maintenant } : {}),
+    },
   });
   await journal(db, d, c, ActionBudget.DECAISSEMENT_PAYE, [`pour ${d.beneficiaireNom}`, reference ? `réf. ${reference}` : null, justificatifs.length > 0 ? "preuve jointe" : "preuve attendue"].filter(Boolean).join(" — "), montant);
-  return { budgetDepense };
+  return { decaissement: d, budgetDepense, cashJournalEntry };
 }
 
 // ── Preuve ───────────────────────────────────────────────────────────────────────────────────
 
-/** Preuve jointe (demandeur, payeur ou comptable) : rattachée à la dépense, la demande passe « Justifiée ». */
+/**
+ * Preuve jointe (demandeur, payeur ou comptable) : sur la dépense de la ligne (budget) ou sur
+ * l'écriture de caisse (hors budget) ; la demande passe « Justifiée ».
+ */
 export async function joindrePreuveDecaissement(db: Db, c: CompteServeurDecaissement, id: string, fichiers: SavedFile[]) {
   if (fichiers.length === 0) throw new DecaissementError("Joignez au moins un fichier.");
   const d = await trouver(db, id);
   const refus = refusPreuve(c, d);
   if (refus) throw new DecaissementError(refus, 403);
-  if (!d.budgetDepenseId) throw new DecaissementError(refusEtape(d.statut, "joindrePreuve") ?? "Ce décaissement n'a pas de dépense.", 409);
+  if (!d.budgetDepenseId && !d.cashJournalEntryId) throw new DecaissementError(refusEtape(d.statut, "joindrePreuve") ?? "Ce décaissement n'a pas encore été payé.", 409);
   await changerEtape(db, d, "joindrePreuve", { justifieAt: new Date(), motifPreuveRefusee: null });
-  await db.demandeBudgetAttachment.createMany({
-    data: fichiers.map((f) => ({ demandeBudgetId: d.demandeBudgetId, depenseId: d.budgetDepenseId!, kind: "PREUVE_PAIEMENT" as const, ...f })),
-  });
-  await db.budgetDepense.update({ where: { id: d.budgetDepenseId }, data: { sansJustificatif: false, motifSansJustificatif: null } });
+  if (d.budgetDepenseId) {
+    await db.demandeBudgetAttachment.createMany({
+      data: fichiers.map((f) => ({ demandeBudgetId: d.demandeBudgetId!, depenseId: d.budgetDepenseId!, kind: "PREUVE_PAIEMENT" as const, ...f })),
+    });
+    await db.budgetDepense.update({ where: { id: d.budgetDepenseId }, data: { sansJustificatif: false, motifSansJustificatif: null } });
+  } else {
+    await db.cashJournalAttachment.createMany({ data: fichiers.map((f) => ({ cashJournalId: d.cashJournalEntryId!, ...f })) });
+  }
   await journal(db, d, c, ActionBudget.DECAISSEMENT_PREUVE, fichiers.map((f) => f.fileName).join(", "));
 }
 

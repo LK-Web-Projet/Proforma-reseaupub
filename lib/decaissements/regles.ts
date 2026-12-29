@@ -1,21 +1,27 @@
 /**
- * Décaissements de budget (docs/plan-decaissements-budget.md) : règles pures, sans accès à la base,
+ * Décaissements (docs/plan-decaissements-budget.md) : règles pures, sans accès à la base,
  * utilisables à l'écran comme sur le serveur.
  *
- * Parcours : Demandée → À payer (le comptable choisit le moyen et la caisse) → Payée (sortie de
+ * Sur budget : Demandée → À payer (le comptable choisit le moyen et la caisse) → Payée (sortie de
  * caisse faite, preuve attendue) → Justifiée (preuve jointe). Avant paiement : Refusée (comptable)
  * ou Annulée (demandeur). « Demandée » et « À payer » réservent le montant sur la ligne.
+ * Hors budget (sans ligne) : d'abord « À valider » (comptable ou administrateur), puis le même
+ * parcours, sans réservation.
  */
 import { echeanceJustificatif } from "@/lib/justificatifs";
 import { CODE_ESPECES, type MoyenPaiementOption } from "@/lib/moyensPaiement";
 
-export const STATUTS_DECAISSEMENT = ["DEMANDEE", "A_PAYER", "PAYEE", "JUSTIFIEE", "REFUSEE", "ANNULEE"] as const;
+export const STATUTS_DECAISSEMENT = ["A_VALIDER", "DEMANDEE", "A_PAYER", "PAYEE", "JUSTIFIEE", "REFUSEE", "ANNULEE"] as const;
 export type StatutDecaissementValue = (typeof STATUTS_DECAISSEMENT)[number];
 
 /** Étapes qui réservent le montant sur la ligne (il n'est plus disponible pour une autre dépense). */
 export const STATUTS_RESERVANT = ["DEMANDEE", "A_PAYER"] as const satisfies readonly StatutDecaissementValue[];
 
+/** Étapes encore ouvertes avant paiement (la demande peut être annulée ou refusée). */
+export const STATUTS_AVANT_PAIEMENT = ["A_VALIDER", "DEMANDEE", "A_PAYER"] as const satisfies readonly StatutDecaissementValue[];
+
 export const LIBELLES_STATUT_DECAISSEMENT: Record<StatutDecaissementValue, string> = {
+  A_VALIDER: "À valider",
   DEMANDEE: "Demandée",
   A_PAYER: "À payer",
   PAYEE: "Payée, preuve attendue",
@@ -34,14 +40,17 @@ export const CODE_VIREMENT = "VIREMENT";
 
 // ── Étapes ───────────────────────────────────────────────────────────────────────────────────
 
-export type ActionDecaissement = "orienter" | "refuser" | "annuler" | "payer" | "joindrePreuve" | "refuserPreuve";
+export type ActionDecaissement = "valider" | "orienter" | "refuser" | "annuler" | "payer" | "joindrePreuve" | "refuserPreuve";
 
 /** Étapes depuis lesquelles chaque action est possible. */
 export const ETAPES_DE_DEPART: Record<ActionDecaissement, readonly StatutDecaissementValue[]> = {
+  // Hors budget : l'administrateur valide (la demande va ensuite au comptable) ; le comptable valide
+  // et oriente en une fois (orienter depuis « À valider »).
+  valider: ["A_VALIDER"],
   // Orienter à nouveau (autre caisse, autre moyen) reste possible tant que ce n'est pas payé.
-  orienter: ["DEMANDEE", "A_PAYER"],
-  refuser: ["DEMANDEE", "A_PAYER"],
-  annuler: ["DEMANDEE", "A_PAYER"],
+  orienter: ["A_VALIDER", "DEMANDEE", "A_PAYER"],
+  refuser: STATUTS_AVANT_PAIEMENT,
+  annuler: STATUTS_AVANT_PAIEMENT,
   payer: ["A_PAYER"],
   // Une preuve de plus peut s'ajouter à une demande déjà justifiée.
   joindrePreuve: ["PAYEE", "JUSTIFIEE"],
@@ -50,6 +59,7 @@ export const ETAPES_DE_DEPART: Record<ActionDecaissement, readonly StatutDecaiss
 
 /** Étape atteinte après chaque action. */
 export const ETAPE_ARRIVEE: Record<ActionDecaissement, StatutDecaissementValue> = {
+  valider: "DEMANDEE",
   orienter: "A_PAYER",
   refuser: "REFUSEE",
   annuler: "ANNULEE",
@@ -62,15 +72,20 @@ export const ETAPE_ARRIVEE: Record<ActionDecaissement, StatutDecaissementValue> 
 export function refusEtape(statut: StatutDecaissementValue, action: ActionDecaissement): string | null {
   if (ETAPES_DE_DEPART[action].includes(statut)) return null;
   const etape = LIBELLES_STATUT_DECAISSEMENT[statut].toLowerCase();
+  const deja = "Ce décaissement est déjà " + etape;
   switch (action) {
+    case "valider":
+      return statut === "DEMANDEE" || statut === "A_PAYER" ? "Cette demande hors budget est déjà validée." : deja + " : il ne peut plus être validé.";
     case "orienter":
+      return deja + " : il ne peut plus être orienté.";
     case "refuser":
+      return deja + " : il ne peut plus être refusé.";
     case "annuler":
-      return `Ce décaissement est déjà ${etape} : il ne peut plus être ${action === "orienter" ? "orienté" : action === "refuser" ? "refusé" : "annulé"}.`;
+      return deja + " : il ne peut plus être annulé.";
     case "payer":
-      return statut === "DEMANDEE"
-        ? "Ce décaissement n'a pas encore été orienté par le comptable (moyen de paiement et caisse)."
-        : `Ce décaissement est déjà ${etape} : il ne peut pas être payé.`;
+      if (statut === "A_VALIDER") return "Cette demande hors budget n'est pas encore validée.";
+      if (statut === "DEMANDEE") return "Ce décaissement n'a pas encore été orienté par le comptable (moyen de paiement et caisse).";
+      return deja + " : il ne peut pas être payé.";
     case "joindrePreuve":
       return "La preuve se joint une fois le décaissement payé.";
     case "refuserPreuve":
@@ -150,21 +165,47 @@ export interface CompteDecaissement {
   canPay: boolean;
   /** Droit « Valider au niveau direction ». */
   canValidateMensuel: boolean;
+  /** Administrateur des comptes (valide aussi les décaissements hors budget). */
+  canManageUsers: boolean;
   /** Caisses sur lesquelles le compte est autorisé à payer (Finance → Caisses). */
   caissesPayees: readonly number[];
 }
 
 const memeEmail = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 
-/** Demander un décaissement : membre du département de la ligne, ou demandeur du budget. */
+/** Demander un décaissement sur une ligne : membre du département de la ligne, ou demandeur du budget. */
 export function refusDemande(c: CompteDecaissement, ligne: { departementId: string | null; demandeurBudgetEmail: string }): string | null {
   if (memeEmail(c.email, ligne.demandeurBudgetEmail)) return null;
   if (ligne.departementId && c.departementIds.includes(ligne.departementId)) return null;
   return "Seuls les membres du département de la ligne et la personne qui a demandé le budget peuvent demander un décaissement.";
 }
 
-/** Orienter (moyen, caisse) ou refuser une demande : le comptable ou la direction, y compris pour sa propre demande. */
+/** Demander hors budget : pour un de ses départements. */
+export function refusDemandeHorsBudget(c: CompteDecaissement, departementId: string | null | undefined): string | null {
+  if (c.departementIds.length === 0) return "Votre compte n'est rattaché à aucun département : demandez à l'administrateur de vous en attribuer un.";
+  if (!departementId || !c.departementIds.includes(departementId)) return "Choisissez un de vos départements.";
+  return null;
+}
+
+/** Administrateur au sens des décaissements hors budget : direction ou gestion des comptes. */
+export const estAdministrateur = (c: CompteDecaissement): boolean => c.canValidateMensuel || c.canManageUsers;
+
+/**
+ * Valider une demande hors budget : le comptable ou un administrateur ; jamais sa propre demande
+ * (un autre regard, puisqu'aucun budget ne l'a autorisée avant).
+ */
+export function refusValidationHorsBudget(c: CompteDecaissement, d: { demandeParEmail: string }): string | null {
+  if (!c.canPay && !estAdministrateur(c)) return "Réservé au comptable et aux administrateurs.";
+  if (memeEmail(c.email, d.demandeParEmail)) return "Vous ne pouvez pas valider votre propre demande hors budget : un administrateur doit le faire.";
+  return null;
+}
+
+/** Orienter (moyen, caisse) : le comptable ou la direction, y compris pour sa propre demande sur budget. */
 export const peutOrienter = (c: CompteDecaissement): boolean => c.canPay || c.canValidateMensuel;
+
+/** Refuser une demande : comme l'orientation ; hors budget à valider, les administrateurs aussi. */
+export const peutRefuser = (c: CompteDecaissement, d: { statut: StatutDecaissementValue }): boolean =>
+  peutOrienter(c) || (d.statut === "A_VALIDER" && estAdministrateur(c));
 
 /** Payer : le comptable (toute caisse) ou une personne autorisée sur la caisse ; jamais sa propre demande. */
 export function refusPaiement(c: CompteDecaissement, d: { cashRegisterId: number | null; demandeParEmail: string }): string | null {

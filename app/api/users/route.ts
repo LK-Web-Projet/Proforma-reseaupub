@@ -14,7 +14,7 @@ export async function GET() {
     const users = await prisma.user.findMany({
       include: {
         role: { select: { id: true, nom: true } },
-        departements: { select: { departementId: true } },
+        departements: { select: { departementId: true, responsable: true } },
         // Appareils où le compte est connecté en ce moment.
         _count: { select: { sessions: { where: { expireLe: { gt: new Date() } } } } },
       },

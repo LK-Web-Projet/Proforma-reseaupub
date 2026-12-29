@@ -43,6 +43,8 @@ export const EVENEMENTS_NOTIFICATION = {
   DEPASSEMENT_DEMANDE: { groupe: "Budgets", libelle: "Demande de dépassement", destinataires: "Direction (valide les budgets mensuels)" },
   DEPASSEMENT_DECIDE: { groupe: "Budgets", libelle: "Dépassement approuvé ou refusé", destinataires: "Auteur du dépassement et demandeur" },
   ALERTE_CONSOMMATION: { groupe: "Budgets", libelle: "Ligne consommée à 80 % / 100 %", destinataires: "Demandeur et direction" },
+  DECAISSEMENT_DEMANDE: { groupe: "Décaissements", libelle: "Décaissement demandé sur une ligne de budget", destinataires: "Comptables, responsable du département, demandeur du budget" },
+  DECAISSEMENT_HORS_BUDGET_A_VALIDER: { groupe: "Décaissements", libelle: "Décaissement hors budget à valider", destinataires: "Comptables, administrateurs (direction, gestion des comptes), responsable du département" },
   DEPENSE_ANNULEE: { groupe: "Budgets", libelle: "Dépense annulée (contre-écriture)", destinataires: "Demandeur et comptables" },
   ETAT_DU_SOIR: { groupe: "Pilotage", libelle: "État du soir (campagnes, justificatifs, avances)", destinataires: "Direction, comptables en copie" },
   PROFORMA_VALIDEE: { groupe: "Proformas", libelle: "Proforma validée", destinataires: "Liste de diffusion commerciale et finance" },

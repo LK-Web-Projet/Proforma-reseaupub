@@ -40,6 +40,7 @@ import {
   FileSpreadsheet,
   Gauge,
   Combine,
+  HandCoins,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -221,6 +222,11 @@ const budget = [
     title: "Voir les demandes",
     url: "/budget/demandes",
     icon: Eye,
+  },
+  {
+    title: "Décaissements",
+    url: "/budget/decaissements",
+    icon: HandCoins,
   },
 ];
 

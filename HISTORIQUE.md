@@ -21,6 +21,44 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-29 — Décaissements, étape 2 : demandes sur une ligne et hors budget
+
+**Demande / Contexte**
+Deuxième étape du plan `docs/plan-decaissements-budget.md`, avec un ajout demandé : les décaissements
+hors budget. Tout membre d'un département peut en demander ; ils doivent être validés par le comptable
+ou un administrateur (direction ou gestion des comptes) ; personne ne valide sa propre demande hors
+budget (le comptable fait valider la sienne par un administrateur).
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20270101110000_decaissements_hors_budget` : étape « À valider »,
+  budget et ligne facultatifs sur un décaissement, champs hors budget (département, catégorie, raison,
+  qui a validé), écriture de caisse du paiement, historique propre aux décaissements.
+- `lib/decaissements/regles.ts`, `lib/decaissements/serveur.ts` : demande hors budget, validation,
+  validation et orientation en une fois par le comptable, refus par un administrateur d'une demande à
+  valider ; paiement hors budget = sortie de caisse sans budget. `compte.ts`, `select.ts` : aides.
+- `lib/email/decaissement.ts` + `lib/notifications/evenements.ts` : e-mails « décaissement demandé »
+  (comptables, responsables du département, demandeur du budget) et « hors budget à valider »
+  (comptables, administrateurs, responsables).
+- `app/api/decaissements` (liste de mes demandes, nouvelle demande) et `app/api/decaissements/[id]`
+  (annulation). `app/api/demandes-budget/[id]` : décaissements de chaque ligne et droit de demander.
+- Fiche budget : bouton « Décaissement » sur la ligne, liste des demandes sous la ligne (annulables par
+  leur auteur), le « Reste » déduit les montants réservés.
+- Nouvelle page `/budget/decaissements` (« Mes demandes », bouton « Demande hors budget »), lien dans
+  le menu Budget et titre mobile.
+- Paramètres → Utilisateurs : étoile « responsable » sur chaque département coché (API `users/[id]`
+  accepte `responsableIds`, la liste des comptes les renvoie).
+- `tests/decaissements.test.ts` : cas hors budget (demande, validation, propre demande, double clic).
+
+**Erreurs rencontrées & solutions**
+- Aucune particulière (fins de ligne Windows conservées dans les fichiers modifiés par script).
+
+**À tester / points d'attention**
+- Faire une demande sur une ligne accordée et vérifier le reste et l'e-mail au comptable.
+- Faire une demande hors budget et vérifier l'e-mail aux administrateurs.
+- La validation, l'orientation et le paiement arrivent à l'étape 3 : d'ici là, les demandes restent
+  « Demandée » ou « À valider ».
+
+---
 ## 2026-12-29 — Décaissements de budget, étape 1 : base et règles (sans écran)
 
 **Demande / Contexte**

@@ -36,7 +36,7 @@ interface AppUser {
   createdAt: string;
   role: { id: string; nom: string };
   /** Départements du compte (budgets collectifs). */
-  departements?: { departementId: string }[];
+  departements?: { departementId: string; responsable?: boolean }[];
   /** Connexion interne (docs/plan-auth-interne.md). */
   aUnMotDePasse?: boolean;
   doitChangerMotDePasse?: boolean;
@@ -329,9 +329,12 @@ export default function UtilisateursPage() {
                       <DepartementsUtilisateur
                         userId={user.id}
                         valeur={(user.departements ?? []).map((d) => d.departementId)}
+                        responsables={(user.departements ?? []).filter((d) => d.responsable).map((d) => d.departementId)}
                         departements={departements}
-                        onChange={(ids) =>
-                          setUsers((prev) => prev.map((u) => (u.id === user.id ? { ...u, departements: ids.map((departementId) => ({ departementId })) } : u)))
+                        onChange={(ids, responsables) =>
+                          setUsers((prev) =>
+                            prev.map((u) => (u.id === user.id ? { ...u, departements: ids.map((departementId) => ({ departementId, responsable: responsables.includes(departementId) })) } : u))
+                          )
                         }
                       />
                     </TableCell>

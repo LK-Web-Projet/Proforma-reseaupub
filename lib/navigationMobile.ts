@@ -97,6 +97,7 @@ const TITRES: [string, string][] = [
   ["/journal-caisse/moyens-paiement", "Moyens de paiement"],
   ["/journal-caisse", "Journal de caisse"],
   ["/budget/nouvelle-demande", "Nouvelle demande"],
+  ["/budget/decaissements", "Décaissements"],
   ["/budget", "Budget"],
   ["/parametres/utilisateurs", "Utilisateurs"],
   ["/parametres/roles", "Rôles"],

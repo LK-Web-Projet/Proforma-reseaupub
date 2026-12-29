@@ -1,7 +1,8 @@
 /**
  * Décaissements de budget (docs/plan-decaissements-budget.md) : étapes, moyen proposé, preuve et
  * blocage, droits (lib/decaissements/regles.ts) ; demande, paiement et double clic
- * (lib/decaissements/serveur.ts, sur une fausse base).
+ * (lib/decaissements/serveur.ts, sur une fausse base). Hors budget : demande « À valider », validation
+ * par le comptable ou un administrateur, jamais sa propre demande.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -10,6 +11,7 @@ import {
   demandeurBloque,
   etatPreuve,
   peutOrienter,
+  peutRefuser,
   prochainNumeroDecaissement,
   proposerPaiement,
   referenceRequise,
@@ -17,16 +19,27 @@ import {
   refusDemande,
   refusEtape,
   refusPaiement,
+  refusDemandeHorsBudget,
   refusPreuve,
+  refusValidationHorsBudget,
   type CompteDecaissement,
 } from "@/lib/decaissements/regles";
-import { DecaissementError, demanderDecaissement, payerDecaissement, type CompteServeurDecaissement } from "@/lib/decaissements/serveur";
+import {
+  DecaissementError,
+  demanderDecaissement,
+  demanderDecaissementHorsBudget,
+  orienterDecaissement,
+  payerDecaissement,
+  validerDecaissement,
+  type CompteServeurDecaissement,
+} from "@/lib/decaissements/serveur";
 
 const compte = (c: Partial<CompteDecaissement> = {}): CompteDecaissement => ({
   email: "agent@exemple.bj",
   departementIds: [],
   canPay: false,
   canValidateMensuel: false,
+  canManageUsers: false,
   caissesPayees: [],
   ...c,
 });
@@ -46,6 +59,15 @@ describe("Décaissements : étapes", () => {
     assert.match(refusEtape("PAYEE", "annuler")!, /ne peut plus être annulé/);
     assert.match(refusEtape("REFUSEE", "orienter")!, /ne peut plus être orienté/);
     assert.match(refusEtape("A_PAYER", "joindrePreuve")!, /une fois le décaissement payé/);
+  });
+
+  it("hors budget : « À valider » se valide, s'oriente directement, se refuse ou s'annule ; pas de paiement avant", () => {
+    assert.equal(refusEtape("A_VALIDER", "valider"), null);
+    assert.equal(refusEtape("A_VALIDER", "orienter"), null, "le comptable valide et oriente en une fois");
+    assert.equal(refusEtape("A_VALIDER", "refuser"), null);
+    assert.equal(refusEtape("A_VALIDER", "annuler"), null);
+    assert.ok(refusEtape("A_VALIDER", "payer"));
+    assert.ok(refusEtape("DEMANDEE", "valider"), "déjà validée");
   });
 });
 
@@ -147,6 +169,28 @@ describe("Décaissements : qui peut faire quoi", () => {
     assert.match(refusPreuve(compte({ email: "autre@exemple.bj" }), d)!, /Seuls le demandeur/);
   });
 
+  it("hors budget : pour un de ses départements", () => {
+    assert.equal(refusDemandeHorsBudget(compte({ departementIds: ["info"] }), "info"), null);
+    assert.match(refusDemandeHorsBudget(compte({ departementIds: ["info"] }), "rh")!, /un de vos départements/);
+    assert.match(refusDemandeHorsBudget(compte(), "info")!, /aucun département/);
+  });
+
+  it("validation hors budget : comptable ou administrateur, jamais sa propre demande", () => {
+    const d = { demandeParEmail: "agent@exemple.bj" };
+    assert.equal(refusValidationHorsBudget(compte({ email: "comptable@exemple.bj", canPay: true }), d), null);
+    assert.equal(refusValidationHorsBudget(compte({ email: "dg@exemple.bj", canValidateMensuel: true }), d), null);
+    assert.equal(refusValidationHorsBudget(compte({ email: "admin@exemple.bj", canManageUsers: true }), d), null);
+    assert.match(refusValidationHorsBudget(compte({ email: "autre@exemple.bj" }), d)!, /Réservé au comptable/);
+    assert.match(refusValidationHorsBudget(compte({ canPay: true }), d)!, /propre demande/, "le comptable fait valider la sienne par un administrateur");
+  });
+
+  it("refus : l'administrateur peut refuser une demande hors budget à valider, pas une demande à payer", () => {
+    const admin = compte({ canManageUsers: true });
+    assert.equal(peutRefuser(admin, { statut: "A_VALIDER" }), true);
+    assert.equal(peutRefuser(admin, { statut: "A_PAYER" }), false);
+    assert.equal(peutRefuser(compte({ canPay: true }), { statut: "A_PAYER" }), true);
+  });
+
   it("numéro suivant de l'année", () => {
     assert.equal(prochainNumeroDecaissement(2026, []), "DEC-2026-0001");
     assert.equal(prochainNumeroDecaissement(2026, ["DEC-2026-0009", "DEC-2025-0040", "DEC-2026-0002"]), "DEC-2026-0010");
@@ -160,6 +204,7 @@ const agent: CompteServeurDecaissement = { ...compte({ departementIds: ["info"] 
 function fausseBaseDemande(s: { consomme?: number; reserve?: number; paiementsDuDemandeur?: { statut: "PAYEE"; payeAt: Date }[] } = {}) {
   const crees: Record<string, unknown>[] = [];
   const journal: Record<string, unknown>[] = [];
+  const historique: Record<string, unknown>[] = [];
   const ligne = {
     id: "ligne-1",
     designation: "Abonnement Claude",
@@ -183,8 +228,10 @@ function fausseBaseDemande(s: { consomme?: number; reserve?: number; paiementsDu
       create: async (q: { data: Record<string, unknown> }) => (crees.push(q.data), { id: "dec-1", ...q.data }),
     },
     budgetHistorique: { create: async (q: { data: Record<string, unknown> }) => (journal.push(q.data), q.data) },
+    historiqueDecaissement: { create: async (q: { data: Record<string, unknown> }) => (historique.push(q.data), q.data) },
+    departement: { findUnique: async (q: { where: { id: string } }) => (q.where.id === "ferme" ? { nom: "Fermé", actif: false } : { nom: "Informatique", actif: true }) },
   };
-  return { tx: tx as unknown as Prisma.TransactionClient, crees, journal };
+  return { tx: tx as unknown as Prisma.TransactionClient, crees, journal, historique };
 }
 
 const refusDecaissement = (motif: RegExp) => (err: unknown) => {
@@ -205,6 +252,8 @@ describe("Décaissements : demande (serveur)", () => {
     assert.equal(b.crees[0].bloquee, false);
     assert.equal(b.crees[0].demandeParEmail, "agent@exemple.bj");
     assert.equal(b.journal[0].action, "DECAISSEMENT_DEMANDE");
+    assert.equal(b.historique[0].action, "DECAISSEMENT_DEMANDE", "historique du décaissement aussi");
+    assert.equal(b.crees[0].departementId, "info", "département repris de la ligne");
   });
 
   it("refuse au-delà du disponible, réservations comprises", async () => {
@@ -255,5 +304,88 @@ describe("Décaissements : paiement (serveur)", () => {
 
   it("un second clic (déjà payé entre-temps) est refusé, sans nouvelle sortie de caisse", async () => {
     await assert.rejects(payerDecaissement(base(0), comptable, "dec-1", { reference: "MP123" }), refusDecaissement(/vient d'être traité/));
+  });
+});
+
+describe("Décaissements : hors budget (serveur)", () => {
+  const maintenant = new Date("2026-12-10T09:00:00Z");
+  const entreeHB = (e: Partial<{ departementId: string; raisonHorsBudget: string }> = {}) => ({
+    departementId: "info",
+    categorie: "MAINTENANCE" as const,
+    raisonHorsBudget: "Panne imprévue du groupe électrogène",
+    montant: 45_000,
+    objet: "Réparation du groupe",
+    beneficiaireNom: "Agent",
+    ...e,
+  });
+
+  it("enregistrée « À valider », sans ligne ni budget, historique du décaissement seul", async () => {
+    const b = fausseBaseDemande();
+    const d = await demanderDecaissementHorsBudget(b.tx, agent, entreeHB(), maintenant);
+    assert.equal(d.numero, "DEC-2026-0005");
+    assert.equal(b.crees[0].statut, "A_VALIDER");
+    assert.equal(b.crees[0].horsBudget, true);
+    assert.equal(b.crees[0].demandeBudgetId, undefined);
+    assert.equal(b.historique.length, 1);
+    assert.equal(b.journal.length, 0, "pas de budget : rien dans l'historique d'un budget");
+  });
+
+  it("refuse un département qui n'est pas le sien, désactivé, ou une raison vide", async () => {
+    await assert.rejects(demanderDecaissementHorsBudget(fausseBaseDemande().tx, agent, entreeHB({ departementId: "rh" }), maintenant), refusDecaissement(/un de vos départements/));
+    await assert.rejects(
+      demanderDecaissementHorsBudget(fausseBaseDemande().tx, { ...agent, departementIds: ["ferme"] }, entreeHB({ departementId: "ferme" }), maintenant),
+      refusDecaissement(/désactivé/)
+    );
+    await assert.rejects(demanderDecaissementHorsBudget(fausseBaseDemande().tx, agent, entreeHB({ raisonHorsBudget: "  " }), maintenant), refusDecaissement(/pourquoi/));
+  });
+
+  const aValider = {
+    id: "dec-2",
+    numero: "DEC-2026-0002",
+    demandeBudgetId: null,
+    ligneId: null,
+    horsBudget: true,
+    montant: 45_000,
+    statut: "A_VALIDER",
+    bloquee: false,
+    motifDeblocage: null,
+    demandeParEmail: "agent@exemple.bj",
+    ligne: null,
+    departement: { nom: "Informatique" },
+  };
+  const baseValidation = (count = 1) => {
+    const misesAJour: Record<string, unknown>[] = [];
+    const tx = {
+      decaissementBudget: {
+        findUnique: async () => aValider,
+        updateMany: async (q: { data: Record<string, unknown> }) => (misesAJour.push(q.data), { count }),
+      },
+      historiqueDecaissement: { create: async () => ({}) },
+    } as unknown as Prisma.TransactionClient;
+    return { tx, misesAJour };
+  };
+  const admin: CompteServeurDecaissement = { ...compte({ email: "admin@exemple.bj", canManageUsers: true }), userId: "u-a", nom: "Admin" };
+  const comptable: CompteServeurDecaissement = { ...compte({ email: "comptable@exemple.bj", canPay: true }), userId: "u-c", nom: "Comptable" };
+
+  it("validée par un administrateur : passe « Demandée » (au comptable pour l'orientation)", async () => {
+    const b = baseValidation();
+    await validerDecaissement(b.tx, admin, "dec-2");
+    assert.equal(b.misesAJour[0].statut, "DEMANDEE");
+    assert.equal(b.misesAJour[0].valideParEmail, "admin@exemple.bj");
+  });
+
+  it("le demandeur ne valide pas sa propre demande, même administrateur", async () => {
+    await assert.rejects(validerDecaissement(baseValidation().tx, { ...agent, canManageUsers: true }, "dec-2"), refusDecaissement(/propre demande/));
+  });
+
+  it("le comptable ne peut pas valider-orienter sa propre demande hors budget", async () => {
+    await assert.rejects(
+      orienterDecaissement(baseValidation().tx, { ...comptable, email: "agent@exemple.bj" }, "dec-2", { modePaiement: "ESPECES", cashRegisterId: 1 }),
+      refusDecaissement(/propre demande/)
+    );
+  });
+
+  it("validation en double (déjà faite par quelqu'un d'autre) : refusée", async () => {
+    await assert.rejects(validerDecaissement(baseValidation(0).tx, comptable, "dec-2"), refusDecaissement(/vient d'être traité/));
   });
 });

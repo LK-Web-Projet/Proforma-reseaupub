@@ -1,11 +1,14 @@
-# Plan : décaissements de budget (demande → comptable → paiement → preuve)
+# Plan : décaissements (budget et hors budget : demande → comptable → paiement → preuve)
 
 Aujourd'hui, le comptable saisit lui-même chaque dépense sur une ligne de budget et l'argent sort tout
 de suite de la caisse. Le but : la personne qui a besoin de l'argent le **demande** sur sa ligne, le
 comptable **oriente** (moyen de paiement, caisse, qui paie), la personne autorisée sur la caisse
 **paie** en un clic, et la **preuve** suit, avec relances. Le comptable a une vue centrale de tout.
 
-Ce plan ne concerne que le budget. Camptrack (paiement des prestataires) et les factures
+Ajout du 29/12/2026 : on peut aussi demander un décaissement **hors budget** (sans ligne de budget),
+validé par le comptable ou un administrateur avant d'être payé.
+
+Camptrack (paiement des prestataires) et les factures
 prestataires gardent leur fonctionnement actuel (voir « Plus tard »).
 
 ## Décisions (prises avec l'utilisateur, 29/12/2026)
@@ -19,6 +22,14 @@ prestataires gardent leur fonctionnement actuel (voir « Plus tard »).
 - **Retour du reliquat** et **blocage après 72 h sans preuve** : oui, les deux.
 - **Demande faite par le comptable** : il peut l'orienter lui-même ; la direction le peut aussi.
 - **Le comptable peut toujours payer**, sur n'importe quelle caisse.
+- **Décaissement hors budget** (ajout du 29/12/2026) : possible sur la plateforme, mais **validé** avant
+  d'être orienté et payé, par le **comptable ou un administrateur** (l'un ou l'autre suffit : l'admin
+  est parfois lent). L'admin est **toujours prévenu** des validations faites par le comptable.
+  - **Qui demande** : tout membre d'un département, pour un de ses départements.
+  - **« Administrateur »** : les comptes qui valident au niveau direction et ceux qui gèrent les comptes.
+  - **Demande hors budget du comptable** : il ne la valide pas lui-même ; un administrateur le fait.
+- **Qui valide et qui reçoit les e-mails** : à rendre réglable dans les paramètres, à la **mise à jour
+  suivante** (pas dans ce plan).
 
 ## Le parcours
 
@@ -29,6 +40,21 @@ prestataires gardent leur fonctionnement actuel (voir « Plus tard »).
 | **Payée** | Personne autorisée sur la caisse (ou le comptable) | « Payer » : sortie de caisse, dépense sur la ligne et journal faits d'un coup. Référence obligatoire hors espèces (n° de transaction Mobile Money, de chèque, de virement). Preuve jointe tout de suite ou plus tard. |
 | **Justifiée** | Demandeur, payeur ou comptable | Preuve jointe (facture, reçu, capture). Le comptable peut la **refuser** avec un motif : retour à « Payée, preuve attendue ». |
 | **Annulée** | Demandeur | Tant que ce n'est pas payé. La réservation est libérée. |
+
+### Décaissement hors budget
+
+Pour une dépense qui n'est sur aucune ligne de budget (imprévu, urgence).
+
+| Étape | Qui | Ce qui se passe |
+|---|---|---|
+| **À valider** | Tout membre d'un département, pour un de ses départements | « Demande hors budget » : département, catégorie, objet, montant, bénéficiaire, et **pourquoi c'est hors budget**. Le responsable du département est prévenu. |
+| **Validée** | Comptable ou administrateur | Le comptable **valide et oriente** en une fois (moyen, caisse), sauf pour sa propre demande. L'administrateur **valide** ; la demande va alors au comptable pour l'orientation. Refus possible, avec motif. |
+| **À payer → Payée → Justifiée** | Comme pour le budget | Sortie de caisse **hors budget**, avec le département et la catégorie (visible dans le journal de caisse et les rapports par département). Même preuve, mêmes relances, même blocage, même reliquat. |
+
+- Pas de réservation (il n'y a pas de ligne) ; le solde de la caisse reste contrôlé au paiement.
+- L'administrateur reçoit une notification à chaque validation hors budget faite par le comptable.
+- Conseil : les dépenses hors budget qui reviennent chaque mois sont à prévoir dans le budget suivant ;
+  un total « hors budget par département » dans les rapports aide à les repérer.
 
 ### Proposition automatique du moyen et de la caisse
 - Montant **sous le plafond des petites dépenses** (réglage existant, 50 000 FCFA) → **Espèces**, caisse
@@ -77,6 +103,8 @@ Délais comptés en heures ouvrées (lundi → vendredi), comme la règle actuel
 | Événement | Destinataires |
 |---|---|
 | Décaissement demandé | Comptables, responsable du département, demandeur du budget |
+| Demande hors budget à valider | Comptables, administrateurs, responsable du département |
+| Hors budget validé par le comptable | Administrateurs (pour information) |
 | Décaissement à payer | Personnes autorisées sur la caisse |
 | Décaissement refusé | Demandeur |
 | Décaissement payé, preuve attendue | Demandeur, responsable du département |
@@ -89,6 +117,8 @@ Délais comptés en heures ouvrées (lundi → vendredi), comme la règle actuel
 - **Fiche budget** : sur chaque ligne accordée, « Demander un décaissement » et la liste de ses
   décaissements (étape, montant, preuve). Le disponible affiché tient compte des réservations.
 - **Nouvelle page « Décaissements »** (section Budget), en onglets :
+  - **Mes demandes** (chacun), avec le bouton **« Demande hors budget »** ;
+  - **À valider** (hors budget : comptable et administrateurs) ;
   - **À orienter** (comptable) ;
   - **À payer** (payeurs : seulement leurs caisses ; comptable : tout) ;
   - **Preuve attendue**, **En retard** ;
@@ -110,6 +140,10 @@ Délais comptés en heures ouvrées (lundi → vendredi), comme la règle actuel
 - **Retour de reliquat** : une dépense en négatif sur la même ligne, adossée à une entrée en caisse.
   Les totaux existants (somme des dépenses) en tiennent compte sans autre changement ; à vérifier
   rapport par rapport.
+- **Hors budget** (migration de l'étape 2) : budget et ligne deviennent facultatifs sur un décaissement ;
+  ajout de « hors budget », département, catégorie, raison, qui a validé et quand, écriture de caisse
+  du paiement (pas de dépense de budget), et une étape « À valider ». Un historique propre aux
+  décaissements (les hors budget n'ont pas d'historique de budget).
 - **Moyen de paiement du budget** : devient facultatif (il n'est plus saisi). Les anciennes valeurs
   restent pour l'historique.
 
@@ -119,17 +153,24 @@ Délais comptés en heures ouvrées (lundi → vendredi), comme la règle actuel
    disponible avec réservations (appliqué aussi au bouton « Dépenser », à Camptrack et aux factures
    prestataires), proposition du moyen et de la caisse, contrôles (trois personnes, un seul paiement,
    caisse suffisante, blocage). Avec tests.
-2. **Demande depuis la fiche budget** : bouton sur la ligne, fenêtre de demande, liste des
-   décaissements de la ligne, annulation. Case « Responsable » dans Utilisateurs. Notification
-   « demandé ».
-3. **Page Décaissements** : orienter, refuser, payer (avec référence), joindre ou refuser une preuve.
-   Payeurs par caisse dans Finance → Caisses. Notifications « à payer », « refusé », « payé ».
+2. **Demandes** — fait (migration `20270101110000_decaissements_hors_budget`) : bouton sur la ligne de la fiche budget, demande hors budget (migration hors
+   budget), page Décaissements avec l'onglet « Mes demandes », annulation. Case « Responsable » dans
+   Utilisateurs. Notifications « demandé » et « hors budget à valider ». Le reste d'une ligne
+   déduit les montants réservés ; le responsable d'un département est marqué d'une étoile.
+3. **Traitement** : valider (hors budget), orienter, refuser, payer (avec référence), joindre ou
+   refuser une preuve. Payeurs par caisse dans Finance → Caisses. Notifications « validé », « à
+   payer », « refusé », « payé ».
 4. **Preuves, blocage et reliquat** : relances 24 h et 72 h (tâche planifiée), blocage et déblocage,
    retour de reliquat, ajout au rapport du soir (une preuve refusée doit y compter comme manquante).
 5. **Formulaire de budget** : retrait du moyen de paiement des lignes (formulaire, budget collectif,
    demande d'ajout de ligne) et des totaux par moyen.
 
 Chaque étape est testée, puis poussée sur `review_code` sur demande.
+
+## Mise à jour suivante
+
+- **Paramètres des validations** : choisir parmi les utilisateurs qui valide quoi (hors budget,
+  budgets…) et qui reçoit quels e-mails, au lieu des règles fixes par rôle d'aujourd'hui.
 
 ## Plus tard (hors de ce plan)
 

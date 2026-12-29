@@ -58,9 +58,13 @@ import { CLASSES_DELAI, etatDelaiLigne, libelleDelai } from '@/lib/budgetDelai';
 import { SANS_DEPARTEMENT, totauxParDepartement } from '@/lib/departements';
 import { cn } from '@/lib/utils';
 import { NomCampagne } from '@/components/proforma/NomCampagne';
+import { DemandeDecaissementDialog, type CibleDecaissement } from '@/components/decaissements/DemandeDecaissementDialog';
+import { DecaissementsLigne } from '@/components/decaissements/DecaissementsLigne';
+import type { DecaissementEcran } from '@/components/decaissements/types';
+import { STATUTS_RESERVANT } from '@/lib/decaissements/regles';
 import type { CampagneDeProforma } from '@/lib/campagneProforma';
 import { toast } from 'sonner';
-import { ArrowLeft, ChevronsDownUp, ChevronsUpDown, FileText, CheckCircle2, XCircle, Wallet, Paperclip, Pencil, Plus, Lock, FileWarning, FileCheck2, TrendingUp, Undo2, Repeat, Copy, Check, Scale, AlertTriangle, Trash2, Printer, FileSignature, Clock, CalendarClock, NotebookText, Hand } from 'lucide-react';
+import { ArrowLeft, ChevronsDownUp, ChevronsUpDown, FileText, CheckCircle2, XCircle, Wallet, Paperclip, Pencil, Plus, Lock, FileWarning, FileCheck2, TrendingUp, Undo2, Repeat, Copy, Check, Scale, AlertTriangle, Trash2, Printer, FileSignature, Clock, CalendarClock, NotebookText, Hand, HandCoins } from 'lucide-react';
 import type { DocumentUploadType } from '@/lib/demandeBudgetAttachmentTypes';
 import { useDroits } from '@/components/DroitsProvider';
 import { PreparationBudgetCard, type BudgetPreparation } from '@/components/budget/PreparationBudgetCard';
@@ -157,6 +161,10 @@ interface DemandeBudgetDetail {
     /** Ajoutée à un budget déjà signé : attend un nouveau scan signé avant toute dépense. */
     aSigner: boolean;
     commandes: (CommandeDeLigne & { fournisseurId: string })[];
+    /** Décaissements demandés sur la ligne (docs/plan-decaissements-budget.md). */
+    decaissements?: DecaissementEcran[];
+    /** Ce compte peut demander un décaissement sur la ligne (calculé par le serveur). */
+    peutDemanderDecaissement?: boolean;
   }[];
   attachments: { id: string; kind: string; url: string; fileName: string; depenseId: string | null; ligneId?: string | null; ajouteParNom?: string | null; ajouteParEmail?: string | null }[];
   bonCommande: { id: string; numero: string; fournisseur: { entreprise: string } } | null;
@@ -182,7 +190,7 @@ const formatMontant = (value: number) =>
   new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'XOF' }).format(value);
 
 export default function DemandeBudgetDetailPage() {
-  const { peut } = useDroits();
+  const { peut, utilisateur } = useDroits();
   // Noms des moyens de paiement (liste gérée : Finance → Moyens de paiement).
   const { moyens, libelle: modePaiementLabel } = useMoyensPaiement();
   const [demande, setDemande] = useState<DemandeBudgetDetail | null>(null);
@@ -204,6 +212,7 @@ export default function DemandeBudgetDetailPage() {
   const [decisionLigne, setDecisionLigne] = useState<BudgetLigneDecisionCible | null>(null);
   const [correctionLigne, setCorrectionLigne] = useState<BudgetLigneCorrectionCible | null>(null);
   const [detailLigne, setDetailLigne] = useState<BudgetLigneDetailCible | null>(null);
+  const [decaissementCible, setDecaissementCible] = useState<CibleDecaissement | null>(null);
   // Discussion ouverte (fenêtre), éventuellement directement sur « Demander à modifier ».
   const [discussion, setDiscussion] = useState<{ ligneId: string; mode?: 'MODIFICATION' } | null>(null);
   const [isClotureOpen, setIsClotureOpen] = useState(false);
@@ -466,6 +475,10 @@ export default function DemandeBudgetDetailPage() {
       const demandeLigne = Number(l.montant);
       const prevu = l.statutValidation === 'ACCORDEE' ? Number(l.montantAccorde ?? l.montant) : 0;
       const plafond = prevu + depassementApprouve;
+      // Montants réservés par les décaissements en cours (pas encore payés) : plus disponibles.
+      const reserve = (l.decaissements ?? [])
+        .filter((d) => (STATUTS_RESERVANT as readonly string[]).includes(d.statut))
+        .reduce((s, d) => s + Number(d.montant), 0);
       return {
         ...l,
         demandeLigne,
@@ -474,7 +487,8 @@ export default function DemandeBudgetDetailPage() {
         depassementApprouve,
         plafond,
         consomme,
-        reste: Math.max(plafond - consomme, 0),
+        reserve,
+        reste: Math.max(plafond - consomme - reserve, 0),
         depassementEnAttente: depassementsLigne.some((d) => d.statut === 'EN_ATTENTE'),
         commentaires: demande.commentaires.filter((c) => c.ligneId === l.id),
         // Messages des autres pas encore lus par ce compte.
@@ -572,7 +586,7 @@ export default function DemandeBudgetDetailPage() {
   const resteADecider = nbLignesEnAttente + nbLignesACorriger > 0;
   const signatureBloque = signatureAttendue && !resteADecider;
   const lignesASigner = demande.lignes.filter((l) => l.aSigner);
-  const afficherActions = peutDeciderLignes || peutRenvoyerLignes || peutCorrigerLignes;
+  const afficherActions = peutDeciderLignes || peutRenvoyerLignes || peutCorrigerLignes || demande.lignes.some((l) => l.peutDemanderDecaissement);
   // Comptable, ou accueil (petites dépenses en espèces, plafonnées).
   const peutEnregistrerDepense = budgetOuvert && (role.canPay || !!role.canPetiteDepense) && !estValideur && !signatureBloque;
   const plafondPetiteDepense = !role.canPay && role.canPetiteDepense ? role.plafondPetiteDepense ?? 0 : null;
@@ -1076,6 +1090,9 @@ export default function DemandeBudgetDetailPage() {
                         })}
                       </div>
                     )}
+                    {l.decaissements && l.decaissements.length > 0 && (
+                      <DecaissementsLigne decaissements={l.decaissements} email={role.email ?? ''} onChange={() => void chargerDemande(l.id)} />
+                    )}
                     {(l.commentaires.length > 0 || l.droits.commenter) && (
                       <div className="mt-1.5 flex flex-wrap items-center gap-1">
                         <BoutonDiscussionLigne
@@ -1175,6 +1192,18 @@ export default function DemandeBudgetDetailPage() {
                             })}
                           >
                             <Wallet className="h-3.5 w-3.5" /> Dépense
+                          </Button>
+                        )}
+                        {l.peutDemanderDecaissement && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="gap-1"
+                            disabled={l.reste <= 0}
+                            title={l.reste <= 0 ? 'Plus rien de disponible sur la ligne (déjà dépensé ou réservé)' : 'Demander au comptable de décaisser tout ou partie de la ligne'}
+                            onClick={() => setDecaissementCible({ type: 'budget', ligne: { id: l.id, designation: l.designation, reste: l.reste } })}
+                          >
+                            <HandCoins className="h-3.5 w-3.5" /> Décaissement
                           </Button>
                         )}
                         {peutDemanderDepassement && l.statutValidation === 'ACCORDEE' && (
@@ -1497,6 +1526,13 @@ export default function DemandeBudgetDetailPage() {
         typeBudget={demande.type}
         onClose={() => setDepenseLigne(null)}
         onSuccess={() => void chargerDemande(depenseLigne?.id)}
+      />
+
+      <DemandeDecaissementDialog
+        cible={decaissementCible}
+        nomParDefaut={utilisateur?.nom ?? ''}
+        onClose={() => setDecaissementCible(null)}
+        onCree={() => void chargerDemande(decaissementCible?.type === 'budget' ? decaissementCible.ligne.id : undefined)}
       />
 
       <BudgetJustificatifDialog
