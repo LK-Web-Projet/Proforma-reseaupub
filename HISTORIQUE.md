@@ -21,6 +21,29 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-29 — Formulaire de demande de budget : mise en page et préremplissages
+
+**Demande / Contexte**
+Rendre la saisie d'un budget plus intuitive (première série de retouches ; le moyen de paiement sera revu plus tard).
+
+**Modifications apportées**
+- `components/DemandeBudgetForm.tsx` :
+  - budget de campagne : la proforma et le nom de campagne passent tout en haut, juste sous le type (proforma à gauche, nom prérempli et modifiable à droite) ; le contexte vient ensuite ;
+  - « Ajouter une ligne » passe sous le tableau des lignes, à gauche (les totaux restent à droite) ;
+  - département des lignes prérempli avec celui du compte qui saisit (à la création seulement) ;
+  - « Date limite souhaitée » devient « Échéance du budget » : préremplie avec le délai le plus lointain des lignes et suivie automatiquement, modifiable ; un lien permet de reprendre la date des lignes, un avertissement s'affiche si l'échéance tombe avant le délai d'une ligne.
+- `app/api/me/droits/route.ts`, `components/DroitsProvider.tsx` : le compte connecté transmet ses départements.
+- `app/(main)/budget/demandes/[id]/page.tsx` : même libellé « Échéance du budget » sur la fiche.
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Nouveau budget de campagne : choisir la proforma remplit le nom à droite.
+- Un compte sans département : le département reste à choisir, comme avant.
+- Le budget collectif (ouverture en préparation) n'est pas modifié : la proforma y est déjà en haut et l'ajout de ligne déjà en bas à gauche.
+
+---
 ## 2026-12-31 — Correction : « Motif de perte inconnu. Invalid input » à chaque enregistrement d'une proforma
 
 **Demande / Contexte**

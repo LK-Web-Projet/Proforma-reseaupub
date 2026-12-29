@@ -124,6 +124,13 @@ function nomAvecClient(nomCampagne: string, client: string): string {
   return `${nom} (${client})`;
 }
 
+/** Délai le plus lointain des lignes (AAAA-MM-JJ), vide si aucune ligne n'a de délai. */
+function echeanceDesLignes(dates: string[]): string {
+  return dates.filter(Boolean).reduce((max, d) => (d > max ? d : max), '');
+}
+
+const jourFr = (jour: string) => jour.split('-').reverse().join('/');
+
 const emptyLigne: Ligne = { designation: '', departementId: '', montant: '', categorie: '', modePaiement: MODE_LIGNE_DEFAUT, detail: '', dateLimite: '' };
 
 const emptyForm = {
@@ -200,6 +207,8 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
   const [invoices, setInvoices] = useState<InvoiceOption[]>([]);
   const [documents, setDocuments] = useState<DocumentRow[]>([{ type: 'DEVIS', file: null, precision: '' }]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Échéance du budget : suit le délai le plus lointain des lignes, tant qu'on ne la change pas à la main.
+  const [echeanceManuelle, setEcheanceManuelle] = useState(false);
   // Client de la proforma choisie : complète le nom de la campagne, « Nom de la campagne (Client) ».
   const proformaChoisie = invoices.find((inv) => inv.id === proformaIds[0]);
   const clientProforma = proformaChoisie?.client?.nom?.trim() || '';
@@ -240,6 +249,18 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
     return liste.sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
   }, [departements, initialData]);
   const nomDepartement = (id: string) => optionsDepartement.find((d) => d.id === id)?.nom ?? SANS_DEPARTEMENT;
+  // Département proposé par défaut : le premier département (actif) du compte qui saisit.
+  const departementDuCompte = React.useMemo(
+    () => (utilisateur?.departementIds ?? []).find((id) => departements.some((d) => d.id === id)) ?? '',
+    [utilisateur, departements]
+  );
+  useEffect(() => {
+    // Seulement à la création : une demande modifiée garde les départements choisis par son auteur.
+    if (!departementDuCompte || mode !== 'create') return;
+    setLignes((prev) =>
+      prev.some((l) => !l.departementId) ? prev.map((l) => (l.departementId ? l : { ...l, departementId: departementDuCompte })) : prev
+    );
+  }, [departementDuCompte, mode]);
 
   // Moyens de paiement proposés sur chaque ligne : les actifs, plus ceux déjà présents sur un budget modifié.
   const { moyens } = useMoyensPaiement();
@@ -258,10 +279,10 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
 
   useEffect(() => {
     if (!initialData) return;
-    setForm({
-      contexteMotivation: initialData.contexteMotivation,
-      dateLimiteSouhaitee: initialData.dateLimiteSouhaitee ? initialData.dateLimiteSouhaitee.split('T')[0] : '',
-    });
+    const echeanceInitiale = initialData.dateLimiteSouhaitee ? initialData.dateLimiteSouhaitee.split('T')[0] : '';
+    setForm({ contexteMotivation: initialData.contexteMotivation, dateLimiteSouhaitee: echeanceInitiale });
+    // Échéance différente du délai le plus lointain des lignes : elle avait été choisie à la main.
+    setEcheanceManuelle(!!echeanceInitiale && echeanceInitiale !== echeanceDesLignes(initialData.lignes.map((l) => l.dateLimite?.slice(0, 10) ?? '')));
     setLignes(
       initialData.lignes.map((l) => ({
         id: mode === 'edit' ? l.id : undefined,
@@ -313,7 +334,7 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
 
   // Nouvelle ligne : même département que la précédente (souvent identique), modifiable.
   const addLigne = () =>
-    setLignes((prev) => [...prev, { ...emptyLigne, departementId: prev[prev.length - 1]?.departementId ?? '' }]);
+    setLignes((prev) => [...prev, { ...emptyLigne, departementId: prev[prev.length - 1]?.departementId || departementDuCompte }]);
   const removeLigne = (index: number) => setLignes((prev) => prev.filter((_, i) => i !== index));
   const updateLigne = (
     index: number,
@@ -353,6 +374,9 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
       return next;
     });
   };
+
+  const echeanceLignes = echeanceDesLignes(lignes.map((l) => l.dateLimite));
+  const echeance = echeanceManuelle ? form.dateLimiteSouhaitee : echeanceLignes;
 
   const total = lignes.reduce((sum, l) => sum + (Number(l.montant) || 0), 0);
   const totauxParMode = totauxParModePaiement(
@@ -453,7 +477,7 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
         modePrincipal(lignesValides.map((l) => ({ montant: Number(l.montant), modePaiement: l.modePaiement })))
       );
       data.append('pourLeCompteDe', pourLeCompteDe);
-      if (form.dateLimiteSouhaitee) data.append('dateLimiteSouhaitee', new Date(form.dateLimiteSouhaitee).toISOString());
+      if (echeance) data.append('dateLimiteSouhaitee', new Date(echeance).toISOString());
       data.append('proformaIds', JSON.stringify(beneficiaireType === 'CAMPAGNE_CLIENT' ? proformaIds : []));
       data.append(
         'lignes',
@@ -578,16 +602,7 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
     <form onSubmit={handleSubmit} className="space-y-6">
       {selecteurType}
 
-      <div className="space-y-2">
-        <label>Contexte et motivation de la demande *</label>
-        <Textarea
-          value={form.contexteMotivation}
-          onChange={(e) => setForm((p) => ({ ...p, contexteMotivation: e.target.value }))}
-          required
-          rows={3}
-        />
-      </div>
-
+      {/* Campagne : la proforma d'abord (à gauche), le nom de campagne qu'elle préremplit à droite. */}
       <div className={cn('grid grid-cols-1 md:grid-cols-2 gap-6', sansReceveur && 'hidden')}>
         {!sansReceveur && (
         <div className="space-y-2 min-w-0">
@@ -623,6 +638,9 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
               )}
             </div>
           )}
+          {typeBudget === 'CAMPAGNE' && !nomCampagneClient.trim() && (
+            <p className="text-xs text-muted-foreground">Repris de la proforma choisie, modifiable.</p>
+          )}
           {typeBudget === 'CAMPAGNE' && nomCampagneClient.trim() && (
             <p className="text-xs text-muted-foreground break-words">
               Enregistré comme : <span className="font-medium text-foreground">{nomAvecClient(nomCampagneClient, clientProforma)}</span>
@@ -632,7 +650,7 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
         </div>
         )}
         {beneficiaireType === 'CAMPAGNE_CLIENT' && (
-          <div className="space-y-2 min-w-0">
+          <div className={cn('space-y-2 min-w-0', typeBudget === 'CAMPAGNE' && 'order-first')}>
             <label>
               {typeBudget === 'CAMPAGNE' ? 'Proforma de la campagne *' : 'Proforma associée (facultatif)'}
             </label>
@@ -693,12 +711,17 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
       </div>
 
       <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <label>Produits / Dépenses *</label>
-          <Button type="button" variant="outline" size="sm" onClick={addLigne}>
-            <Plus className="mr-2 h-4 w-4" /> Ajouter une ligne
-          </Button>
-        </div>
+        <label>Contexte et motivation de la demande *</label>
+        <Textarea
+          value={form.contexteMotivation}
+          onChange={(e) => setForm((p) => ({ ...p, contexteMotivation: e.target.value }))}
+          required
+          rows={3}
+        />
+      </div>
+
+      <div className="space-y-2">
+        <label>Produits / Dépenses *</label>
         {/* Grille adaptative (requêtes de conteneur) : une seule rangée quand la place suffit, deux
             colonnes sinon, empilé sur téléphone — jamais de défilement horizontal, le texte passe à la ligne. */}
         <div className="@container rounded-md border">
@@ -839,6 +862,10 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
             ))}
           </div>
         </div>
+        <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <Button type="button" variant="outline" size="sm" className="self-start" onClick={addLigne}>
+            <Plus className="mr-2 h-4 w-4" /> Ajouter une ligne
+          </Button>
         <div className="flex flex-col items-end gap-1">
           <div className="text-lg font-bold">Total : {formatMontant(total)}</div>
           {totauxParDepartement.length > 0 && (
@@ -870,20 +897,41 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
             </div>
           )}
         </div>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="space-y-2">
-          <label htmlFor="dateLimite">Date limite souhaitée</label>
+          <label htmlFor="dateLimite">Échéance du budget</label>
           <Input
             id="dateLimite"
             type="date"
-            value={form.dateLimiteSouhaitee}
-            onChange={(e) => setForm((p) => ({ ...p, dateLimiteSouhaitee: e.target.value }))}
+            className="max-w-[200px]"
+            value={echeance}
+            onChange={(e) => {
+              setForm((p) => ({ ...p, dateLimiteSouhaitee: e.target.value }));
+              // Effacée : elle reprend le délai le plus lointain des lignes.
+              setEcheanceManuelle(!!e.target.value);
+            }}
           />
           <p className="text-xs text-muted-foreground">
-            Pour l&apos;ensemble du budget. Chaque ligne peut avoir son propre délai (colonne « Délai »).
+            {echeanceManuelle
+              ? 'Choisie à la main.'
+              : echeanceLignes
+                ? 'Reprend le délai le plus lointain des lignes ; modifiable.'
+                : 'Reprendra le délai le plus lointain des lignes (colonne « Délai ») ; modifiable.'}
+            {echeanceManuelle && echeanceLignes && echeance !== echeanceLignes && (
+              <>
+                {' '}
+                <button type="button" className="font-medium underline" onClick={() => setEcheanceManuelle(false)}>
+                  Reprendre celui des lignes ({jourFr(echeanceLignes)})
+                </button>
+              </>
+            )}
           </p>
+          {echeance && echeanceLignes && echeance < echeanceLignes && (
+            <p className="text-xs text-amber-700">Certaines lignes ont un délai après cette échéance.</p>
+          )}
         </div>
       </div>
 

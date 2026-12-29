@@ -902,7 +902,7 @@ export default function DemandeBudgetDetailPage() {
             {demande.typeDepense && (
               <p><span className="text-muted-foreground">Type de dépense :</span> {demande.typeDepense}</p>
             )}
-            <p><span className="text-muted-foreground">Date limite souhaitée :</span> {demande.dateLimiteSouhaitee ? format(new Date(demande.dateLimiteSouhaitee), 'dd/MM/yyyy') : '-'}</p>
+            <p><span className="text-muted-foreground">Échéance du budget :</span> {demande.dateLimiteSouhaitee ? format(new Date(demande.dateLimiteSouhaitee), 'dd/MM/yyyy') : '-'}</p>
             {clients.length > 0 && <p><span className="text-muted-foreground">Client(s) :</span> {clients.join(', ')}</p>}
             {demande.bonCommande && (
               <p><span className="text-muted-foreground">Bon de commande :</span> {demande.bonCommande.numero} ({demande.bonCommande.fournisseur.entreprise})</p>

@@ -10,6 +10,8 @@ export interface UtilisateurConnecte {
   nom: string;
   role: string;
   doitChangerMotDePasse: boolean;
+  /** Départements du compte (Paramètres → Utilisateurs) : proposés par défaut à la saisie d'un budget. */
+  departementIds?: string[];
 }
 
 interface DroitsContexte {
