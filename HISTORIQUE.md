@@ -21,6 +21,41 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-29 — Décaissements de budget, étape 1 : base et règles (sans écran)
+
+**Demande / Contexte**
+Première étape du plan `docs/plan-decaissements-budget.md` : de quoi enregistrer les demandes de décaissement et leurs étapes, sans encore d'écran.
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20270101100000_decaissements_budget` : table des décaissements (étapes Demandée, À payer, Payée, Justifiée, Refusée, Annulée ; numéro DEC-AAAA-0001), payeurs autorisés par caisse, case « responsable » sur le département d'un compte, nouvelles actions de l'historique du budget.
+- `lib/decaissements/regles.ts` : étapes possibles, moyen et caisse proposés (espèces jusqu'au plafond des petites dépenses, sinon Mobile Money, chèque, virement), référence exigée hors espèces, état de la preuve (rappel à 24 h ouvrées, retard à 72 h), blocage, droits (demander, orienter, payer, annuler, joindre ou refuser une preuve).
+- `lib/decaissements/serveur.ts` : demander (montant réservé, demande « bloquée » si preuves en retard), orienter (motif de déblocage exigé si bloquée), refuser, annuler, payer (une seule fois, sortie de caisse et dépense sur la ligne dans la même transaction), joindre et refuser une preuve.
+- `lib/budgetSuivi.ts` : le disponible d'une ligne déduit les décaissements demandés ou à payer — partout (bouton « Dépenser », Camptrack, factures prestataires, bons de commande). `lib/depenses/enregistrerDepense.ts` : le message de plafond atteint cite le montant réservé.
+- Tests : `tests/decaissements.test.ts` (nouveau) ; `tests/budget.test.ts` et `tests/aides/fausseBase.ts` tiennent compte des réservations.
+
+**Erreurs rencontrées & solutions**
+- Le dossier de la migration a été daté du 01/01/2027 pour passer après les migrations existantes (déjà datées du 31/12/2026).
+
+**À tester / points d'attention**
+- Rien de visible pour l'instant : les écrans arrivent aux étapes 2 et 3.
+- Une preuve refusée reste comptée comme reçue dans le rapport du soir jusqu'à l'étape 4.
+
+---
+## 2026-12-29 — Plan des décaissements de budget
+
+**Demande / Contexte**
+Revoir la façon dont l'argent d'un budget est décaissé : la personne concernée demande un décaissement sur sa ligne, le comptable oriente (moyen, caisse, payeur), la caisse paie, la preuve suit avec relances.
+
+**Modifications apportées**
+- `docs/plan-decaissements-budget.md` : plan détaillé (décisions, parcours, contrôles, relances, notifications, écrans, base de données, 5 étapes). Aucun code modifié.
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Décisions complétées : le comptable peut orienter sa propre demande (la direction aussi) et peut toujours payer, sur toute caisse ; personne ne paie sa propre demande.
+
+---
 ## 2026-12-29 — Formulaire de demande de budget : mise en page et préremplissages
 
 **Demande / Contexte**

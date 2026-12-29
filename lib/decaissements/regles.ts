@@ -1,0 +1,198 @@
+/**
+ * Décaissements de budget (docs/plan-decaissements-budget.md) : règles pures, sans accès à la base,
+ * utilisables à l'écran comme sur le serveur.
+ *
+ * Parcours : Demandée → À payer (le comptable choisit le moyen et la caisse) → Payée (sortie de
+ * caisse faite, preuve attendue) → Justifiée (preuve jointe). Avant paiement : Refusée (comptable)
+ * ou Annulée (demandeur). « Demandée » et « À payer » réservent le montant sur la ligne.
+ */
+import { echeanceJustificatif } from "@/lib/justificatifs";
+import { CODE_ESPECES, type MoyenPaiementOption } from "@/lib/moyensPaiement";
+
+export const STATUTS_DECAISSEMENT = ["DEMANDEE", "A_PAYER", "PAYEE", "JUSTIFIEE", "REFUSEE", "ANNULEE"] as const;
+export type StatutDecaissementValue = (typeof STATUTS_DECAISSEMENT)[number];
+
+/** Étapes qui réservent le montant sur la ligne (il n'est plus disponible pour une autre dépense). */
+export const STATUTS_RESERVANT = ["DEMANDEE", "A_PAYER"] as const satisfies readonly StatutDecaissementValue[];
+
+export const LIBELLES_STATUT_DECAISSEMENT: Record<StatutDecaissementValue, string> = {
+  DEMANDEE: "Demandée",
+  A_PAYER: "À payer",
+  PAYEE: "Payée, preuve attendue",
+  JUSTIFIEE: "Justifiée",
+  REFUSEE: "Refusée",
+  ANNULEE: "Annulée",
+};
+
+/** Délais de la preuve, en heures ouvrées (lundi → vendredi) après le paiement. */
+export const HEURES_RAPPEL_PREUVE = 24;
+export const HEURES_RETARD_PREUVE = 72;
+
+export const CODE_MOBILE_MONEY = "MOBILE_MONEY";
+export const CODE_CHEQUE = "CHEQUE";
+export const CODE_VIREMENT = "VIREMENT";
+
+// ── Étapes ───────────────────────────────────────────────────────────────────────────────────
+
+export type ActionDecaissement = "orienter" | "refuser" | "annuler" | "payer" | "joindrePreuve" | "refuserPreuve";
+
+/** Étapes depuis lesquelles chaque action est possible. */
+export const ETAPES_DE_DEPART: Record<ActionDecaissement, readonly StatutDecaissementValue[]> = {
+  // Orienter à nouveau (autre caisse, autre moyen) reste possible tant que ce n'est pas payé.
+  orienter: ["DEMANDEE", "A_PAYER"],
+  refuser: ["DEMANDEE", "A_PAYER"],
+  annuler: ["DEMANDEE", "A_PAYER"],
+  payer: ["A_PAYER"],
+  // Une preuve de plus peut s'ajouter à une demande déjà justifiée.
+  joindrePreuve: ["PAYEE", "JUSTIFIEE"],
+  refuserPreuve: ["JUSTIFIEE"],
+};
+
+/** Étape atteinte après chaque action. */
+export const ETAPE_ARRIVEE: Record<ActionDecaissement, StatutDecaissementValue> = {
+  orienter: "A_PAYER",
+  refuser: "REFUSEE",
+  annuler: "ANNULEE",
+  payer: "PAYEE",
+  joindrePreuve: "JUSTIFIEE",
+  refuserPreuve: "PAYEE",
+};
+
+/** Motif de refus si l'action n'est pas possible depuis cette étape, sinon null. */
+export function refusEtape(statut: StatutDecaissementValue, action: ActionDecaissement): string | null {
+  if (ETAPES_DE_DEPART[action].includes(statut)) return null;
+  const etape = LIBELLES_STATUT_DECAISSEMENT[statut].toLowerCase();
+  switch (action) {
+    case "orienter":
+    case "refuser":
+    case "annuler":
+      return `Ce décaissement est déjà ${etape} : il ne peut plus être ${action === "orienter" ? "orienté" : action === "refuser" ? "refusé" : "annulé"}.`;
+    case "payer":
+      return statut === "DEMANDEE"
+        ? "Ce décaissement n'a pas encore été orienté par le comptable (moyen de paiement et caisse)."
+        : `Ce décaissement est déjà ${etape} : il ne peut pas être payé.`;
+    case "joindrePreuve":
+      return "La preuve se joint une fois le décaissement payé.";
+    case "refuserPreuve":
+      return "Aucune preuve à refuser : le décaissement n'est pas justifié.";
+  }
+}
+
+// ── Moyen de paiement proposé ────────────────────────────────────────────────────────────────
+
+/**
+ * Moyen et caisse proposés au comptable : jusqu'au plafond des petites dépenses → espèces ; au-delà
+ * → Mobile Money, sinon chèque, sinon virement. Un moyen n'est retenu que s'il est actif et lié à au
+ * moins une caisse visible (la première par ordre alphabétique est proposée). À défaut : le premier
+ * moyen actif qui a une caisse, sinon rien.
+ */
+export function proposerPaiement(opts: {
+  montant: number;
+  plafondPetiteDepense: number;
+  moyens: readonly Pick<MoyenPaiementOption, "code" | "actif" | "ordre" | "caisses">[];
+}): { modePaiement: string | null; cashRegisterId: number | null } {
+  const caisseDe = (m: (typeof opts.moyens)[number]) =>
+    (m.caisses ?? []).filter((c) => c.view).sort((a, b) => a.name.localeCompare(b.name, "fr"))[0] ?? null;
+  const utilisables = opts.moyens.filter((m) => m.actif && caisseDe(m));
+  const preferes = opts.montant <= opts.plafondPetiteDepense + 0.005 ? [CODE_ESPECES] : [CODE_MOBILE_MONEY, CODE_CHEQUE, CODE_VIREMENT];
+  const choisi =
+    preferes.map((code) => utilisables.find((m) => m.code === code)).find(Boolean) ??
+    [...utilisables].sort((a, b) => a.ordre - b.ordre)[0] ??
+    null;
+  return choisi ? { modePaiement: choisi.code, cashRegisterId: caisseDe(choisi)!.id } : { modePaiement: null, cashRegisterId: null };
+}
+
+/** Référence du paiement exigée (n° de transaction, de chèque, de virement) : tout sauf les espèces. */
+export const referenceRequise = (modePaiement: string | null | undefined): boolean => !!modePaiement && modePaiement !== CODE_ESPECES;
+
+// ── Preuve et blocage ────────────────────────────────────────────────────────────────────────
+
+export type EtatPreuve = "SANS_OBJET" | "JUSTIFIEE" | "ATTENDUE" | "RAPPEL" | "RETARD";
+
+/**
+ * Où en est la preuve d'un décaissement :
+ * - SANS_OBJET : pas encore payé (ou refusé, annulé) ;
+ * - JUSTIFIEE  : preuve jointe ;
+ * - ATTENDUE   : payé depuis moins de 24 h ouvrées ;
+ * - RAPPEL     : payé depuis 24 h ouvrées ou plus (rappel au demandeur et au payeur) ;
+ * - RETARD     : payé depuis 72 h ouvrées ou plus (alerte au comptable, demandeur bloqué).
+ * Après une preuve refusée, le délai repart du refus.
+ */
+export function etatPreuve(
+  d: { statut: StatutDecaissementValue; payeAt?: Date | string | null; preuveRefuseeAt?: Date | string | null },
+  maintenant: Date = new Date()
+): EtatPreuve {
+  if (d.statut === "JUSTIFIEE") return "JUSTIFIEE";
+  if (d.statut !== "PAYEE" || !d.payeAt) return "SANS_OBJET";
+  const depuis = d.preuveRefuseeAt ?? d.payeAt;
+  const t = maintenant.getTime();
+  if (t >= echeanceJustificatif(depuis, HEURES_RETARD_PREUVE).getTime()) return "RETARD";
+  if (t >= echeanceJustificatif(depuis, HEURES_RAPPEL_PREUVE).getTime()) return "RAPPEL";
+  return "ATTENDUE";
+}
+
+/** Le demandeur a-t-il un décaissement payé sans preuve depuis 72 h ouvrées ou plus ? */
+export function demandeurBloque(
+  sesDecaissements: readonly { statut: StatutDecaissementValue; payeAt?: Date | string | null; preuveRefuseeAt?: Date | string | null }[],
+  maintenant: Date = new Date()
+): boolean {
+  return sesDecaissements.some((d) => etatPreuve(d, maintenant) === "RETARD");
+}
+
+// ── Qui peut faire quoi ──────────────────────────────────────────────────────────────────────
+
+/** Compte qui agit : droits du rôle, départements et caisses sur lesquelles il peut payer. */
+export interface CompteDecaissement {
+  email: string;
+  /** Départements du compte (Paramètres → Utilisateurs). */
+  departementIds: readonly string[];
+  /** Droit « Dépenser / payer » (comptable). */
+  canPay: boolean;
+  /** Droit « Valider au niveau direction ». */
+  canValidateMensuel: boolean;
+  /** Caisses sur lesquelles le compte est autorisé à payer (Finance → Caisses). */
+  caissesPayees: readonly number[];
+}
+
+const memeEmail = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Demander un décaissement : membre du département de la ligne, ou demandeur du budget. */
+export function refusDemande(c: CompteDecaissement, ligne: { departementId: string | null; demandeurBudgetEmail: string }): string | null {
+  if (memeEmail(c.email, ligne.demandeurBudgetEmail)) return null;
+  if (ligne.departementId && c.departementIds.includes(ligne.departementId)) return null;
+  return "Seuls les membres du département de la ligne et la personne qui a demandé le budget peuvent demander un décaissement.";
+}
+
+/** Orienter (moyen, caisse) ou refuser une demande : le comptable ou la direction, y compris pour sa propre demande. */
+export const peutOrienter = (c: CompteDecaissement): boolean => c.canPay || c.canValidateMensuel;
+
+/** Payer : le comptable (toute caisse) ou une personne autorisée sur la caisse ; jamais sa propre demande. */
+export function refusPaiement(c: CompteDecaissement, d: { cashRegisterId: number | null; demandeParEmail: string }): string | null {
+  if (memeEmail(c.email, d.demandeParEmail)) return "Vous ne pouvez pas payer votre propre demande : une autre personne autorisée sur la caisse doit le faire.";
+  if (c.canPay) return null;
+  if (d.cashRegisterId !== null && c.caissesPayees.includes(d.cashRegisterId)) return null;
+  return "Vous n'êtes pas autorisé à payer sur cette caisse.";
+}
+
+/** Annuler : le demandeur seul, avant paiement (le comptable, lui, refuse avec un motif). */
+export function refusAnnulation(c: CompteDecaissement, d: { demandeParEmail: string }): string | null {
+  return memeEmail(c.email, d.demandeParEmail) ? null : "Seule la personne qui a fait la demande peut l'annuler.";
+}
+
+/** Joindre une preuve : le demandeur, la personne qui a payé, ou le comptable. */
+export function refusPreuve(c: CompteDecaissement, d: { demandeParEmail: string; payeParEmail: string | null }): string | null {
+  if (c.canPay || memeEmail(c.email, d.demandeParEmail) || memeEmail(c.email, d.payeParEmail)) return null;
+  return "Seuls le demandeur, la personne qui a payé et le comptable peuvent joindre la preuve.";
+}
+
+/** Refuser une preuve (illisible, ne correspond pas) : le comptable ou la direction. */
+export const peutRefuserPreuve = (c: CompteDecaissement): boolean => c.canPay || c.canValidateMensuel;
+
+// ── Numéro ───────────────────────────────────────────────────────────────────────────────────
+
+/** « DEC-2026-0007 » : numéro suivant de l'année, à partir des numéros existants de cette année. */
+export function prochainNumeroDecaissement(annee: number, existants: readonly string[]): string {
+  const prefixe = `DEC-${annee}-`;
+  const max = existants.reduce((m, n) => (n.startsWith(prefixe) ? Math.max(m, parseInt(n.slice(prefixe.length), 10) || 0) : m), 0);
+  return `${prefixe}${String(max + 1).padStart(4, "0")}`;
+}

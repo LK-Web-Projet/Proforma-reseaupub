@@ -43,10 +43,12 @@ export function fausseBaseCaisse(etat: EtatCaisse) {
 }
 
 /** Fausse base pour le calcul du disponible d'une ligne de budget (getLigneDisponible). */
-export function fausseBaseLigne(etat: { consomme: number | null; depassementsApprouves: number | null }) {
+export function fausseBaseLigne(etat: { consomme: number | null; depassementsApprouves: number | null; reserve?: number | null }) {
   const tx = {
     budgetDepense: { aggregate: async () => ({ _sum: { montant: etat.consomme } }) },
     budgetDepassement: { aggregate: async () => ({ _sum: { montant: etat.depassementsApprouves } }) },
+    // Décaissements demandés ou à payer (montant réservé sur la ligne).
+    decaissementBudget: { aggregate: async () => ({ _sum: { montant: etat.reserve ?? null } }) },
   };
   return tx as unknown as Prisma.TransactionClient;
 }

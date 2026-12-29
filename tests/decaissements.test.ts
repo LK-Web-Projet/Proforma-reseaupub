@@ -1,0 +1,259 @@
+/**
+ * Décaissements de budget (docs/plan-decaissements-budget.md) : étapes, moyen proposé, preuve et
+ * blocage, droits (lib/decaissements/regles.ts) ; demande, paiement et double clic
+ * (lib/decaissements/serveur.ts, sur une fausse base).
+ */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import type { Prisma } from "@prisma/client";
+import {
+  demandeurBloque,
+  etatPreuve,
+  peutOrienter,
+  prochainNumeroDecaissement,
+  proposerPaiement,
+  referenceRequise,
+  refusAnnulation,
+  refusDemande,
+  refusEtape,
+  refusPaiement,
+  refusPreuve,
+  type CompteDecaissement,
+} from "@/lib/decaissements/regles";
+import { DecaissementError, demanderDecaissement, payerDecaissement, type CompteServeurDecaissement } from "@/lib/decaissements/serveur";
+
+const compte = (c: Partial<CompteDecaissement> = {}): CompteDecaissement => ({
+  email: "agent@exemple.bj",
+  departementIds: [],
+  canPay: false,
+  canValidateMensuel: false,
+  caissesPayees: [],
+  ...c,
+});
+
+describe("Décaissements : étapes", () => {
+  it("chaque action part des bonnes étapes", () => {
+    assert.equal(refusEtape("DEMANDEE", "orienter"), null);
+    assert.equal(refusEtape("A_PAYER", "orienter"), null, "réorienter avant paiement reste possible");
+    assert.equal(refusEtape("A_PAYER", "payer"), null);
+    assert.equal(refusEtape("PAYEE", "joindrePreuve"), null);
+    assert.equal(refusEtape("JUSTIFIEE", "refuserPreuve"), null);
+  });
+
+  it("refuse ce qui n'a pas de sens", () => {
+    assert.match(refusEtape("DEMANDEE", "payer")!, /pas encore été orienté/);
+    assert.match(refusEtape("PAYEE", "payer")!, /déjà payée/);
+    assert.match(refusEtape("PAYEE", "annuler")!, /ne peut plus être annulé/);
+    assert.match(refusEtape("REFUSEE", "orienter")!, /ne peut plus être orienté/);
+    assert.match(refusEtape("A_PAYER", "joindrePreuve")!, /une fois le décaissement payé/);
+  });
+});
+
+describe("Décaissements : moyen et caisse proposés", () => {
+  const caisse = (id: number, name: string, view = true) => ({ id, name, view });
+  const moyens = [
+    { code: "ESPECES", actif: true, ordre: 1, caisses: [caisse(2, "Caisse principale"), caisse(1, "Caisse accueil")] },
+    { code: "MOBILE_MONEY", actif: true, ordre: 2, caisses: [caisse(3, "MTN Momo")] },
+    { code: "CHEQUE", actif: true, ordre: 3, caisses: [caisse(4, "Banque")] },
+  ];
+
+  it("espèces jusqu'au plafond des petites dépenses, première caisse par ordre alphabétique", () => {
+    assert.deepEqual(proposerPaiement({ montant: 50_000, plafondPetiteDepense: 50_000, moyens }), { modePaiement: "ESPECES", cashRegisterId: 1 });
+  });
+
+  it("au-delà : Mobile Money, sinon chèque", () => {
+    assert.deepEqual(proposerPaiement({ montant: 50_001, plafondPetiteDepense: 50_000, moyens }), { modePaiement: "MOBILE_MONEY", cashRegisterId: 3 });
+    const sansMomo = moyens.map((m) => (m.code === "MOBILE_MONEY" ? { ...m, actif: false } : m));
+    assert.deepEqual(proposerPaiement({ montant: 200_000, plafondPetiteDepense: 50_000, moyens: sansMomo }), { modePaiement: "CHEQUE", cashRegisterId: 4 });
+  });
+
+  it("ignore les moyens sans caisse visible ; rien si aucun moyen n'est utilisable", () => {
+    const especesMasquee = moyens.map((m) => (m.code === "ESPECES" ? { ...m, caisses: [caisse(1, "Caisse accueil", false)] } : m));
+    assert.equal(proposerPaiement({ montant: 10_000, plafondPetiteDepense: 50_000, moyens: especesMasquee }).modePaiement, "MOBILE_MONEY");
+    assert.deepEqual(proposerPaiement({ montant: 10_000, plafondPetiteDepense: 50_000, moyens: [] }), { modePaiement: null, cashRegisterId: null });
+  });
+
+  it("référence exigée hors espèces", () => {
+    assert.equal(referenceRequise("ESPECES"), false);
+    assert.equal(referenceRequise("MOBILE_MONEY"), true);
+    assert.equal(referenceRequise("CHEQUE"), true);
+  });
+});
+
+describe("Décaissements : preuve et blocage", () => {
+  // Lundi 7 décembre 2026, 10 h au Bénin (9 h UTC).
+  const payeLundi = new Date("2026-12-07T09:00:00Z");
+  const payee = (payeAt: Date, preuveRefuseeAt?: Date) => ({ statut: "PAYEE" as const, payeAt, preuveRefuseeAt });
+
+  it("attendue, puis rappel à 24 h ouvrées, puis retard à 72 h ouvrées", () => {
+    assert.equal(etatPreuve(payee(payeLundi), new Date("2026-12-08T08:59:00Z")), "ATTENDUE");
+    assert.equal(etatPreuve(payee(payeLundi), new Date("2026-12-08T09:00:00Z")), "RAPPEL");
+    assert.equal(etatPreuve(payee(payeLundi), new Date("2026-12-10T08:59:00Z")), "RAPPEL");
+    assert.equal(etatPreuve(payee(payeLundi), new Date("2026-12-10T09:00:00Z")), "RETARD");
+  });
+
+  it("le week-end ne compte pas", () => {
+    const payeVendredi = new Date("2026-12-11T09:00:00Z");
+    assert.equal(etatPreuve(payee(payeVendredi), new Date("2026-12-14T08:59:00Z")), "ATTENDUE");
+    assert.equal(etatPreuve(payee(payeVendredi), new Date("2026-12-14T09:00:00Z")), "RAPPEL");
+  });
+
+  it("après une preuve refusée, le délai repart du refus", () => {
+    assert.equal(etatPreuve(payee(payeLundi, new Date("2026-12-10T09:00:00Z")), new Date("2026-12-10T10:00:00Z")), "ATTENDUE");
+  });
+
+  it("justifiée ou pas encore payée : rien à attendre", () => {
+    assert.equal(etatPreuve({ statut: "JUSTIFIEE", payeAt: payeLundi }), "JUSTIFIEE");
+    assert.equal(etatPreuve({ statut: "A_PAYER" }), "SANS_OBJET");
+  });
+
+  it("bloqué dès qu'un décaissement payé est sans preuve depuis 72 h ouvrées", () => {
+    const jeudi = new Date("2026-12-10T09:00:00Z");
+    assert.equal(demandeurBloque([payee(payeLundi)], jeudi), true);
+    assert.equal(demandeurBloque([payee(payeLundi)], new Date("2026-12-09T09:00:00Z")), false);
+    assert.equal(demandeurBloque([{ statut: "JUSTIFIEE", payeAt: payeLundi }], jeudi), false);
+  });
+});
+
+describe("Décaissements : qui peut faire quoi", () => {
+  const ligne = { departementId: "info", demandeurBudgetEmail: "Demandeur@exemple.bj" };
+
+  it("demande : membre du département de la ligne ou demandeur du budget", () => {
+    assert.equal(refusDemande(compte({ departementIds: ["info"] }), ligne), null);
+    assert.equal(refusDemande(compte({ email: "demandeur@exemple.bj" }), ligne), null, "e-mail sans tenir compte des majuscules");
+    assert.match(refusDemande(compte({ departementIds: ["rh"] }), ligne)!, /membres du département/);
+  });
+
+  it("orientation : comptable ou direction", () => {
+    assert.equal(peutOrienter(compte({ canPay: true })), true);
+    assert.equal(peutOrienter(compte({ canValidateMensuel: true })), true);
+    assert.equal(peutOrienter(compte()), false);
+  });
+
+  it("paiement : comptable partout, payeur sur sa caisse, jamais sa propre demande", () => {
+    const d = { cashRegisterId: 2, demandeParEmail: "agent@exemple.bj" };
+    assert.equal(refusPaiement(compte({ email: "comptable@exemple.bj", canPay: true }), d), null);
+    assert.equal(refusPaiement(compte({ email: "caisse@exemple.bj", caissesPayees: [2] }), d), null);
+    assert.match(refusPaiement(compte({ email: "caisse@exemple.bj", caissesPayees: [1] }), d)!, /pas autorisé à payer sur cette caisse/);
+    assert.match(refusPaiement(compte({ email: "agent@exemple.bj", canPay: true }), d)!, /propre demande/);
+  });
+
+  it("annulation par le demandeur seul ; preuve par le demandeur, le payeur ou le comptable", () => {
+    const d = { demandeParEmail: "agent@exemple.bj", payeParEmail: "caisse@exemple.bj" };
+    assert.equal(refusAnnulation(compte(), d), null);
+    assert.match(refusAnnulation(compte({ email: "autre@exemple.bj", canPay: true }), d)!, /Seule la personne/);
+    assert.equal(refusPreuve(compte({ email: "caisse@exemple.bj" }), d), null);
+    assert.equal(refusPreuve(compte({ email: "comptable@exemple.bj", canPay: true }), d), null);
+    assert.match(refusPreuve(compte({ email: "autre@exemple.bj" }), d)!, /Seuls le demandeur/);
+  });
+
+  it("numéro suivant de l'année", () => {
+    assert.equal(prochainNumeroDecaissement(2026, []), "DEC-2026-0001");
+    assert.equal(prochainNumeroDecaissement(2026, ["DEC-2026-0009", "DEC-2025-0040", "DEC-2026-0002"]), "DEC-2026-0010");
+  });
+});
+
+// ── Serveur, sur une fausse base ─────────────────────────────────────────────────────────────
+
+const agent: CompteServeurDecaissement = { ...compte({ departementIds: ["info"] }), userId: "u-agent", nom: "Agent" };
+
+function fausseBaseDemande(s: { consomme?: number; reserve?: number; paiementsDuDemandeur?: { statut: "PAYEE"; payeAt: Date }[] } = {}) {
+  const crees: Record<string, unknown>[] = [];
+  const journal: Record<string, unknown>[] = [];
+  const ligne = {
+    id: "ligne-1",
+    designation: "Abonnement Claude",
+    departementId: "info",
+    montant: 100_000,
+    montantAccorde: 100_000,
+    statutValidation: "ACCORDEE",
+    demandeBudget: { id: "budget-1", numero: "DB-2026-0001", type: "PONCTUEL", statut: "VALIDEE", requesterEmail: "demandeur@exemple.bj" },
+  };
+  const tx = {
+    demandeBudgetLigne: { findUnique: async () => ligne, count: async () => 0, findMany: async () => [] },
+    entrepriseConfig: { findUnique: async () => null },
+    demandeBudgetAttachment: { count: async () => 1, findFirst: async () => null },
+    $queryRaw: async () => [],
+    $executeRaw: async () => 0,
+    budgetDepense: { aggregate: async () => ({ _sum: { montant: s.consomme ?? 0 } }) },
+    budgetDepassement: { aggregate: async () => ({ _sum: { montant: 0 } }) },
+    decaissementBudget: {
+      aggregate: async () => ({ _sum: { montant: s.reserve ?? 0 } }),
+      findMany: async (q: { where: { statut?: string } }) => (q.where.statut === "PAYEE" ? s.paiementsDuDemandeur ?? [] : [{ numero: "DEC-2026-0004" }]),
+      create: async (q: { data: Record<string, unknown> }) => (crees.push(q.data), { id: "dec-1", ...q.data }),
+    },
+    budgetHistorique: { create: async (q: { data: Record<string, unknown> }) => (journal.push(q.data), q.data) },
+  };
+  return { tx: tx as unknown as Prisma.TransactionClient, crees, journal };
+}
+
+const refusDecaissement = (motif: RegExp) => (err: unknown) => {
+  assert.ok(err instanceof DecaissementError, `DecaissementError attendue, reçu : ${String(err)}`);
+  assert.match((err as Error).message, motif);
+  return true;
+};
+
+const entree = (montant: number) => ({ ligneId: "ligne-1", montant, objet: "Abonnement de janvier", beneficiaireNom: "Agent" });
+
+describe("Décaissements : demande (serveur)", () => {
+  const maintenant = new Date("2026-12-10T09:00:00Z");
+
+  it("réserve le montant et donne le numéro suivant", async () => {
+    const b = fausseBaseDemande({ consomme: 20_000 });
+    const d = await demanderDecaissement(b.tx, agent, entree(80_000), maintenant);
+    assert.equal(d.numero, "DEC-2026-0005");
+    assert.equal(b.crees[0].bloquee, false);
+    assert.equal(b.crees[0].demandeParEmail, "agent@exemple.bj");
+    assert.equal(b.journal[0].action, "DECAISSEMENT_DEMANDE");
+  });
+
+  it("refuse au-delà du disponible, réservations comprises", async () => {
+    const b = fausseBaseDemande({ consomme: 20_000, reserve: 30_000 });
+    await assert.rejects(demanderDecaissement(b.tx, agent, entree(50_001), maintenant), refusDecaissement(/Il reste 50\s000 FCFA disponibles.*30\s000 FCFA déjà réservés/));
+  });
+
+  it("refuse une personne hors du département de la ligne", async () => {
+    const b = fausseBaseDemande();
+    await assert.rejects(demanderDecaissement(b.tx, { ...agent, departementIds: ["rh"] }, entree(1_000), maintenant), refusDecaissement(/membres du département/));
+  });
+
+  it("demandeur en retard de preuves : demande enregistrée mais bloquée", async () => {
+    const b = fausseBaseDemande({ paiementsDuDemandeur: [{ statut: "PAYEE", payeAt: new Date("2026-12-07T09:00:00Z") }] });
+    await demanderDecaissement(b.tx, agent, entree(1_000), maintenant);
+    assert.equal(b.crees[0].bloquee, true);
+  });
+});
+
+describe("Décaissements : paiement (serveur)", () => {
+  const aPayer = {
+    id: "dec-1",
+    numero: "DEC-2026-0001",
+    demandeBudgetId: "budget-1",
+    ligneId: "ligne-1",
+    montant: 30_000,
+    objet: "Carburant",
+    beneficiaireNom: "Agent",
+    statut: "A_PAYER",
+    modePaiement: "MOBILE_MONEY",
+    cashRegisterId: 3,
+    demandeParEmail: "agent@exemple.bj",
+    ligne: { designation: "Carburant" },
+  };
+  const base = (count: number) =>
+    ({
+      decaissementBudget: { findUnique: async () => aPayer, updateMany: async () => ({ count }) },
+    }) as unknown as Prisma.TransactionClient;
+  const comptable: CompteServeurDecaissement = { ...compte({ email: "comptable@exemple.bj", canPay: true }), userId: "u-c", nom: "Comptable" };
+
+  it("référence exigée pour Mobile Money", async () => {
+    await assert.rejects(payerDecaissement(base(1), comptable, "dec-1", {}), refusDecaissement(/référence du paiement/));
+  });
+
+  it("jamais sa propre demande", async () => {
+    await assert.rejects(payerDecaissement(base(1), { ...agent, canPay: true }, "dec-1", { reference: "MP123" }), refusDecaissement(/propre demande/));
+  });
+
+  it("un second clic (déjà payé entre-temps) est refusé, sans nouvelle sortie de caisse", async () => {
+    await assert.rejects(payerDecaissement(base(0), comptable, "dec-1", { reference: "MP123" }), refusDecaissement(/vient d'être traité/));
+  });
+});

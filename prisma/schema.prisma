@@ -83,6 +83,8 @@ model User {
   fournisseurStatutHistoriqueCrees FournisseurStatutHistorique[] @relation("FournisseurStatutHistoriqueCreatedBy")
   fournisseurDocumentsCrees        FournisseurDocument[]         @relation("FournisseurDocumentCreatedBy")
   departements                     UtilisateurDepartement[]
+  // Caisses sur lesquelles le compte peut payer les décaissements (Finance → Caisses).
+  caissesPayees                    CaissePayeur[]
 }
 
 model EntrepriseConfig {
@@ -832,6 +834,8 @@ model CashRegister {
   budgetDepenses BudgetDepense[]
   moyensPaiement MoyenPaiementCaisse[]
   arretes        ArreteCaisse[]
+  payeurs        CaissePayeur[]
+  decaissements  DecaissementBudget[]
 }
 
 model CashJournal {
@@ -1362,6 +1366,14 @@ enum ActionBudget {
   LIGNE_MODIFIEE
   SOUMISSION
   PREPARATION_ROUVERTE
+  // Décaissements (docs/plan-decaissements-budget.md).
+  DECAISSEMENT_DEMANDE
+  DECAISSEMENT_ORIENTE
+  DECAISSEMENT_REFUSE
+  DECAISSEMENT_ANNULE
+  DECAISSEMENT_PAYE
+  DECAISSEMENT_PREUVE
+  DECAISSEMENT_PREUVE_REFUSEE
 }
 
 enum CategorieDepense {
@@ -1419,6 +1431,7 @@ model MoyenPaiement {
   demandesBudget             DemandeBudget[]
   lignesBudget               DemandeBudgetLigne[]
   depensesBudget             BudgetDepense[]
+  decaissements              DecaissementBudget[]
   facturesPayeesManuellement FactureFournisseur[]                 @relation("FacturePaiementManuel")
   historiquesFacture         FactureFournisseurStatutHistorique[]
 }
@@ -1495,13 +1508,14 @@ model DemandeBudget {
   soumiseAt            DateTime?
   departementsInvites  DemandeBudgetDepartement[]
 
-  lignes       DemandeBudgetLigne[]
-  proformas    DemandeBudgetProforma[]
-  attachments  DemandeBudgetAttachment[]
-  depenses     BudgetDepense[]
-  commentaires BudgetCommentaire[]
-  depassements BudgetDepassement[]
-  historique   BudgetHistorique[]
+  lignes        DemandeBudgetLigne[]
+  proformas     DemandeBudgetProforma[]
+  attachments   DemandeBudgetAttachment[]
+  depenses      BudgetDepense[]
+  decaissements DecaissementBudget[]
+  commentaires  BudgetCommentaire[]
+  depassements  BudgetDepassement[]
+  historique    BudgetHistorique[]
 
   demandesLignes BudgetDemandeLigne[]
 }
@@ -1521,6 +1535,8 @@ model DemandeBudgetDepartement {
 model UtilisateurDepartement {
   userId        String
   departementId String
+  // Responsable du département : prévenu des décaissements demandés sur les lignes du département.
+  responsable   Boolean     @default(false)
   createdAt     DateTime    @default(now())
   user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   departement   Departement @relation(fields: [departementId], references: [id], onDelete: Cascade)
@@ -1559,6 +1575,7 @@ model DemandeBudgetLigne {
   departement          Departement?              @relation(fields: [departementId], references: [id])
   demandeBudget        DemandeBudget             @relation(fields: [demandeBudgetId], references: [id], onDelete: Cascade)
   depenses             BudgetDepense[]
+  decaissements        DecaissementBudget[]
   commentaires         BudgetCommentaire[]
   // Jusqu'où chaque personne a lu la discussion de la ligne (messages non lus signalés à l'écran).
   lectures             BudgetLigneLecture[]
@@ -1625,6 +1642,90 @@ model BudgetDepense {
   source               SourceDepense             @default(MANUEL)
   referenceExterne     String?
   lotPaiement          LotPaiement?
+  // Décaissement payé par cette dépense (demande → comptable → caisse).
+  decaissement         DecaissementBudget?
+}
+
+// Étapes d'un décaissement (docs/plan-decaissements-budget.md). DEMANDEE et A_PAYER réservent le
+// montant sur la ligne ; PAYEE = sortie de caisse faite, preuve attendue ; JUSTIFIEE = preuve jointe.
+enum StatutDecaissement {
+  DEMANDEE
+  A_PAYER
+  PAYEE
+  JUSTIFIEE
+  REFUSEE
+  ANNULEE
+}
+
+// Demande de décaissement sur une ligne de budget : demandée par un membre du département de la ligne
+// (ou le demandeur du budget), orientée par le comptable (moyen, caisse), payée par une personne
+// autorisée sur la caisse (CaissePayeur) ou le comptable. Le paiement crée la BudgetDepense. Jamais
+// supprimée : chaque étape garde qui, quand et pourquoi.
+model DecaissementBudget {
+  id                    String             @id @default(uuid())
+  numero                String             @unique // DEC-AAAA-0001
+  demandeBudgetId       String
+  ligneId               String
+  montant               Decimal            @db.Decimal(12, 2)
+  objet                 String
+  beneficiaireNom       String
+  beneficiaireTelephone String?
+  statut                StatutDecaissement @default(DEMANDEE)
+  demandeParEmail       String
+  demandeParNom         String?
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+  // Demandeur en retard de preuves (plus de 72 h ouvrées) au moment de la demande : le comptable ne
+  // l'oriente qu'en la débloquant, avec un motif.
+  bloquee               Boolean            @default(false)
+  motifDeblocage        String?
+  debloqueParEmail      String?
+  // Orientation (comptable ou direction) : moyen et caisse.
+  modePaiement          String?
+  moyenPaiement         MoyenPaiement?     @relation(fields: [modePaiement], references: [code], onDelete: Restrict, onUpdate: Cascade)
+  cashRegisterId        Int?
+  cashRegister          CashRegister?      @relation(fields: [cashRegisterId], references: [id])
+  noteOrientation       String?
+  orienteParEmail       String?
+  orienteParNom         String?
+  orienteAt             DateTime?
+  // Refus (comptable ou direction) ou annulation (demandeur), avant paiement.
+  motifRefus            String?
+  refuseParEmail        String?
+  refuseAt              DateTime?
+  annuleAt              DateTime?
+  // Paiement : la dépense créée (sortie de caisse) et la référence (Mobile Money, chèque, virement).
+  budgetDepenseId       String?            @unique
+  budgetDepense         BudgetDepense?     @relation(fields: [budgetDepenseId], references: [id])
+  referencePaiement     String?
+  payeParEmail          String?
+  payeParNom            String?
+  payeAt                DateTime?
+  // Preuve : jointe (JUSTIFIEE) ou refusée par le comptable (retour à PAYEE).
+  justifieAt            DateTime?
+  motifPreuveRefusee    String?
+  preuveRefuseeAt       DateTime?
+
+  demandeBudget DemandeBudget      @relation(fields: [demandeBudgetId], references: [id], onDelete: Cascade)
+  ligne         DemandeBudgetLigne @relation(fields: [ligneId], references: [id], onDelete: Cascade)
+
+  @@index([statut])
+  @@index([ligneId, statut])
+  @@index([demandeParEmail, statut])
+  @@index([cashRegisterId, statut])
+  @@index([demandeBudgetId])
+}
+
+// Personnes autorisées à payer les décaissements envoyés à une caisse (Finance → Caisses).
+model CaissePayeur {
+  userId         String
+  cashRegisterId Int
+  createdAt      DateTime     @default(now())
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cashRegister   CashRegister @relation(fields: [cashRegisterId], references: [id], onDelete: Cascade)
+
+  @@id([userId, cashRegisterId])
+  @@index([cashRegisterId])
 }
 
 // Demande d'augmentation du plafond d'une ligne épuisée (ou insuffisante). Approuvée par un

@@ -133,7 +133,7 @@ export async function controlerLigneBudget(
   const avant = await getLigneDisponible(tx, ligne);
   if (opts.montant > avant.reste + BUDGET_EPSILON) {
     throw new DepenseError(
-      `Budget de la ligne « ${ligne.designation} » atteint : il reste ${Math.max(avant.reste, 0).toLocaleString("fr-FR")} FCFA. Demandez un dépassement pour aller au-delà.`
+      `Budget de la ligne « ${ligne.designation} » atteint : il reste ${Math.max(avant.reste, 0).toLocaleString("fr-FR")} FCFA${avant.reserve > BUDGET_EPSILON ? ` (${avant.reserve.toLocaleString("fr-FR")} FCFA sont réservés par des décaissements en cours)` : ""}. Demandez un dépassement pour aller au-delà.`
     );
   }
   return { ligne, demande, avant };

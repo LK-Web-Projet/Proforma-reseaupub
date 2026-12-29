@@ -29,24 +29,31 @@ describe("Budget : disponible d'une ligne", () => {
 
   it("plafond = accordé + dépassements approuvés ; reste = plafond − consommé", async () => {
     const d = await getLigneDisponible(fausseBaseLigne({ consomme: 50_000, depassementsApprouves: 20_000 }), ligne);
-    assert.deepEqual(d, { plafond: 100_000, consomme: 50_000, reste: 50_000 });
+    assert.deepEqual(d, { plafond: 100_000, consomme: 50_000, reserve: 0, reste: 50_000 });
+  });
+
+  it("les décaissements demandés ou à payer réduisent le reste", async () => {
+    const d = await getLigneDisponible(fausseBaseLigne({ consomme: 50_000, depassementsApprouves: 20_000, reserve: 30_000 }), ligne);
+    assert.deepEqual(d, { plafond: 100_000, consomme: 50_000, reserve: 30_000, reste: 20_000 });
   });
 
   it("sans dépense ni dépassement, tout l'accordé est disponible", async () => {
     const d = await getLigneDisponible(fausseBaseLigne({ consomme: null, depassementsApprouves: null }), ligne);
-    assert.deepEqual(d, { plafond: 80_000, consomme: 0, reste: 80_000 });
+    assert.deepEqual(d, { plafond: 80_000, consomme: 0, reserve: 0, reste: 80_000 });
   });
 
-  it("ne compte que les dépenses non annulées et les dépassements approuvés", async () => {
+  it("ne compte que les dépenses non annulées, les dépassements approuvés et les décaissements en cours", async () => {
     const filtres: unknown[] = [];
     const tx = {
       budgetDepense: { aggregate: async (q: { where: unknown }) => (filtres.push(q.where), { _sum: { montant: 0 } }) },
       budgetDepassement: { aggregate: async (q: { where: unknown }) => (filtres.push(q.where), { _sum: { montant: 0 } }) },
+      decaissementBudget: { aggregate: async (q: { where: unknown }) => (filtres.push(q.where), { _sum: { montant: 0 } }) },
     } as unknown as Prisma.TransactionClient;
     await getLigneDisponible(tx, ligne);
     assert.deepEqual(filtres, [
       { ligneId: "l1", annuleeAt: null },
       { ligneId: "l1", statut: "APPROUVE" },
+      { ligneId: "l1", statut: { in: ["DEMANDEE", "A_PAYER"] } },
     ]);
   });
 });
@@ -89,6 +96,8 @@ interface Scenario {
   accorde?: number;
   consomme?: number;
   depassements?: number;
+  /** Décaissements demandés ou à payer sur la ligne. */
+  reserve?: number;
   validePar?: string;
   ligneDecidePar?: string | null;
 }
@@ -124,6 +133,7 @@ function fausseBaseBudget(s: Scenario = {}) {
     $queryRaw: async (...args: unknown[]) => (verrous.push(args), []),
     budgetDepense: { aggregate: async () => ({ _sum: { montant: s.consomme ?? 0 } }) },
     budgetDepassement: { aggregate: async () => ({ _sum: { montant: s.depassements ?? 0 } }) },
+    decaissementBudget: { aggregate: async () => ({ _sum: { montant: s.reserve ?? 0 } }) },
   };
   return { tx: tx as unknown as Prisma.TransactionClient, verrous };
 }
@@ -153,6 +163,13 @@ describe("Budget : contrôle d'une dépense sur une ligne", () => {
   it("refuse une dépense au-delà du reste de la ligne", async () => {
     const b = fausseBaseBudget({ accorde: 100_000, consomme: 60_000 });
     await assert.rejects(controlerLigneBudget(b.tx, depense(40_001)), refus(/atteint : il reste 40\s000 FCFA/));
+  });
+
+  it("refuse une dépense qui prendrait un montant réservé par un décaissement en cours", async () => {
+    const b = fausseBaseBudget({ accorde: 100_000, consomme: 60_000, reserve: 30_000 });
+    await assert.rejects(controlerLigneBudget(b.tx, depense(10_001)), refus(/il reste 10\s000 FCFA \(30\s000 FCFA sont réservés/));
+    const r = await controlerLigneBudget(b.tx, depense(10_000));
+    assert.equal(r.avant.reste, 10_000);
   });
 
   it("un dépassement approuvé élargit le plafond", async () => {

@@ -1,4 +1,5 @@
 import { ActionBudget, Prisma, StatutDemandeBudget, StatutDemandeLigne, StatutDepassement, StatutLigneBudget, TypeBudget } from "@prisma/client";
+import { STATUTS_RESERVANT } from "@/lib/decaissements/regles";
 
 type Db = Prisma.TransactionClient;
 
@@ -23,18 +24,22 @@ export function montantAccordeLigne(l: LigneMontants): number {
 }
 
 /**
- * Plafond, consommé et reste d'une ligne de budget — toujours recalculés, jamais stockés :
+ * Plafond, consommé, réservé et reste d'une ligne de budget — toujours recalculés, jamais stockés :
  * - plafond  = montant accordé + Σ dépassements APPROUVÉS ;
- * - consommé = Σ dépenses NON annulées.
+ * - consommé = Σ dépenses NON annulées ;
+ * - réservé  = Σ décaissements demandés ou à payer (docs/plan-decaissements-budget.md) ;
+ * - reste    = plafond − consommé − réservé : ce qu'une nouvelle dépense peut encore prendre.
  */
 export async function getLigneDisponible(db: Db, ligne: LigneMontants & { id: string }) {
-  const [consomme, depassements] = await Promise.all([
+  const [consomme, depassements, reserve] = await Promise.all([
     db.budgetDepense.aggregate({ where: { ligneId: ligne.id, annuleeAt: null }, _sum: { montant: true } }),
     db.budgetDepassement.aggregate({ where: { ligneId: ligne.id, statut: StatutDepassement.APPROUVE }, _sum: { montant: true } }),
+    db.decaissementBudget.aggregate({ where: { ligneId: ligne.id, statut: { in: [...STATUTS_RESERVANT] } }, _sum: { montant: true } }),
   ]);
   const plafond = montantAccordeLigne(ligne) + Number(depassements._sum.montant ?? 0);
   const consommeNum = Number(consomme._sum.montant ?? 0);
-  return { plafond, consomme: consommeNum, reste: plafond - consommeNum };
+  const reserveNum = Number(reserve._sum.montant ?? 0);
+  return { plafond, consomme: consommeNum, reserve: reserveNum, reste: plafond - consommeNum - reserveNum };
 }
 
 /** Totaux d'un budget entier : plafond (Σ accordé + dépassements approuvés) et consommé actif. */
