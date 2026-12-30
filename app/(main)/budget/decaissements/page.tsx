@@ -1,9 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { usePathname, useSearchParams } from 'next/navigation';
+import { useRouter } from 'next-nprogress-bar';
 import { format } from 'date-fns';
-import { HandCoins, Plus } from 'lucide-react';
+import { Check, Eye, HandCoins, Plus, Send, Upload, Wallet, X } from 'lucide-react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -11,49 +14,84 @@ import { useDroits } from '@/components/DroitsProvider';
 import { BadgeStatutDecaissement } from '@/components/decaissements/BadgeStatutDecaissement';
 import { DemandeDecaissementDialog, type CibleDecaissement } from '@/components/decaissements/DemandeDecaissementDialog';
 import { annulerDemandeDecaissement } from '@/components/decaissements/DecaissementsLigne';
+import { actionDecaissement, DetailDecaissementDialog, MotifDialog, OrienterDialog, PayerDialog, PreuveDialog } from '@/components/decaissements/ActionsDecaissement';
 import type { DecaissementEcran } from '@/components/decaissements/types';
 import { CATEGORIE_DEPENSE_LABELS, type CategorieDepenseValue } from '@/lib/budgetTypes';
+import { LIBELLES_ONGLET_DECAISSEMENT, ONGLETS_DECAISSEMENT, type OngletDecaissement } from '@/lib/decaissements/regles';
 import { cn } from '@/lib/utils';
 
 const fcfa = (n: number) => `${new Intl.NumberFormat('fr-FR').format(n)} FCFA`;
-const ENCORE_ANNULABLE = ['A_VALIDER', 'DEMANDEE', 'A_PAYER'];
 
-type Filtre = 'en-cours' | 'toutes';
+type Fenetre = { type: 'orienter' | 'refuser' | 'refuserPreuve' | 'payer' | 'preuve'; d: DecaissementEcran } | null;
+
+const LIBELLE_PREUVE: Record<string, { texte: string; classe: string }> = {
+  ATTENDUE: { texte: 'Preuve attendue', classe: 'text-amber-700' },
+  RAPPEL: { texte: 'Preuve attendue depuis plus de 24 h', classe: 'text-orange-700' },
+  RETARD: { texte: 'Preuve en retard (plus de 72 h)', classe: 'text-red-700 font-medium' },
+};
 
 /**
- * Décaissements (docs/plan-decaissements-budget.md) : mes demandes, sur une ligne de budget ou hors
- * budget. Une demande sur une ligne se fait depuis la fiche du budget ; une demande hors budget se
- * fait ici et doit être validée par le comptable ou un administrateur.
+ * Décaissements (docs/plan-decaissements-budget.md), en onglets : mes demandes (chacun), à valider
+ * (hors budget : comptable et administrateurs), à orienter (comptable, direction), à payer (personnes
+ * autorisées sur la caisse, comptable), preuve attendue, en retard, historique.
  */
-export default function DecaissementsPage() {
+function PageDecaissements() {
   const { utilisateur } = useDroits();
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const demande = searchParams.get('onglet');
+  const onglet: OngletDecaissement = (ONGLETS_DECAISSEMENT as readonly string[]).includes(demande ?? '') ? (demande as OngletDecaissement) : 'mes';
+
   const [decaissements, setDecaissements] = useState<DecaissementEcran[]>([]);
+  const [onglets, setOnglets] = useState<{ cle: OngletDecaissement; nb: number | null }[]>([{ cle: 'mes', nb: null }]);
   const [departements, setDepartements] = useState<{ id: string; nom: string }[]>([]);
   const [chargement, setChargement] = useState(true);
-  const [filtre, setFiltre] = useState<Filtre>('en-cours');
   const [cible, setCible] = useState<CibleDecaissement | null>(null);
+  const [fenetre, setFenetre] = useState<Fenetre>(null);
+  const [detailId, setDetailId] = useState<string | null>(null);
   const [enCours, setEnCours] = useState<string | null>(null);
 
   const charger = useCallback(async () => {
+    setChargement(true);
     try {
-      const res = await fetch('/api/decaissements');
-      if (!res.ok) throw new Error();
-      const data = await res.json();
+      const res = await fetch(`/api/decaissements?onglet=${onglet}`);
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 403) {
+        // Lien vers un onglet qu'on ne voit pas : retour à « Mes demandes ».
+        router.replace(pathname);
+        return;
+      }
+      if (!res.ok) throw new Error(data.error);
       setDecaissements(data.decaissements ?? []);
+      setOnglets(data.onglets ?? []);
       setDepartements(data.mesDepartements ?? []);
     } catch {
       setDecaissements([]);
+      toast.error('Impossible de charger les décaissements.');
     } finally {
       setChargement(false);
     }
-  }, []);
+  }, [onglet, pathname, router]);
 
   useEffect(() => {
     void charger();
   }, [charger]);
 
-  const enCoursListe = useMemo(() => decaissements.filter((d) => !['REFUSEE', 'ANNULEE', 'JUSTIFIEE'].includes(d.statut)), [decaissements]);
-  const affiches = filtre === 'en-cours' ? enCoursListe : decaissements;
+  const changerOnglet = (o: OngletDecaissement) => router.replace(o === 'mes' ? pathname : `${pathname}?onglet=${o}`);
+  const fermer = useCallback(() => setFenetre(null), []);
+
+  const valider = async (d: DecaissementEcran) => {
+    if (!window.confirm(`Valider la demande hors budget ${d.numero} ? Elle ira au comptable, qui choisira le moyen de paiement et la caisse.`)) return;
+    setEnCours(d.id);
+    if (await actionDecaissement(d.id, { action: 'valider' })) {
+      toast.success(`${d.numero} validé.`);
+      await charger();
+    }
+    setEnCours(null);
+  };
+
+  const voirDemandeur = onglet !== 'mes';
 
   return (
     <div className="max-w-7xl mx-auto">
@@ -61,7 +99,7 @@ export default function DecaissementsPage() {
         <div>
           <h1 className="text-2xl font-bold">Décaissements</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Mes demandes. Pour une ligne de budget, ouvrez le budget et cliquez sur « Décaissement » sur la ligne.
+            Pour une ligne de budget, ouvrez le budget et cliquez sur « Décaissement » sur la ligne.
           </p>
         </div>
         <Button
@@ -74,10 +112,21 @@ export default function DecaissementsPage() {
         </Button>
       </div>
 
-      <div className="flex gap-2 mb-3" role="group" aria-label="Filtre">
-        {(['en-cours', 'toutes'] as const).map((f) => (
-          <Button key={f} size="sm" variant={filtre === f ? 'default' : 'outline'} onClick={() => setFiltre(f)}>
-            {f === 'en-cours' ? `En cours (${enCoursListe.length})` : `Toutes (${decaissements.length})`}
+      <div className="flex flex-wrap gap-2 mb-3" role="tablist" aria-label="Onglets des décaissements">
+        {onglets.map((o) => (
+          <Button
+            key={o.cle}
+            role="tab"
+            aria-selected={onglet === o.cle}
+            size="sm"
+            variant={onglet === o.cle ? 'default' : 'outline'}
+            onClick={() => changerOnglet(o.cle)}
+            className="gap-1.5"
+          >
+            {LIBELLES_ONGLET_DECAISSEMENT[o.cle]}
+            {o.nb !== null && o.nb > 0 && (
+              <span className={cn('rounded-full px-1.5 text-[11px] leading-5', onglet === o.cle ? 'bg-white/20' : o.cle === 'en-retard' ? 'bg-red-100 text-red-700' : 'bg-muted')}>{o.nb}</span>
+            )}
           </Button>
         ))}
       </div>
@@ -89,74 +138,123 @@ export default function DecaissementsPage() {
               <TableRow className="bg-gray-50">
                 <TableHead className="pl-6">Numéro</TableHead>
                 <TableHead>Date</TableHead>
+                {voirDemandeur && <TableHead>Demandeur</TableHead>}
                 <TableHead>Pour</TableHead>
                 <TableHead>Objet</TableHead>
                 <TableHead className="text-right">Montant</TableHead>
                 <TableHead>Étape</TableHead>
-                <TableHead className="pr-6" />
+                <TableHead className="pr-6 text-right">Action</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {chargement ? (
-                <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground py-8">Chargement…</TableCell></TableRow>
-              ) : affiches.length === 0 ? (
+                <TableRow><TableCell colSpan={8} className="text-center text-muted-foreground py-8">Chargement…</TableCell></TableRow>
+              ) : decaissements.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="text-center text-muted-foreground py-10">
+                  <TableCell colSpan={8} className="text-center text-muted-foreground py-10">
                     <HandCoins className="mx-auto mb-2 h-6 w-6 opacity-50" />
-                    {filtre === 'en-cours' ? 'Aucune demande en cours.' : 'Aucune demande pour le moment.'}
+                    Rien dans cet onglet.
                   </TableCell>
                 </TableRow>
               ) : (
-                affiches.map((d) => (
-                  <TableRow key={d.id} className="align-top">
-                    <TableCell className="pl-6 font-medium whitespace-nowrap">{d.numero}</TableCell>
-                    <TableCell className="whitespace-nowrap text-sm">{format(new Date(d.createdAt), 'dd/MM/yyyy')}</TableCell>
-                    <TableCell className="text-sm">
-                      {d.horsBudget ? (
-                        <>
-                          <span className="font-medium text-amber-800">Hors budget</span>
-                          <span className="text-muted-foreground"> · {d.departement?.nom ?? '—'}</span>
-                          {d.categorie && <div className="text-xs text-muted-foreground">{CATEGORIE_DEPENSE_LABELS[d.categorie as CategorieDepenseValue] ?? d.categorie}</div>}
-                        </>
-                      ) : d.demandeBudget ? (
-                        <Link href={`/budget/demandes/${d.demandeBudget.id}?ligne=${d.ligne?.id ?? ''}`} className="hover:underline">
-                          <span className="font-medium">{d.demandeBudget.numero}</span>
-                          {d.ligne && <div className="text-xs text-muted-foreground">{d.ligne.designation}</div>}
-                        </Link>
-                      ) : (
-                        '—'
-                      )}
-                    </TableCell>
-                    <TableCell className="text-sm max-w-[280px]">
-                      <div className="truncate" title={d.objet}>{d.objet}</div>
-                      <div className="text-xs text-muted-foreground">Pour {d.beneficiaireNom}</div>
-                      {d.statut === 'REFUSEE' && d.motifRefus && <div className="text-xs text-red-600">Refus : {d.motifRefus}</div>}
-                      {d.motifPreuveRefusee && d.statut === 'PAYEE' && <div className="text-xs text-red-600">Preuve refusée : {d.motifPreuveRefusee}</div>}
-                    </TableCell>
-                    <TableCell className="text-right whitespace-nowrap">{fcfa(Number(d.montant))}</TableCell>
-                    <TableCell>
-                      <BadgeStatutDecaissement statut={d.statut} />
-                      {d.bloquee && <div className="text-[11px] text-red-600 mt-1">Bloquée : preuve en retard</div>}
-                    </TableCell>
-                    <TableCell className="pr-6 text-right">
-                      {ENCORE_ANNULABLE.includes(d.statut) && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className={cn('h-7 px-2 text-xs text-red-600')}
-                          loading={enCours === d.id}
-                          onClick={async () => {
-                            setEnCours(d.id);
-                            if (await annulerDemandeDecaissement(d)) await charger();
-                            setEnCours(null);
-                          }}
-                        >
-                          Annuler
-                        </Button>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))
+                decaissements.map((d) => {
+                  const a = new Set(d.actions ?? []);
+                  const preuve = d.statut === 'PAYEE' && d.etatPreuve ? LIBELLE_PREUVE[d.etatPreuve] : undefined;
+                  return (
+                    <TableRow key={d.id} className="align-top">
+                      <TableCell className="pl-6 font-medium whitespace-nowrap">
+                        <button type="button" className="hover:underline" onClick={() => setDetailId(d.id)} title="Voir le détail">{d.numero}</button>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-sm">{format(new Date(d.createdAt), 'dd/MM/yyyy')}</TableCell>
+                      {voirDemandeur && <TableCell className="text-sm">{d.demandeParNom || d.demandeParEmail}</TableCell>}
+                      <TableCell className="text-sm">
+                        {d.horsBudget ? (
+                          <>
+                            <span className="font-medium text-amber-800">Hors budget</span>
+                            <span className="text-muted-foreground"> · {d.departement?.nom ?? '—'}</span>
+                            {d.categorie && <div className="text-xs text-muted-foreground">{CATEGORIE_DEPENSE_LABELS[d.categorie as CategorieDepenseValue] ?? d.categorie}</div>}
+                          </>
+                        ) : d.demandeBudget ? (
+                          <Link href={`/budget/demandes/${d.demandeBudget.id}?ligne=${d.ligne?.id ?? ''}`} className="hover:underline">
+                            <span className="font-medium">{d.demandeBudget.numero}</span>
+                            {d.ligne && <div className="text-xs text-muted-foreground">{d.ligne.designation}</div>}
+                          </Link>
+                        ) : (
+                          '—'
+                        )}
+                      </TableCell>
+                      <TableCell className="text-sm max-w-[260px]">
+                        <div className="truncate" title={d.objet}>{d.objet}</div>
+                        <div className="text-xs text-muted-foreground">Pour {d.beneficiaireNom}{d.beneficiaireTelephone ? ` · ${d.beneficiaireTelephone}` : ''}</div>
+                        {d.statut === 'REFUSEE' && d.motifRefus && <div className="text-xs text-red-600">Refus : {d.motifRefus}</div>}
+                        {d.statut === 'PAYEE' && d.motifPreuveRefusee && <div className="text-xs text-red-600">Preuve refusée : {d.motifPreuveRefusee}</div>}
+                      </TableCell>
+                      <TableCell className="text-right whitespace-nowrap">{fcfa(Number(d.montant))}</TableCell>
+                      <TableCell className="text-sm">
+                        <BadgeStatutDecaissement statut={d.statut} />
+                        {d.bloquee && !d.motifDeblocage && <div className="text-[11px] text-red-600 mt-1">Bloquée : preuve en retard</div>}
+                        {(d.statut === 'A_PAYER' || d.statut === 'PAYEE' || d.statut === 'JUSTIFIEE') && d.cashRegister && (
+                          <div className="text-[11px] text-muted-foreground mt-1">{d.moyenPaiement?.nom ?? d.modePaiement} · {d.cashRegister.name}</div>
+                        )}
+                        {preuve && <div className={cn('text-[11px] mt-1', preuve.classe)}>{preuve.texte}</div>}
+                      </TableCell>
+                      <TableCell className="pr-6">
+                        <div className="flex flex-col items-end gap-1">
+                          {a.has('valider') && !a.has('orienter') && (
+                            <Button size="sm" className="gap-1 bg-green-600 hover:bg-green-700" loading={enCours === d.id} onClick={() => void valider(d)}>
+                              <Check className="h-3.5 w-3.5" /> Valider
+                            </Button>
+                          )}
+                          {a.has('orienter') && (
+                            <Button size="sm" variant={d.statut === 'A_PAYER' ? 'ghost' : 'default'} className={cn('gap-1', d.statut === 'A_PAYER' && 'h-7 px-2 text-xs')} onClick={() => setFenetre({ type: 'orienter', d })}>
+                              <Send className="h-3.5 w-3.5" /> {d.statut === 'A_VALIDER' ? 'Valider et envoyer' : d.statut === 'A_PAYER' ? 'Changer moyen / caisse' : 'Envoyer à la caisse'}
+                            </Button>
+                          )}
+                          {a.has('payer') && (
+                            <Button size="sm" className="gap-1" onClick={() => setFenetre({ type: 'payer', d })}>
+                              <Wallet className="h-3.5 w-3.5" /> Payer
+                            </Button>
+                          )}
+                          {a.has('joindrePreuve') && d.statut === 'PAYEE' && (
+                            <Button size="sm" variant="outline" className="gap-1" onClick={() => setFenetre({ type: 'preuve', d })}>
+                              <Upload className="h-3.5 w-3.5" /> Joindre la preuve
+                            </Button>
+                          )}
+                          {a.has('refuserPreuve') && (
+                            <>
+                              <Button size="sm" variant="ghost" className="gap-1 h-7 px-2 text-xs" onClick={() => setDetailId(d.id)}>
+                                <Eye className="h-3 w-3" /> Voir la preuve
+                              </Button>
+                              <Button size="sm" variant="ghost" className="gap-1 h-7 px-2 text-xs text-red-600" onClick={() => setFenetre({ type: 'refuserPreuve', d })}>
+                                <X className="h-3 w-3" /> Refuser la preuve
+                              </Button>
+                            </>
+                          )}
+                          {a.has('refuser') && (
+                            <Button size="sm" variant="ghost" className="gap-1 h-7 px-2 text-xs text-red-600" onClick={() => setFenetre({ type: 'refuser', d })}>
+                              <X className="h-3 w-3" /> Refuser
+                            </Button>
+                          )}
+                          {a.has('annuler') && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 px-2 text-xs text-red-600"
+                              loading={enCours === d.id}
+                              onClick={async () => {
+                                setEnCours(d.id);
+                                if (await annulerDemandeDecaissement(d)) await charger();
+                                setEnCours(null);
+                              }}
+                            >
+                              Annuler ma demande
+                            </Button>
+                          )}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })
               )}
             </TableBody>
           </Table>
@@ -164,6 +262,20 @@ export default function DecaissementsPage() {
       </Card>
 
       <DemandeDecaissementDialog cible={cible} nomParDefaut={utilisateur?.nom ?? ''} onClose={() => setCible(null)} onCree={() => void charger()} />
+      <OrienterDialog d={fenetre?.type === 'orienter' ? fenetre.d : null} onClose={fermer} onFait={() => void charger()} />
+      <MotifDialog d={fenetre?.type === 'refuser' ? fenetre.d : null} action="refuser" onClose={fermer} onFait={() => void charger()} />
+      <MotifDialog d={fenetre?.type === 'refuserPreuve' ? fenetre.d : null} action="refuserPreuve" onClose={fermer} onFait={() => void charger()} />
+      <PayerDialog d={fenetre?.type === 'payer' ? fenetre.d : null} onClose={fermer} onFait={() => void charger()} />
+      <PreuveDialog d={fenetre?.type === 'preuve' ? fenetre.d : null} onClose={fermer} onFait={() => void charger()} />
+      <DetailDecaissementDialog id={detailId} onClose={() => setDetailId(null)} />
     </div>
+  );
+}
+
+export default function DecaissementsPage() {
+  return (
+    <Suspense fallback={<p className="p-6 text-sm text-muted-foreground">Chargement…</p>}>
+      <PageDecaissements />
+    </Suspense>
   );
 }

@@ -237,3 +237,71 @@ export function prochainNumeroDecaissement(annee: number, existants: readonly st
   const max = existants.reduce((m, n) => (n.startsWith(prefixe) ? Math.max(m, parseInt(n.slice(prefixe.length), 10) || 0) : m), 0);
   return `${prefixe}${String(max + 1).padStart(4, "0")}`;
 }
+
+// ── Ce que le compte peut faire sur une demande, onglets de la page ──────────────────────────
+
+/** Décaissement tel que les règles d'écran le lisent. */
+export interface DecaissementPourDroits {
+  statut: StatutDecaissementValue;
+  demandeParEmail: string;
+  payeParEmail: string | null;
+  cashRegisterId: number | null;
+}
+
+/** Actions que ce compte peut faire sur cette demande, à son étape actuelle (boutons à afficher). */
+export function actionsPossibles(c: CompteDecaissement, d: DecaissementPourDroits): ActionDecaissement[] {
+  const ok = (a: ActionDecaissement, droit: boolean) => (droit && !refusEtape(d.statut, a) ? [a] : []);
+  const valideOk = !refusValidationHorsBudget(c, d);
+  return [
+    ...ok("valider", valideOk),
+    // Hors budget pas encore validée : orienter = valider en même temps (jamais sa propre demande).
+    ...ok("orienter", peutOrienter(c) && (d.statut !== "A_VALIDER" || valideOk)),
+    ...ok("refuser", peutRefuser(c, d)),
+    ...ok("annuler", !refusAnnulation(c, d)),
+    ...ok("payer", !refusPaiement(c, d)),
+    ...ok("joindrePreuve", !refusPreuve(c, d)),
+    ...ok("refuserPreuve", peutRefuserPreuve(c)),
+  ];
+}
+
+export const ONGLETS_DECAISSEMENT = ["mes", "a-valider", "a-orienter", "a-payer", "preuve-attendue", "en-retard", "historique"] as const;
+export type OngletDecaissement = (typeof ONGLETS_DECAISSEMENT)[number];
+
+export const LIBELLES_ONGLET_DECAISSEMENT: Record<OngletDecaissement, string> = {
+  mes: "Mes demandes",
+  "a-valider": "À valider",
+  "a-orienter": "À orienter",
+  "a-payer": "À payer",
+  "preuve-attendue": "Preuve attendue",
+  "en-retard": "En retard",
+  historique: "Historique",
+};
+
+/** Suivi de tous les décaissements : le comptable et la direction. */
+export const suitTout = (c: CompteDecaissement): boolean => c.canPay || c.canValidateMensuel;
+
+/**
+ * Onglets visibles : chacun voit ses demandes ; « À valider » pour le comptable et les
+ * administrateurs ; « À orienter » pour le comptable et la direction ; « À payer » et les preuves
+ * pour eux et les personnes autorisées sur une caisse ; l'historique complet pour le comptable, la
+ * direction et les administrateurs.
+ */
+export function ongletsVisibles(c: CompteDecaissement): OngletDecaissement[] {
+  const payeur = suitTout(c) || c.caissesPayees.length > 0;
+  return ONGLETS_DECAISSEMENT.filter((o) => {
+    switch (o) {
+      case "mes":
+        return true;
+      case "a-valider":
+        return c.canPay || estAdministrateur(c);
+      case "a-orienter":
+        return peutOrienter(c);
+      case "a-payer":
+      case "preuve-attendue":
+      case "en-retard":
+        return payeur;
+      case "historique":
+        return suitTout(c) || estAdministrateur(c);
+    }
+  });
+}

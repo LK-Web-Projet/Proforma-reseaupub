@@ -157,9 +157,10 @@ Délais comptés en heures ouvrées (lundi → vendredi), comme la règle actuel
    budget), page Décaissements avec l'onglet « Mes demandes », annulation. Case « Responsable » dans
    Utilisateurs. Notifications « demandé » et « hors budget à valider ». Le reste d'une ligne
    déduit les montants réservés ; le responsable d'un département est marqué d'une étoile.
-3. **Traitement** : valider (hors budget), orienter, refuser, payer (avec référence), joindre ou
-   refuser une preuve. Payeurs par caisse dans Finance → Caisses. Notifications « validé », « à
-   payer », « refusé », « payé ».
+3. **Traitement** — fait (sans migration) : valider (hors budget), orienter, refuser, payer (avec
+   référence), joindre ou refuser une preuve, détail d'une demande (historique, preuves). Onglets de la
+   page Décaissements. « Qui peut payer sur cette caisse » : bouton sur chaque caisse du journal de
+   caisse. Notifications « validé », « à payer », « refusé », « payé », « preuve refusée ».
 4. **Preuves, blocage et reliquat** : relances 24 h et 72 h (tâche planifiée), blocage et déblocage,
    retour de reliquat, ajout au rapport du soir (une preuve refusée doit y compter comme manquante).
 5. **Formulaire de budget** : retrait du moyen de paiement des lignes (formulaire, budget collectif,

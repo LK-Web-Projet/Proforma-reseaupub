@@ -16,6 +16,7 @@ import { ArrowUpDown, Wallet, Plus, RefreshCcw, Eye, EyeOff, Tags, MinusCircle, 
 import { cn } from '@/lib/utils';
 import { CashRegisterCard } from '@/components/CashRegisterCard';
 import { AddCashRegisterModal } from '@/components/AddCashRegisterModal';
+import { PayeursCaisseDialog } from '@/components/caisse/PayeursCaisseDialog';
 
 
 import { toast } from 'sonner';
@@ -88,6 +89,8 @@ export default function CashJournalPage() {
   const [aAnnuler, setAAnnuler] = useState<EcritureAAnnuler | null>(null);
   const [sortOrder, setSortOrder] = useState('asc');
   const [selectedCashRegisterId, setSelectedCashRegisterId] = useState<number | null>(null);
+  // Caisse dont on règle les personnes autorisées à payer les décaissements.
+  const [payeursCaisse, setPayeursCaisse] = useState<{ id: number; name: string } | null>(null);
   const [year, setYear] = useState(new Date().getFullYear().toString());
 
   const [addRegisterModalOpen, setAddRegisterModalOpen] = useState(false);
@@ -424,6 +427,7 @@ export default function CashJournalPage() {
             isSelected={selectedCashRegisterId === register.id}
             onClick={() => startTransition(() => setSelectedCashRegisterId(register.id))}
             onHide={peutSaisir ? () => toggleRegisterVisibility(register) : undefined}
+            onPayeurs={droitsCaisse.canPay || peut('finance.caisses') ? () => setPayeursCaisse({ id: register.id, name: register.name }) : undefined}
           />
         ))}
         {peut('finance.caisses') && (
@@ -722,6 +726,7 @@ export default function CashJournalPage() {
       </Card>
 
       <AddCashRegisterModal open={addRegisterModalOpen} onOpenChange={setAddRegisterModalOpen} onRegisterAdded={() => fetchData(year)} />
+      <PayeursCaisseDialog caisse={payeursCaisse} onClose={() => setPayeursCaisse(null)} />
     </div>
   );
 }

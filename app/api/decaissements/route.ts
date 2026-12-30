@@ -4,34 +4,67 @@ import prisma from "@/lib/prisma";
 import { requireBudgetUser } from "@/lib/budgetAuth";
 import { CATEGORIE_DEPENSE_VALUES } from "@/lib/budgetTypes";
 import { compteDecaissement } from "@/lib/decaissements/compte";
+import { actionsPossibles, etatPreuve, ONGLETS_DECAISSEMENT, ongletsVisibles, type OngletDecaissement } from "@/lib/decaissements/regles";
+import { filtreOnglet } from "@/lib/decaissements/vues";
 import { SELECT_DECAISSEMENT } from "@/lib/decaissements/select";
-import { DecaissementError, demanderDecaissement, demanderDecaissementHorsBudget } from "@/lib/decaissements/serveur";
+import { DecaissementError, demanderDecaissement, demanderDecaissementHorsBudget, type CompteServeurDecaissement } from "@/lib/decaissements/serveur";
 import { notifierDecaissementDemande, notifierDecaissementHorsBudget } from "@/lib/email/decaissement";
 
 // Décaissements (docs/plan-decaissements-budget.md).
 
 /**
- * GET /api/decaissements — mes demandes de décaissement (sur budget et hors budget), avec mes
- * départements pour une demande hors budget.
+ * GET /api/decaissements?onglet=… — demandes d'un onglet de la page Décaissements (par défaut « Mes
+ * demandes »), avec ce que ce compte peut faire sur chacune, le nombre de demandes de chaque onglet
+ * visible, et mes départements (demande hors budget).
  */
-export async function GET() {
+export async function GET(request: NextRequest) {
   const caps = await requireBudgetUser();
   if (caps instanceof NextResponse) return caps;
   try {
-    const [decaissements, departements] = await Promise.all([
+    const compte = await compteDecaissement(caps);
+    const demande = new URL(request.url).searchParams.get("onglet");
+    const onglet: OngletDecaissement = (ONGLETS_DECAISSEMENT as readonly string[]).includes(demande ?? "") ? (demande as OngletDecaissement) : "mes";
+    const filtre = filtreOnglet(onglet, compte);
+    if (!filtre) return NextResponse.json({ error: "Vous n'avez pas accès à cet onglet." }, { status: 403 });
+    const maintenant = new Date();
+    const visibles = ongletsVisibles(compte);
+
+    const [liste, departements, compteurs] = await Promise.all([
       prisma.decaissementBudget.findMany({
-        where: { demandeParEmail: caps.email },
-        orderBy: { createdAt: "desc" },
+        where: filtre,
+        orderBy: onglet === "a-payer" || onglet === "a-orienter" || onglet === "a-valider" ? { createdAt: "asc" } : { createdAt: "desc" },
         take: 300,
         select: SELECT_DECAISSEMENT,
       }),
       prisma.departement.findMany({ where: { id: { in: caps.departementIds }, actif: true }, select: { id: true, nom: true }, orderBy: { nom: "asc" } }),
+      compterOnglets(compte, visibles, maintenant),
     ]);
-    return NextResponse.json({ decaissements, mesDepartements: departements });
+    const decaissements = liste
+      .map((d) => ({ ...d, actions: actionsPossibles(compte, d), etatPreuve: etatPreuve(d, maintenant) }))
+      .filter((d) => (onglet === "en-retard" ? d.etatPreuve === "RETARD" : onglet === "preuve-attendue" ? d.etatPreuve !== "RETARD" : true));
+    return NextResponse.json({ onglet, onglets: visibles.map((cle) => ({ cle, nb: compteurs[cle] ?? null })), decaissements, mesDepartements: departements });
   } catch (error) {
     console.error("Erreur lors de la lecture des décaissements :", error);
     return NextResponse.json({ error: "Erreur interne du serveur" }, { status: 500 });
   }
+}
+
+/** Nombre de demandes à traiter par onglet (pas pour « Mes demandes » ni l'historique). */
+async function compterOnglets(compte: CompteServeurDecaissement, visibles: OngletDecaissement[], maintenant: Date) {
+  const nb: Partial<Record<OngletDecaissement, number>> = {};
+  await Promise.all(
+    visibles.map(async (o) => {
+      if (o === "mes" || o === "historique" || o === "preuve-attendue" || o === "en-retard") return;
+      nb[o] = await prisma.decaissementBudget.count({ where: filtreOnglet(o, compte)! });
+    })
+  );
+  if (visibles.includes("en-retard")) {
+    const payees = await prisma.decaissementBudget.findMany({ where: filtreOnglet("en-retard", compte)!, select: { statut: true, payeAt: true, preuveRefuseeAt: true } });
+    const retard = payees.filter((d) => etatPreuve(d, maintenant) === "RETARD").length;
+    nb["en-retard"] = retard;
+    nb["preuve-attendue"] = payees.length - retard;
+  }
+  return nb;
 }
 
 const commun = {

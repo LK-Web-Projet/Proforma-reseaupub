@@ -21,6 +21,43 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-30 — Décaissements, étape 3 : traitement (valider, orienter, payer, preuves)
+
+**Demande / Contexte**
+Troisième étape du plan `docs/plan-decaissements-budget.md` : le comptable traite les demandes, la
+caisse paie, la preuve suit.
+
+**Modifications apportées**
+- `lib/decaissements/regles.ts` : boutons possibles par demande et par compte (`actionsPossibles`),
+  onglets visibles (`ongletsVisibles`). `lib/decaissements/vues.ts` : filtre de chaque onglet (le
+  caissier ne voit que ses caisses). `lib/decaissements/fichiers.ts` : enregistrement des preuves.
+- `app/api/decaissements` : liste par onglet avec le nombre à traiter. `app/api/decaissements/[id]` :
+  détail (historique, preuves) et actions valider, orienter, refuser, payer (avec fichiers), joindre et
+  refuser une preuve.
+- `app/api/cash-registers/[id]/payeurs` + `components/caisse/PayeursCaisseDialog.tsx` : « Qui peut
+  payer sur cette caisse », bouton sur chaque caisse du journal de caisse (comptable ou gestion des
+  caisses).
+- Page `/budget/decaissements` : onglets Mes demandes, À valider, À orienter, À payer, Preuve
+  attendue, En retard, Historique ; fenêtres d'orientation (moyen et caisse proposés, solde de la
+  caisse, motif de déblocage), de refus, de paiement, de preuve et de détail
+  (`components/decaissements/ActionsDecaissement.tsx`).
+- Notifications : hors budget validé (par le comptable → administrateurs ; par un administrateur →
+  comptables et demandeur), à payer (personnes autorisées sur la caisse, sinon comptables), refusé,
+  payé (preuve attendue), preuve refusée.
+- Fiche budget : lien « Joindre la preuve » sur ses décaissements payés.
+- `tests/decaissements.test.ts` : boutons, onglets, filtres, refus de preuve.
+
+**Erreurs rencontrées & solutions**
+- Aucune particulière.
+
+**À tester / points d'attention**
+- Parcours complet : demande → envoi à la caisse → paiement (référence Mobile Money) → preuve →
+  refus de preuve → nouvelle preuve.
+- Régler « Qui peut payer » sur une caisse et vérifier que la personne ne voit que cette caisse.
+- La direction sans droit de paiement ne voit pas les caisses des moyens de paiement : l'orientation
+  reste au comptable dans ce cas.
+
+---
 ## 2026-12-29 — Décaissements, étape 2 : demandes sur une ligne et hors budget
 
 **Demande / Contexte**

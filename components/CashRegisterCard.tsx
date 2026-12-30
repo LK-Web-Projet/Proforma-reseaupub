@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Wallet, EyeOff } from 'lucide-react';
+import { Wallet, EyeOff, UserCheck } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
@@ -35,9 +35,11 @@ interface CashRegisterCardProps {
   isSelected: boolean;
   onClick: () => void;
   onHide?: () => void;
+  /** « Qui peut payer sur cette caisse » (décaissements). */
+  onPayeurs?: () => void;
 }
 
-export const CashRegisterCard = ({ register, entries, isSelected, onClick, onHide }: CashRegisterCardProps) => {
+export const CashRegisterCard = ({ register, entries, isSelected, onClick, onHide, onPayeurs }: CashRegisterCardProps) => {
   const { registerRecettes, registerDepenses } = useMemo(() => {
     // Une écriture annulée et son annulation se compensent : ni recette, ni dépense.
     const actives = entries.filter((e) => e.cashRegisterId === register.id && !e.annulation && !e.ecritureAnnuleeId);
@@ -74,6 +76,20 @@ export const CashRegisterCard = ({ register, entries, isSelected, onClick, onHid
           </TooltipProvider>
         </CardTitle>
         <div className="flex items-center gap-2">
+          {onPayeurs && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-6 w-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+              onClick={(e) => {
+                e.stopPropagation();
+                onPayeurs();
+              }}
+              title="Qui peut payer sur cette caisse"
+            >
+              <UserCheck className="h-4 w-4 text-muted-foreground" />
+            </Button>
+          )}
           {onHide && (
             <Button
               variant="ghost"

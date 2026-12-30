@@ -8,7 +8,9 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Prisma } from "@prisma/client";
 import {
+  actionsPossibles,
   demandeurBloque,
+  ongletsVisibles,
   etatPreuve,
   peutOrienter,
   peutRefuser,
@@ -32,7 +34,9 @@ import {
   payerDecaissement,
   validerDecaissement,
   type CompteServeurDecaissement,
+  refuserPreuveDecaissement,
 } from "@/lib/decaissements/serveur";
+import { filtreOnglet } from "@/lib/decaissements/vues";
 
 const compte = (c: Partial<CompteDecaissement> = {}): CompteDecaissement => ({
   email: "agent@exemple.bj",
@@ -387,5 +391,87 @@ describe("Décaissements : hors budget (serveur)", () => {
 
   it("validation en double (déjà faite par quelqu'un d'autre) : refusée", async () => {
     await assert.rejects(validerDecaissement(baseValidation(0).tx, comptable, "dec-2"), refusDecaissement(/vient d'être traité/));
+  });
+});
+
+describe("Décaissements : boutons et onglets", () => {
+  const d = (statut: Parameters<typeof actionsPossibles>[1]["statut"], e: Partial<Parameters<typeof actionsPossibles>[1]> = {}) => ({
+    statut,
+    demandeParEmail: "agent@exemple.bj",
+    payeParEmail: null,
+    cashRegisterId: 2,
+    ...e,
+  });
+  const comptableR = compte({ email: "comptable@exemple.bj", canPay: true });
+  const admin = compte({ email: "admin@exemple.bj", canManageUsers: true });
+  const caissier = compte({ email: "caisse@exemple.bj", caissesPayees: [2] });
+
+  it("comptable : valide et oriente un hors budget, oriente, paie, refuse une preuve", () => {
+    assert.deepEqual(actionsPossibles(comptableR, d("A_VALIDER")), ["valider", "orienter", "refuser"]);
+    assert.deepEqual(actionsPossibles(comptableR, d("DEMANDEE")), ["orienter", "refuser"]);
+    assert.deepEqual(actionsPossibles(comptableR, d("A_PAYER")), ["orienter", "refuser", "payer"]);
+    assert.deepEqual(actionsPossibles(comptableR, d("JUSTIFIEE")), ["joindrePreuve", "refuserPreuve"]);
+  });
+
+  it("le comptable ne valide ni n'oriente sa propre demande hors budget ; il oriente sa demande sur budget", () => {
+    const sienne = { demandeParEmail: "comptable@exemple.bj" };
+    assert.deepEqual(actionsPossibles(comptableR, d("A_VALIDER", sienne)), ["refuser", "annuler"]);
+    assert.ok(actionsPossibles(comptableR, d("DEMANDEE", sienne)).includes("orienter"));
+    assert.ok(!actionsPossibles(comptableR, d("A_PAYER", sienne)).includes("payer"), "jamais payer sa propre demande");
+  });
+
+  it("administrateur : valide ou refuse un hors budget, rien d'autre", () => {
+    assert.deepEqual(actionsPossibles(admin, d("A_VALIDER")), ["valider", "refuser"]);
+    assert.deepEqual(actionsPossibles(admin, d("DEMANDEE")), []);
+  });
+
+  it("caissier : paie sur sa caisse seulement ; demandeur : annule, puis joint la preuve", () => {
+    assert.deepEqual(actionsPossibles(caissier, d("A_PAYER")), ["payer"]);
+    assert.deepEqual(actionsPossibles(caissier, d("A_PAYER", { cashRegisterId: 1 })), []);
+    const agentR = compte();
+    assert.deepEqual(actionsPossibles(agentR, d("DEMANDEE")), ["annuler"]);
+    assert.deepEqual(actionsPossibles(agentR, d("PAYEE")), ["joindrePreuve"]);
+  });
+
+  it("onglets selon le compte", () => {
+    assert.deepEqual(ongletsVisibles(compte()), ["mes"]);
+    assert.deepEqual(ongletsVisibles(admin), ["mes", "a-valider", "historique"]);
+    assert.deepEqual(ongletsVisibles(caissier), ["mes", "a-payer", "preuve-attendue", "en-retard"]);
+    assert.deepEqual(ongletsVisibles(comptableR), ["mes", "a-valider", "a-orienter", "a-payer", "preuve-attendue", "en-retard", "historique"]);
+  });
+
+  it("filtres : le caissier ne voit que ses caisses ; onglet non visible refusé", () => {
+    assert.deepEqual(filtreOnglet("a-payer", caissier), { statut: "A_PAYER", cashRegisterId: { in: [2] } });
+    assert.deepEqual(filtreOnglet("a-payer", comptableR), { statut: "A_PAYER" });
+    assert.equal(filtreOnglet("a-orienter", caissier), null);
+    assert.equal(filtreOnglet("historique", compte()), null);
+    assert.deepEqual(filtreOnglet("mes", compte()), { demandeParEmail: { equals: "agent@exemple.bj", mode: "insensitive" } });
+  });
+});
+
+describe("Décaissements : preuve refusée (serveur)", () => {
+  const justifiee = { id: "dec-3", numero: "DEC-2026-0003", demandeBudgetId: "budget-1", statut: "JUSTIFIEE", demandeParEmail: "agent@exemple.bj", ligne: { designation: "Carburant" }, departement: null };
+  const base = () => {
+    const misesAJour: Record<string, unknown>[] = [];
+    const tx = {
+      decaissementBudget: { findUnique: async () => justifiee, updateMany: async (q: { data: Record<string, unknown> }) => (misesAJour.push(q.data), { count: 1 }) },
+      historiqueDecaissement: { create: async () => ({}) },
+      budgetHistorique: { create: async () => ({}) },
+    } as unknown as Prisma.TransactionClient;
+    return { tx, misesAJour };
+  };
+  const comptableS: CompteServeurDecaissement = { ...compte({ email: "comptable@exemple.bj", canPay: true }), userId: "u-c", nom: "Comptable" };
+
+  it("retour à « Payée », délai relancé depuis le refus", async () => {
+    const b = base();
+    await refuserPreuveDecaissement(b.tx, comptableS, "dec-3", "Reçu illisible");
+    assert.equal(b.misesAJour[0].statut, "PAYEE");
+    assert.equal(b.misesAJour[0].motifPreuveRefusee, "Reçu illisible");
+    assert.ok(b.misesAJour[0].preuveRefuseeAt instanceof Date);
+  });
+
+  it("réservé au comptable et à la direction, avec un motif", async () => {
+    await assert.rejects(refuserPreuveDecaissement(base().tx, { ...agent }, "dec-3", "Reçu illisible"), refusDecaissement(/Réservé/));
+    await assert.rejects(refuserPreuveDecaissement(base().tx, comptableS, "dec-3", " "), refusDecaissement(/motif|pourquoi/));
   });
 });

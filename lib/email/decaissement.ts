@@ -130,3 +130,100 @@ export async function notifierDecaissementHorsBudget(d: DecaissementPourEmail, a
     lien: lienDecaissements("a-valider"),
   });
 }
+
+// ── Étape 3 : validation, orientation, refus, paiement, preuve refusée ───────────────────────
+
+/** Décaissement relu après une action, avec ce qu'il faut pour les notifications. */
+export async function chargerDecaissementPourEmail(id: string) {
+  return prisma.decaissementBudget.findUniqueOrThrow({
+    where: { id },
+    include: {
+      ligne: { select: { designation: true } },
+      departement: { select: { nom: true } },
+      demandeBudget: { select: { numero: true, requesterEmail: true } },
+      cashRegister: { select: { name: true } },
+      moyenPaiement: { select: { nom: true } },
+    },
+  });
+}
+type DecaissementCharge = Awaited<ReturnType<typeof chargerDecaissementPourEmail>>;
+
+/** Personnes (actives) autorisées à payer sur la caisse (Finance → Caisses). */
+async function payeursDeLaCaisse(cashRegisterId: number | null): Promise<string[]> {
+  if (cashRegisterId === null) return [];
+  const liens = await prisma.caissePayeur.findMany({ where: { cashRegisterId, user: { active: true } }, select: { user: { select: { email: true } } } });
+  return liens.map((l) => l.user.email);
+}
+
+/**
+ * Hors budget validé. Par le comptable en orientant (validation et envoi à la caisse en une fois) : les
+ * administrateurs sont prévenus, pour
+ * information. Par un administrateur (validation seule) : les comptables (à orienter) et le demandeur.
+ */
+export async function notifierDecaissementValide(d: DecaissementCharge, acteur: string, parComptable: boolean) {
+  const qui = escapeHtml(d.valideParNom || acteur);
+  if (parComptable) {
+    await envoyer("DECAISSEMENT_HORS_BUDGET_VALIDE", await administrateursDecaissement(), acteur, {
+      sujet: `Hors budget validé et envoyé à la caisse : ${d.numero} (${fcfa(d.montant)})`,
+      titre: "Décaissement hors budget validé",
+      intro: `Pour information : <strong>${qui}</strong> a validé ce décaissement hors budget et l'a envoyé à la caisse.`,
+      d,
+      lien: lienDecaissements("historique"),
+    });
+    return;
+  }
+  await envoyer("DECAISSEMENT_HORS_BUDGET_VALIDE", [...(await getBudgetRecipients("canPayBudget")), d.demandeParEmail], acteur, {
+    sujet: `Hors budget validé : ${d.numero} (${fcfa(d.montant)})`,
+    titre: "Décaissement hors budget validé",
+    intro: `<strong>${qui}</strong> a validé ce décaissement hors budget. Le comptable choisit maintenant le moyen de paiement et la caisse.`,
+    d,
+    lien: lienDecaissements("a-orienter"),
+  });
+}
+
+/** Envoyé à la caisse → personnes autorisées sur la caisse (à défaut, les comptables). */
+export async function notifierDecaissementAPayer(d: DecaissementCharge, acteur: string) {
+  const payeurs = await payeursDeLaCaisse(d.cashRegisterId);
+  const to = payeurs.length > 0 ? payeurs : await getBudgetRecipients("canPayBudget");
+  await envoyer("DECAISSEMENT_A_PAYER", to, acteur, {
+    sujet: `Décaissement à payer : ${d.numero} (${fcfa(d.montant)})`,
+    titre: "Décaissement à payer",
+    intro: `À payer à <strong>${escapeHtml(d.beneficiaireNom)}</strong> : <strong>${fcfa(d.montant)}</strong> par ${escapeHtml(d.moyenPaiement?.nom ?? d.modePaiement ?? "—")}, sur la caisse « ${escapeHtml(d.cashRegister?.name ?? "—")} ».${d.noteOrientation ? ` Note du comptable : ${escapeHtml(d.noteOrientation)}` : ""}`,
+    d,
+    lien: lienDecaissements("a-payer"),
+  });
+}
+
+/** Refusé → demandeur. */
+export async function notifierDecaissementRefuse(d: DecaissementCharge, acteur: string) {
+  await envoyer("DECAISSEMENT_REFUSE", [d.demandeParEmail], acteur, {
+    sujet: `Décaissement refusé : ${d.numero}`,
+    titre: "Décaissement refusé",
+    intro: `Votre demande a été refusée. Motif : <strong>${escapeHtml(d.motifRefus ?? "—")}</strong>.${d.horsBudget ? "" : " Le montant réservé redevient disponible sur la ligne."}`,
+    d,
+    lien: lienDecaissements("mes"),
+  });
+}
+
+/** Payé → demandeur et responsable du département : preuve attendue (sauf si déjà jointe). */
+export async function notifierDecaissementPaye(d: DecaissementCharge, acteur: string) {
+  const justifie = d.statut === "JUSTIFIEE";
+  await envoyer("DECAISSEMENT_PAYE", [d.demandeParEmail, ...(await responsablesDuDepartement(d.departementId))], acteur, {
+    sujet: `Décaissement payé${justifie ? "" : ", preuve attendue"} : ${d.numero} (${fcfa(d.montant)})`,
+    titre: justifie ? "Décaissement payé" : "Décaissement payé : preuve attendue",
+    intro: `<strong>${fcfa(d.montant)}</strong> payés à <strong>${escapeHtml(d.beneficiaireNom)}</strong> par ${escapeHtml(d.payeParNom || acteur)}${d.referencePaiement ? ` (réf. ${escapeHtml(d.referencePaiement)})` : ""}.${justifie ? " La preuve est déjà jointe." : " Joignez la preuve (facture, reçu) dans les 24 h ouvrées ; après 72 h, vos nouvelles demandes seront bloquées."}`,
+    d,
+    lien: lienDecaissements("mes"),
+  });
+}
+
+/** Preuve refusée → demandeur et payeur. */
+export async function notifierPreuveDecaissementRefusee(d: DecaissementCharge, acteur: string) {
+  await envoyer("DECAISSEMENT_PREUVE_REFUSEE", [d.demandeParEmail, ...(d.payeParEmail ? [d.payeParEmail] : [])], acteur, {
+    sujet: `Preuve refusée : ${d.numero}`,
+    titre: "Preuve refusée",
+    intro: `La preuve jointe a été refusée. Motif : <strong>${escapeHtml(d.motifPreuveRefusee ?? "—")}</strong>. Joignez une nouvelle preuve.`,
+    d,
+    lien: lienDecaissements("mes"),
+  });
+}

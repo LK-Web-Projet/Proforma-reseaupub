@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { toast } from 'sonner';
 import { HandCoins } from 'lucide-react';
 import { BadgeStatutDecaissement } from '@/components/decaissements/BadgeStatutDecaissement';
@@ -53,6 +54,11 @@ export function DecaissementsLigne({ decaissements, email, onChange }: { decaiss
               {d.objet}
             </span>
             {d.statut === 'REFUSEE' && d.motifRefus && <span className="text-red-600" title={d.motifRefus}>— {d.motifRefus}</span>}
+            {mienne && d.statut === 'PAYEE' && (
+              <Link href="/budget/decaissements" className="text-amber-700 underline">
+                Joindre la preuve
+              </Link>
+            )}
             {mienne && ENCORE_ANNULABLE.includes(d.statut) && (
               <button
                 type="button"
