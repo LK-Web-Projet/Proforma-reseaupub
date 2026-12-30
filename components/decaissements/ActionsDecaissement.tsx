@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
-import { Paperclip } from 'lucide-react';
+import { AlertTriangle, Paperclip } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -61,7 +61,28 @@ function Resume({ d }: { d: DecaissementEcran }) {
           ? `Hors budget · ${d.departement?.nom ?? '—'}${d.categorie ? ` · ${CATEGORIE_DEPENSE_LABELS[d.categorie as CategorieDepenseValue] ?? d.categorie}` : ''}`
           : `${d.demandeBudget?.numero ?? ''} · ${d.ligne?.designation ?? ''}`}
       </div>
-      {d.horsBudget && d.raisonHorsBudget && <div className="text-xs text-amber-800">Pourquoi hors budget : {d.raisonHorsBudget}</div>}
+      {d.invoice && <div className="text-xs text-muted-foreground">Campagne : {d.invoice.numero} — {d.invoice.nomCampagne || d.invoice.objet}</div>}
+      {d.fournisseur && (
+        <div className="text-xs">
+          Prestataire : <span className="font-medium">{d.fournisseur.entreprise}</span>
+          {d.commande ? ` · ${d.natureCommande === 'SOLDE' ? 'solde' : 'avance'} du bon ${d.commande.numero}` : d.factureFournisseur && !d.factureAttendue ? ` · facture ${d.factureFournisseur.reference}` : d.factureAttendue ? ' · sur devis' : ''}
+        </div>
+      )}
+      {(d.pieces ?? []).length > 0 && (
+        <div className="flex flex-wrap gap-2 text-xs">
+          {d.pieces!.map((p) => (
+            <a key={p.id} href={p.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-blue-700 hover:underline">
+              <Paperclip className="h-3 w-3" /> {p.fileName}
+            </a>
+          ))}
+        </div>
+      )}
+      {d.horsBudget && d.raisonHorsBudget && <div className="text-xs text-amber-800">Pourquoi sans budget : {d.raisonHorsBudget}</div>}
+      {d.demandeurEnRetard && (
+        <div className="flex items-center gap-1 text-xs text-amber-800">
+          <AlertTriangle className="h-3.5 w-3.5" /> Le demandeur a des preuves en retard (plus de 72 h).
+        </div>
+      )}
     </div>
   );
 }
@@ -75,7 +96,7 @@ interface FenetreProps {
 /**
  * Orienter (comptable, direction) : moyen et caisse proposés selon le montant (petites dépenses →
  * espèces ; au-delà → Mobile Money, sinon chèque), à confirmer ou corriger. Hors budget pas encore
- * validée : « Valider et envoyer à la caisse ». Demandeur en retard de preuves : motif de déblocage.
+ * validée : « Valider et envoyer à la caisse ». Jamais de blocage : un retard de preuves est signalé ⚠.
  */
 export function OrienterDialog({ d, onClose, onFait }: FenetreProps) {
   const { moyens } = useMoyensPaiement();
@@ -84,7 +105,6 @@ export function OrienterDialog({ d, onClose, onFait }: FenetreProps) {
   const [mode, setMode] = useState('');
   const [caisseId, setCaisseId] = useState('');
   const [note, setNote] = useState('');
-  const [motifDeblocage, setMotifDeblocage] = useState('');
   const [envoi, setEnvoi] = useState(false);
 
   useEffect(() => {
@@ -111,22 +131,19 @@ export function OrienterDialog({ d, onClose, onFait }: FenetreProps) {
       setCaisseId(p.cashRegisterId ? String(p.cashRegisterId) : '');
     }
     setNote(d.noteOrientation ?? '');
-    setMotifDeblocage('');
   }, [d, plafond, moyens]);
 
   const options = useMemo(() => moyensProposes(moyens, mode).filter((m) => (m.caisses ?? []).some((c) => c.view)), [moyens, mode]);
   const caisses = useMemo(() => (moyens.find((m) => m.code === mode)?.caisses ?? []).filter((c) => c.view), [moyens, mode]);
   const solde = caisseId ? soldes[Number(caisseId)] : undefined;
   const soldeInsuffisant = d && solde !== undefined && solde < Number(d.montant);
-  const aDebloquer = !!d?.bloquee && !d.motifDeblocage;
   const aValider = d?.statut === 'A_VALIDER';
 
   const envoyer = async () => {
     if (!d) return;
     if (!mode || !caisseId) return void toast.error('Choisissez le moyen de paiement et la caisse.');
-    if (aDebloquer && motifDeblocage.trim().length < 3) return void toast.error('Indiquez le motif du déblocage.');
     setEnvoi(true);
-    const ok = await actionDecaissement(d.id, { action: 'orienter', modePaiement: mode, cashRegisterId: Number(caisseId), note: note || null, motifDeblocage: aDebloquer ? motifDeblocage : null });
+    const ok = await actionDecaissement(d.id, { action: 'orienter', modePaiement: mode, cashRegisterId: Number(caisseId), note: note || null });
     setEnvoi(false);
     if (ok) {
       toast.success(aValider ? `${d.numero} validé et envoyé à la caisse.` : `${d.numero} envoyé à la caisse.`);
@@ -145,12 +162,6 @@ export function OrienterDialog({ d, onClose, onFait }: FenetreProps) {
         {d && (
           <div className="space-y-3">
             <Resume d={d} />
-            {aDebloquer && (
-              <div className="space-y-1">
-                <p className="text-sm text-red-700">Le demandeur a une preuve en retard (plus de 72 h). Pour envoyer cette demande à la caisse, indiquez pourquoi vous la débloquez.</p>
-                <Input value={motifDeblocage} onChange={(e) => setMotifDeblocage(e.target.value)} placeholder="Motif du déblocage" maxLength={500} />
-              </div>
-            )}
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1">
                 <label className="text-sm font-medium">Moyen de paiement *</label>
@@ -335,6 +346,74 @@ export function PreuveDialog({ d, onClose, onFait }: FenetreProps) {
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={envoi}>Annuler</Button>
           <Button onClick={() => void envoyer()} loading={envoi} disabled={envoi}>Joindre</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * Facture du prestataire (paiement sur devis) : numéro, date, montant et fichier. Elle devient la
+ * preuve du décaissement et une facture « payée » du prestataire. Saisie une seule fois.
+ */
+export function FactureDialog({ d, onClose, onFait }: FenetreProps) {
+  const [reference, setReference] = useState('');
+  const [date, setDate] = useState('');
+  const [montant, setMontant] = useState('');
+  const [fichiers, setFichiers] = useState<File[]>([]);
+  const [envoi, setEnvoi] = useState(false);
+  useEffect(() => {
+    setReference('');
+    setDate(new Date().toISOString().slice(0, 10));
+    setMontant(d ? String(Number(d.montant)) : '');
+    setFichiers([]);
+  }, [d]);
+  const paye = d ? Number(d.montant) : 0;
+  const montantNum = Number(montant) || 0;
+
+  const envoyer = async () => {
+    if (!d) return;
+    if (!reference.trim() || !date || !(montantNum > 0)) return void toast.error('Indiquez le numéro, la date et le montant de la facture.');
+    if (montantNum > paye + 0.005) return void toast.error(`La facture dépasse le montant payé (${fcfa(paye)}) : voyez le comptable.`);
+    if (fichiers.length === 0) return void toast.error('Joignez le fichier de la facture.');
+    setEnvoi(true);
+    const ok = await actionAvecFichiers(d.id, { action: 'joindreFacture', reference, date, montant: String(montantNum) }, fichiers.slice(0, 1));
+    setEnvoi(false);
+    if (ok) {
+      toast.success(montantNum < paye - 0.005 ? `Facture jointe. Écart de ${fcfa(paye - montantNum)} à rendre en caisse.` : 'Facture jointe : le décaissement est justifié.');
+      onFait();
+      onClose();
+    }
+  };
+
+  return (
+    <Dialog open={!!d} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Joindre la facture du prestataire</DialogTitle>
+          <DialogDescription>Elle sert de preuve et s&apos;ajoute aux factures « payées » du prestataire. À saisir une seule fois.</DialogDescription>
+        </DialogHeader>
+        {d && <Resume d={d} />}
+        {d?.motifPreuveRefusee && <p className="text-sm text-red-700">Facture précédente refusée : {d.motifPreuveRefusee}</p>}
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div className="space-y-1">
+            <label className="text-sm font-medium">N° de facture *</label>
+            <Input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={100} />
+          </div>
+          <div className="space-y-1">
+            <label className="text-sm font-medium">Date *</label>
+            <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          </div>
+          <div className="space-y-1">
+            <label className="text-sm font-medium">Montant *</label>
+            <Input type="number" min={0} value={montant} onChange={(e) => setMontant(e.target.value)} />
+          </div>
+        </div>
+        {montantNum > 0 && montantNum < paye - 0.005 && <p className="text-xs text-amber-700">Facture inférieure au montant payé : l&apos;écart de {fcfa(paye - montantNum)} sera à rendre en caisse.</p>}
+        <ChoixFichiers fichiers={fichiers} onChange={setFichiers} />
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={envoi}>Annuler</Button>
+          <Button onClick={() => void envoyer()} loading={envoi} disabled={envoi}>Joindre la facture</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -37,4 +37,12 @@ export const SELECT_DECAISSEMENT = {
   departement: { select: { id: true, nom: true } },
   cashRegister: { select: { id: true, name: true } },
   moyenPaiement: { select: { code: true, nom: true } },
+  // Campagne et prestataire (ajout du 30/12/2026).
+  invoice: { select: { id: true, numero: true, nomCampagne: true, objet: true, client: { select: { nom: true } } } },
+  fournisseur: { select: { id: true, entreprise: true } },
+  commande: { select: { id: true, numero: true } },
+  natureCommande: true,
+  factureFournisseur: { select: { id: true, reference: true } },
+  factureAttendue: true,
+  pieces: { select: { id: true, url: true, fileName: true } },
 } as const;

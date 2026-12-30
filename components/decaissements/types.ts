@@ -37,6 +37,17 @@ export interface DecaissementEcran {
   departement: { id: string; nom: string } | null;
   cashRegister: { id: number; name: string } | null;
   moyenPaiement: { code: string; nom: string } | null;
+  invoice?: { id: string; numero: string; nomCampagne: string | null; objet: string; client: { nom: string } | null } | null;
+  fournisseur?: { id: string; entreprise: string } | null;
+  commande?: { id: string; numero: string } | null;
+  natureCommande?: 'NORMALE' | 'AVANCE' | 'SOLDE' | null;
+  factureFournisseur?: { id: string; reference: string } | null;
+  /** Paiement sur devis : la facture du prestataire est attendue après le paiement. */
+  factureAttendue?: boolean;
+  /** Devis ou proforma du prestataire joints à la demande. */
+  pieces?: { id: string; url: string; fileName: string }[];
+  /** Le demandeur a des preuves en retard (plus de 72 h) : avertissement ⚠. */
+  demandeurEnRetard?: boolean;
   /** Page Décaissements : boutons à afficher pour ce compte (calculés par le serveur). */
   actions?: ActionDecaissement[];
   /** Page Décaissements : où en est la preuve (payée). */

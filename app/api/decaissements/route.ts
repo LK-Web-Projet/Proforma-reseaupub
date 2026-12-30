@@ -1,4 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { UploadRejectedError } from "@/lib/uploadSecurity";
+import { enregistrerFichiersDecaissement } from "@/lib/decaissements/fichiers";
 import { z } from "zod";
 import prisma from "@/lib/prisma";
 import { requireBudgetUser } from "@/lib/budgetAuth";
@@ -7,7 +10,7 @@ import { compteDecaissement } from "@/lib/decaissements/compte";
 import { actionsPossibles, etatPreuve, ONGLETS_DECAISSEMENT, ongletsVisibles, type OngletDecaissement } from "@/lib/decaissements/regles";
 import { filtreOnglet } from "@/lib/decaissements/vues";
 import { SELECT_DECAISSEMENT } from "@/lib/decaissements/select";
-import { DecaissementError, demanderDecaissement, demanderDecaissementHorsBudget, type CompteServeurDecaissement } from "@/lib/decaissements/serveur";
+import { DecaissementError, demanderDecaissement, demanderDecaissementHorsBudget, retardsDuDemandeur, type CompteServeurDecaissement } from "@/lib/decaissements/serveur";
 import { notifierDecaissementDemande, notifierDecaissementHorsBudget } from "@/lib/email/decaissement";
 
 // Décaissements (docs/plan-decaissements-budget.md).
@@ -39,10 +42,17 @@ export async function GET(request: NextRequest) {
       prisma.departement.findMany({ where: { id: { in: caps.departementIds }, actif: true }, select: { id: true, nom: true }, orderBy: { nom: "asc" } }),
       compterOnglets(compte, visibles, maintenant),
     ]);
+    // Demandeurs qui ont des preuves en retard (plus de 72 h) : avertissement ⚠, jamais un blocage.
+    const emails = [...new Set(liste.map((d) => d.demandeParEmail.toLowerCase()))];
+    const payeesDesDemandeurs = emails.length
+      ? await prisma.decaissementBudget.findMany({ where: { statut: "PAYEE", demandeParEmail: { in: emails } }, select: { demandeParEmail: true, statut: true, payeAt: true, preuveRefuseeAt: true } })
+      : [];
+    const enRetard = new Set(payeesDesDemandeurs.filter((d) => etatPreuve(d, maintenant) === "RETARD").map((d) => d.demandeParEmail.toLowerCase()));
+    const mesRetards = await retardsDuDemandeur(prisma, caps.email, maintenant);
     const decaissements = liste
-      .map((d) => ({ ...d, actions: actionsPossibles(compte, d), etatPreuve: etatPreuve(d, maintenant) }))
+      .map((d) => ({ ...d, actions: actionsPossibles(compte, d), etatPreuve: etatPreuve(d, maintenant), demandeurEnRetard: enRetard.has(d.demandeParEmail.toLowerCase()) }))
       .filter((d) => (onglet === "en-retard" ? d.etatPreuve === "RETARD" : onglet === "preuve-attendue" ? d.etatPreuve !== "RETARD" : true));
-    return NextResponse.json({ onglet, onglets: visibles.map((cle) => ({ cle, nb: compteurs[cle] ?? null })), decaissements, mesDepartements: departements });
+    return NextResponse.json({ onglet, onglets: visibles.map((cle) => ({ cle, nb: compteurs[cle] ?? null })), decaissements, mesDepartements: departements, mesRetards });
   } catch (error) {
     console.error("Erreur lors de la lecture des décaissements :", error);
     return NextResponse.json({ error: "Erreur interne du serveur" }, { status: 500 });
@@ -72,32 +82,69 @@ const commun = {
   objet: z.string().trim().min(3, "Indiquez l'objet du décaissement (3 caractères au moins).").max(300),
   beneficiaireNom: z.string().trim().min(2, "Indiquez à qui remettre l'argent.").max(150),
   beneficiaireTelephone: z.string().trim().max(30).optional().nullable(),
+  // Prestataire payé (ajout du 30/12/2026) : son bon de commande (avance ou solde), sa facture, ou sur devis.
+  prestataire: z
+    .object({
+      fournisseurId: z.string().min(1),
+      commandeId: z.string().optional().nullable(),
+      natureCommande: z.enum(["AVANCE", "SOLDE"]).optional().nullable(),
+      factureFournisseurId: z.string().optional().nullable(),
+    })
+    .optional()
+    .nullable(),
 };
 
 const schema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("budget"), ligneId: z.string().min(1), ...commun }),
+  z.object({ type: z.literal("budget"), ligneId: z.string().min(1), invoiceId: z.string().optional().nullable(), ...commun }),
   z.object({
     type: z.literal("horsBudget"),
-    departementId: z.string().min(1, "Choisissez le département."),
+    // Campagne sans budget : la proforma (département facultatif) ; sinon hors budget pur.
+    invoiceId: z.string().optional().nullable(),
+    departementId: z.string().optional().nullable(),
     categorie: z.enum(CATEGORIE_DEPENSE_VALUES, { message: "Choisissez la catégorie." }),
     raisonHorsBudget: z.string().trim().min(5, "Expliquez pourquoi cette dépense n'est pas dans un budget (5 caractères au moins).").max(1000),
     ...commun,
   }),
 ]);
 
-/** POST /api/decaissements — demande sur une ligne de budget, ou hors budget (à valider). */
+/**
+ * POST /api/decaissements — demande sur une ligne de budget, pour une campagne sans budget ou hors
+ * budget (à valider). JSON, ou formulaire : `donnees` (le même JSON) + `devis` (fichiers du devis ou de
+ * la proforma du prestataire, paiement sur devis).
+ */
 export async function POST(request: NextRequest) {
   const caps = await requireBudgetUser();
   if (caps instanceof NextResponse) return caps;
-  const validation = schema.safeParse(await request.json().catch(() => null));
+  let brut: unknown = null;
+  let fichiersDevis: File[] = [];
+  if ((request.headers.get("content-type") ?? "").includes("multipart/form-data")) {
+    const form = await request.formData();
+    try {
+      brut = JSON.parse(String(form.get("donnees") ?? "null"));
+    } catch {
+      brut = null;
+    }
+    fichiersDevis = (form.getAll("devis") as File[]).filter((f) => f && f.size > 0);
+  } else {
+    brut = await request.json().catch(() => null);
+  }
+  const validation = schema.safeParse(brut);
   if (!validation.success) {
     return NextResponse.json({ error: validation.error.issues[0]?.message ?? "Données invalides." }, { status: 400 });
   }
   const data = validation.data;
   try {
     const compte = await compteDecaissement(caps);
+    // Devis écrits avant la transaction (le disque n'est pas transactionnel), sous l'identifiant de la demande.
+    const id = randomUUID();
+    let demandeBudgetId: string | null = null;
+    if (data.type === "budget" && fichiersDevis.length > 0) {
+      demandeBudgetId = (await prisma.demandeBudgetLigne.findUnique({ where: { id: data.ligneId }, select: { demandeBudgetId: true } }))?.demandeBudgetId ?? null;
+    }
+    const devis = await enregistrerFichiersDecaissement({ id, numero: "Devis", demandeBudgetId, montant: data.montant }, fichiersDevis, "DEVIS");
+    const entree = { ...data, id, devis };
     const cree = await prisma.$transaction(
-      (tx) => (data.type === "budget" ? demanderDecaissement(tx, compte, data) : demanderDecaissementHorsBudget(tx, compte, data)),
+      (tx) => (entree.type === "budget" ? demanderDecaissement(tx, compte, entree) : demanderDecaissementHorsBudget(tx, compte, entree)),
       { maxWait: 10_000, timeout: 30_000 }
     );
     const d = await prisma.decaissementBudget.findUniqueOrThrow({
@@ -108,9 +155,10 @@ export async function POST(request: NextRequest) {
     await (d.horsBudget ? notifierDecaissementHorsBudget(d, caps.email) : notifierDecaissementDemande(d, caps.email)).catch((e) =>
       console.error(`[décaissements] Notification de ${d.numero} en échec :`, e)
     );
-    return NextResponse.json({ id: d.id, numero: d.numero, statut: d.statut, bloquee: d.bloquee }, { status: 201 });
+    return NextResponse.json({ id: d.id, numero: d.numero, statut: d.statut }, { status: 201 });
   } catch (error) {
     if (error instanceof DecaissementError) return NextResponse.json({ error: error.message }, { status: error.status });
+    if (error instanceof UploadRejectedError) return NextResponse.json({ error: error.message }, { status: 400 });
     console.error("Erreur lors de la demande de décaissement :", error);
     return NextResponse.json({ error: "Erreur interne du serveur" }, { status: 500 });
   }

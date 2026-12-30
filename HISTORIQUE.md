@@ -21,6 +21,45 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-30 — Décaissements, étape 3 bis : campagne, prestataire, plus de blocage
+
+**Demande / Contexte**
+Ajout au plan `docs/plan-decaissements-budget.md` : un hors budget peut être fait pour une campagne
+(sans budget) ou pour payer un prestataire, avec ou sans bon de commande. Plus aucun blocage des
+demandes : seulement des avertissements ⚠ (« sans facture, ce montant pourra être retenu sur la
+rémunération »). Corrige aussi deux trous de l'étape 3 : un bon pouvait être payé deux fois, et un
+budget à plusieurs proformas faisait échouer le paiement.
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20270101120000_decaissements_campagne_prestataire` : sur un
+  décaissement, proforma (campagne), prestataire, bon et nature (avance / solde), facture du
+  prestataire, « facture attendue », dates de relance ; nouvelle table `PieceDecaissement` (devis).
+- `lib/decaissements/serveur.ts` : contrôle du prestataire (un « Fournisseur » passe par un bon ; sans
+  bon, devis obligatoire), campagne qui a un budget refusée, choix de la proforma quand le budget en a
+  plusieurs, paiement relié au bon ou à la facture, `joindreFacturePrestataire` (crée la facture payée
+  du prestataire, refuse plus que le payé, renvoie l'écart), plus de blocage.
+- `lib/commandeFournisseurSuivi.ts` : `reserveParDecaissements` — le reste d'un bon ou d'une facture
+  déduit les demandes en cours.
+- `app/api/decaissements` : demande en multipart (devis joints), retards du demandeur (⚠) ;
+  `[id]` action « joindre la facture » ; nouvelles routes `options` (proformas, campagnes,
+  prestataires, bons, factures) et `factures-attendues`.
+- Écrans : `DemandeDecaissementDialog.tsx` refait (« C'est pour quoi ? », « On paie qui ? »),
+  `ChoixAvecRecherche.tsx`, fenêtre « Joindre la facture », avertissements ⚠ sur la page
+  Décaissements, carte « Factures attendues » sur la fiche prestataire.
+- `tests/decaissements.test.ts` : plus de blocage, campagne, prestataire, facture du prestataire.
+
+**Erreurs rencontrées & solutions**
+- Bannière de mise à jour de Prisma écrite dans le fichier de migration → retirée.
+
+**À tester / points d'attention**
+- Hors budget pour une campagne sans budget, puis pour une campagne qui a un budget (doit renvoyer au
+  budget).
+- Prestataire sans bon : devis joint → paiement → « Joindre la facture » depuis la fiche du
+  prestataire.
+- Avance puis solde sur un bon ; deux demandes sur le même bon ne doivent pas dépasser son reste.
+- Les relances (24 h / 72 h, facture tous les 3 jours ouvrés) arrivent à l'étape 4.
+
+---
 ## 2026-12-30 — Décaissements, étape 3 : traitement (valider, orienter, payer, preuves)
 
 **Demande / Contexte**

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useRouter } from 'next-nprogress-bar';
 import { format } from 'date-fns';
-import { Check, Eye, HandCoins, Plus, Send, Upload, Wallet, X } from 'lucide-react';
+import { AlertTriangle, Check, Eye, FileText, HandCoins, Plus, Send, Upload, Wallet, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -14,7 +14,7 @@ import { useDroits } from '@/components/DroitsProvider';
 import { BadgeStatutDecaissement } from '@/components/decaissements/BadgeStatutDecaissement';
 import { DemandeDecaissementDialog, type CibleDecaissement } from '@/components/decaissements/DemandeDecaissementDialog';
 import { annulerDemandeDecaissement } from '@/components/decaissements/DecaissementsLigne';
-import { actionDecaissement, DetailDecaissementDialog, MotifDialog, OrienterDialog, PayerDialog, PreuveDialog } from '@/components/decaissements/ActionsDecaissement';
+import { actionDecaissement, DetailDecaissementDialog, FactureDialog, MotifDialog, OrienterDialog, PayerDialog, PreuveDialog } from '@/components/decaissements/ActionsDecaissement';
 import type { DecaissementEcran } from '@/components/decaissements/types';
 import { CATEGORIE_DEPENSE_LABELS, type CategorieDepenseValue } from '@/lib/budgetTypes';
 import { LIBELLES_ONGLET_DECAISSEMENT, ONGLETS_DECAISSEMENT, type OngletDecaissement } from '@/lib/decaissements/regles';
@@ -22,7 +22,7 @@ import { cn } from '@/lib/utils';
 
 const fcfa = (n: number) => `${new Intl.NumberFormat('fr-FR').format(n)} FCFA`;
 
-type Fenetre = { type: 'orienter' | 'refuser' | 'refuserPreuve' | 'payer' | 'preuve'; d: DecaissementEcran } | null;
+type Fenetre = { type: 'orienter' | 'refuser' | 'refuserPreuve' | 'payer' | 'preuve' | 'facture'; d: DecaissementEcran } | null;
 
 const LIBELLE_PREUVE: Record<string, { texte: string; classe: string }> = {
   ATTENDUE: { texte: 'Preuve attendue', classe: 'text-amber-700' },
@@ -46,6 +46,7 @@ function PageDecaissements() {
   const [decaissements, setDecaissements] = useState<DecaissementEcran[]>([]);
   const [onglets, setOnglets] = useState<{ cle: OngletDecaissement; nb: number | null }[]>([{ cle: 'mes', nb: null }]);
   const [departements, setDepartements] = useState<{ id: string; nom: string }[]>([]);
+  const [mesRetards, setMesRetards] = useState<{ nb: number; montant: number }>({ nb: 0, montant: 0 });
   const [chargement, setChargement] = useState(true);
   const [cible, setCible] = useState<CibleDecaissement | null>(null);
   const [fenetre, setFenetre] = useState<Fenetre>(null);
@@ -66,6 +67,7 @@ function PageDecaissements() {
       setDecaissements(data.decaissements ?? []);
       setOnglets(data.onglets ?? []);
       setDepartements(data.mesDepartements ?? []);
+      setMesRetards(data.mesRetards ?? { nb: 0, montant: 0 });
     } catch {
       setDecaissements([]);
       toast.error('Impossible de charger les décaissements.');
@@ -102,15 +104,20 @@ function PageDecaissements() {
             Pour une ligne de budget, ouvrez le budget et cliquez sur « Décaissement » sur la ligne.
           </p>
         </div>
-        <Button
-          onClick={() => setCible({ type: 'horsBudget', departements })}
-          disabled={departements.length === 0}
-          title={departements.length === 0 ? "Vous n'êtes rattaché à aucun département (Paramètres → Utilisateurs)" : undefined}
-        >
+        <Button onClick={() => setCible({ type: 'horsBudget', departements })} title="Campagne sans budget, ou dépense prévue dans aucun budget">
           <Plus className="mr-2 h-4 w-4" />
-          Demande hors budget
+          Demande sans budget
         </Button>
       </div>
+
+      {mesRetards.nb > 0 && (
+        <div className="mb-4 flex gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>
+            Vous avez <strong>{fcfa(mesRetards.montant)}</strong> payés sans preuve depuis plus de 72 h. Sans preuve, ce montant pourra être retenu sur votre rémunération de fin de mois. Joignez vos preuves dans « Mes demandes ».
+          </span>
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-2 mb-3" role="tablist" aria-label="Onglets des décaissements">
         {onglets.map((o) => (
@@ -159,16 +166,32 @@ function PageDecaissements() {
               ) : (
                 decaissements.map((d) => {
                   const a = new Set(d.actions ?? []);
-                  const preuve = d.statut === 'PAYEE' && d.etatPreuve ? LIBELLE_PREUVE[d.etatPreuve] : undefined;
+                  const etiquette = d.statut === 'PAYEE' && d.etatPreuve ? LIBELLE_PREUVE[d.etatPreuve] : undefined;
+                  // Paiement sur devis : c'est la facture du prestataire qui est attendue.
+                  const preuve = etiquette && d.factureAttendue ? { ...etiquette, texte: etiquette.texte.replace('Preuve', 'Facture du prestataire') } : etiquette;
                   return (
                     <TableRow key={d.id} className="align-top">
                       <TableCell className="pl-6 font-medium whitespace-nowrap">
                         <button type="button" className="hover:underline" onClick={() => setDetailId(d.id)} title="Voir le détail">{d.numero}</button>
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-sm">{format(new Date(d.createdAt), 'dd/MM/yyyy')}</TableCell>
-                      {voirDemandeur && <TableCell className="text-sm">{d.demandeParNom || d.demandeParEmail}</TableCell>}
+                      {voirDemandeur && (
+                        <TableCell className="text-sm">
+                          {d.demandeParNom || d.demandeParEmail}
+                          {d.demandeurEnRetard && (
+                            <span className="ml-1 inline-flex items-center text-amber-700" title="Preuves en retard (plus de 72 h)">
+                              <AlertTriangle className="h-3.5 w-3.5" />
+                            </span>
+                          )}
+                        </TableCell>
+                      )}
                       <TableCell className="text-sm">
-                        {d.horsBudget ? (
+                        {d.horsBudget && d.invoice ? (
+                          <>
+                            <span className="font-medium text-violet-800">Campagne sans budget</span>
+                            <div className="text-xs text-muted-foreground">{d.invoice.numero} — {d.invoice.nomCampagne || d.invoice.objet}</div>
+                          </>
+                        ) : d.horsBudget ? (
                           <>
                             <span className="font-medium text-amber-800">Hors budget</span>
                             <span className="text-muted-foreground"> · {d.departement?.nom ?? '—'}</span>
@@ -186,13 +209,17 @@ function PageDecaissements() {
                       <TableCell className="text-sm max-w-[260px]">
                         <div className="truncate" title={d.objet}>{d.objet}</div>
                         <div className="text-xs text-muted-foreground">Pour {d.beneficiaireNom}{d.beneficiaireTelephone ? ` · ${d.beneficiaireTelephone}` : ''}</div>
+                        {d.fournisseur && (
+                          <div className="text-xs text-muted-foreground">
+                            {d.commande ? `${d.natureCommande === 'SOLDE' ? 'Solde' : 'Avance'} du bon ${d.commande.numero}` : d.factureAttendue ? 'Sur devis' : d.factureFournisseur ? `Facture ${d.factureFournisseur.reference}` : ''}
+                          </div>
+                        )}
                         {d.statut === 'REFUSEE' && d.motifRefus && <div className="text-xs text-red-600">Refus : {d.motifRefus}</div>}
                         {d.statut === 'PAYEE' && d.motifPreuveRefusee && <div className="text-xs text-red-600">Preuve refusée : {d.motifPreuveRefusee}</div>}
                       </TableCell>
                       <TableCell className="text-right whitespace-nowrap">{fcfa(Number(d.montant))}</TableCell>
                       <TableCell className="text-sm">
                         <BadgeStatutDecaissement statut={d.statut} />
-                        {d.bloquee && !d.motifDeblocage && <div className="text-[11px] text-red-600 mt-1">Bloquée : preuve en retard</div>}
                         {(d.statut === 'A_PAYER' || d.statut === 'PAYEE' || d.statut === 'JUSTIFIEE') && d.cashRegister && (
                           <div className="text-[11px] text-muted-foreground mt-1">{d.moyenPaiement?.nom ?? d.modePaiement} · {d.cashRegister.name}</div>
                         )}
@@ -215,11 +242,15 @@ function PageDecaissements() {
                               <Wallet className="h-3.5 w-3.5" /> Payer
                             </Button>
                           )}
-                          {a.has('joindrePreuve') && d.statut === 'PAYEE' && (
+                          {a.has('joindrePreuve') && d.statut === 'PAYEE' && (d.factureAttendue && !d.factureFournisseur ? (
+                            <Button size="sm" variant="outline" className="gap-1" onClick={() => setFenetre({ type: 'facture', d })}>
+                              <FileText className="h-3.5 w-3.5" /> Joindre la facture
+                            </Button>
+                          ) : (
                             <Button size="sm" variant="outline" className="gap-1" onClick={() => setFenetre({ type: 'preuve', d })}>
                               <Upload className="h-3.5 w-3.5" /> Joindre la preuve
                             </Button>
-                          )}
+                          ))}
                           {a.has('refuserPreuve') && (
                             <>
                               <Button size="sm" variant="ghost" className="gap-1 h-7 px-2 text-xs" onClick={() => setDetailId(d.id)}>
@@ -267,6 +298,7 @@ function PageDecaissements() {
       <MotifDialog d={fenetre?.type === 'refuserPreuve' ? fenetre.d : null} action="refuserPreuve" onClose={fermer} onFait={() => void charger()} />
       <PayerDialog d={fenetre?.type === 'payer' ? fenetre.d : null} onClose={fermer} onFait={() => void charger()} />
       <PreuveDialog d={fenetre?.type === 'preuve' ? fenetre.d : null} onClose={fermer} onFait={() => void charger()} />
+      <FactureDialog d={fenetre?.type === 'facture' ? fenetre.d : null} onClose={fermer} onFait={() => void charger()} />
       <DetailDecaissementDialog id={detailId} onClose={() => setDetailId(null)} />
     </div>
   );

@@ -19,7 +19,8 @@ prestataires gardent leur fonctionnement actuel (voir « Plus tard »).
 - **Bouton « Dépenser » du comptable** : gardé comme raccourci (urgences). Il respecte les montants
   réservés et reste tracé.
 - **Tout décaissement passe par le comptable**, même sous 50 000 FCFA.
-- **Retour du reliquat** et **blocage après 72 h sans preuve** : oui, les deux.
+- **Retour du reliquat** : oui. **Blocage après 72 h sans preuve** : abandonné le 30/12/2026, remplacé
+  par un avertissement (voir l'ajout du 30/12/2026).
 - **Demande faite par le comptable** : il peut l'orienter lui-même ; la direction le peut aussi.
 - **Le comptable peut toujours payer**, sur n'importe quelle caisse.
 - **Décaissement hors budget** (ajout du 29/12/2026) : possible sur la plateforme, mais **validé** avant
@@ -30,6 +31,42 @@ prestataires gardent leur fonctionnement actuel (voir « Plus tard »).
   - **Demande hors budget du comptable** : il ne la valide pas lui-même ; un administrateur le fait.
 - **Qui valide et qui reçoit les e-mails** : à rendre réglable dans les paramètres, à la **mise à jour
   suivante** (pas dans ce plan).
+
+## Ajout du 30/12/2026 : campagne, prestataire, plus de blocage
+
+Décisions prises avec l'utilisateur. Règle d'or : **simple pour les utilisateurs**.
+
+- **Plus aucun blocage.** Une personne qui a des preuves (ou des factures de prestataire) en retard
+  peut toujours demander. À la place, un **avertissement ⚠** bien visible : « sans preuve, ce montant
+  pourra être retenu sur votre rémunération de fin de mois ». Le comptable voit aussi ⚠ à côté du
+  demandeur. (Remplace « blocage après 72 h » et le motif de déblocage.)
+- **Délais** : preuve ordinaire, rappel à 24 h puis retard à 72 h ouvrées ; **facture d'un
+  prestataire**, relance tous les **3 jours ouvrés** tant qu'elle manque.
+- **Campagne qui a un budget** : pas de hors budget. La fenêtre le dit et propose « Ouvrir le budget »
+  (dépassement ou nouvelle ligne).
+- **Campagne sans budget** : décaissement « pour une campagne » (on choisit la proforma) ; la dépense
+  compte dans la marge. Validé comme un hors budget (comptable ou administrateur). Département
+  facultatif. Toute personne qui a accès aux décaissements peut demander.
+- **Budget lié à plusieurs proformas** : on choisit la proforma à la demande (une seule : d'office).
+
+### Payer un prestataire
+
+Une seule fenêtre : « C'est pour quoi ? » (ligne de budget, campagne, hors budget) puis « On paie
+qui ? » (une personne, ou un prestataire). Pour un prestataire, l'application propose d'elle-même :
+
+| Le prestataire a… | Le décaissement | La preuve attendue |
+|---|---|---|
+| un **bon de commande** ouvert | avance ou solde du bon (contrôles du bon inchangés) | avance : reçu ; solde : déjà faite (facture du bon) |
+| une **facture en attente** | règle cette facture | déjà faite (la facture) |
+| ni bon ni facture | se fait sur le **devis joint** (ou sa proforma) | **la facture du prestataire** |
+
+- Un **fournisseur** (type « Fournisseur ») passe toujours par un bon de commande, comme aujourd'hui ;
+  le devis seul est pour les prestataires.
+- **Facture attendue** : visible sur la fiche du prestataire, avec « Joindre la facture ». Jointe une
+  seule fois (depuis le décaissement ou la fiche), elle compte comme preuve ET comme facture « payée »
+  du prestataire. Montant de la facture au plus égal au montant payé (moins : l'écart est un reliquat).
+- **Réservation** : un décaissement en cours sur un bon ou une facture réserve son montant (pas de
+  double paiement depuis un autre écran).
 
 ## Le parcours
 
@@ -161,8 +198,14 @@ Délais comptés en heures ouvrées (lundi → vendredi), comme la règle actuel
    référence), joindre ou refuser une preuve, détail d'une demande (historique, preuves). Onglets de la
    page Décaissements. « Qui peut payer sur cette caisse » : bouton sur chaque caisse du journal de
    caisse. Notifications « validé », « à payer », « refusé », « payé », « preuve refusée ».
-4. **Preuves, blocage et reliquat** : relances 24 h et 72 h (tâche planifiée), blocage et déblocage,
-   retour de reliquat, ajout au rapport du soir (une preuve refusée doit y compter comme manquante).
+3 bis. **Campagne et prestataires** — fait (migration `20270101120000`) : ajout du 30/12/2026
+   ci-dessus. Hors budget lié à une campagne sans budget (refusé si elle a un budget, avec le lien vers
+   le budget) ; prestataire avec bon (avance ou solde), sur sa facture, ou sans bon sur devis joint ;
+   facture attendue sur la fiche du prestataire ; montants des bons et factures réservés par les
+   demandes en cours ; plus aucun blocage, seulement des avertissements ⚠.
+4. **Preuves et reliquat** : relances (24 h, 72 h ; facture de prestataire tous les 3 jours ouvrés,
+   tâche planifiée), retour de reliquat, ajout au rapport du soir (une preuve refusée y compte comme
+   manquante).
 5. **Formulaire de budget** : retrait du moyen de paiement des lignes (formulaire, budget collectif,
    demande d'ajout de ligne) et des totaux par moyen.
 

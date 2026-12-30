@@ -11,9 +11,11 @@ import { nomNormalise, saveDemandeBudgetFiles, segmentNom, type SavedFile } from
 
 const TAILLE_MAX = 10 * 1024 * 1024;
 
-export async function enregistrerPreuvesDecaissement(
+export async function enregistrerFichiersDecaissement(
   d: { id: string; numero: string; demandeBudgetId: string | null; montant: unknown },
-  fichiers: File[]
+  fichiers: File[],
+  /** Preuve du paiement, ou devis / proforma du prestataire joint à la demande. */
+  kind: "PREUVE_PAIEMENT" | "DEVIS" = "PREUVE_PAIEMENT"
 ): Promise<SavedFile[]> {
   const utiles = fichiers.filter((f) => f && f.size > 0);
   if (utiles.length === 0) return [];
@@ -22,17 +24,20 @@ export async function enregistrerPreuvesDecaissement(
     assertAllowedUpload(f);
     if (f.size > TAILLE_MAX) throw new UploadRejectedError(`Le fichier "${f.name}" dépasse la taille maximale autorisée (10 Mo).`);
   }
-  const nommage = { date: new Date(), montant: Number(d.montant), kind: "PREUVE_PAIEMENT", precision: d.numero };
+  const nommage = { date: new Date(), montant: Number(d.montant), kind, precision: kind === "DEVIS" ? undefined : d.numero };
   if (d.demandeBudgetId) return saveDemandeBudgetFiles(d.demandeBudgetId, utiles, nommage);
 
   const dossier = path.join(process.cwd(), "public", "Upload", "Decaissements", d.id);
   await mkdir(dossier, { recursive: true });
   const enregistres: SavedFile[] = [];
   for (const [i, f] of utiles.entries()) {
-    const nom = nomNormalise(segmentNom(d.numero), { ...nommage, precision: undefined }, f.name, i);
+    const nom = nomNormalise(segmentNom(kind === "DEVIS" ? "Decaissement" : d.numero), { ...nommage, precision: undefined }, f.name, i);
     const fichier = `${Date.now()}-${nom}`;
     await writeFile(path.join(dossier, fichier), Buffer.from(await f.arrayBuffer()));
     enregistres.push({ url: `/Upload/Decaissements/${d.id}/${fichier}`, fileName: nom, fileType: f.type });
   }
   return enregistres;
 }
+
+/** Preuves du paiement (nom d'origine de la fonction). */
+export const enregistrerPreuvesDecaissement = (d: Parameters<typeof enregistrerFichiersDecaissement>[0], fichiers: File[]) => enregistrerFichiersDecaissement(d, fichiers);

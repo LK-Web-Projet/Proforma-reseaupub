@@ -38,6 +38,7 @@ import { useDroits } from "@/components/DroitsProvider";
 import { DROIT_MONTANTS_STATS } from "@/lib/permissions";
 import { PrestataireDepartementCard, type HistoriqueDepartementEntree } from "@/components/fournisseurs/PrestataireDepartementCard";
 import { FicheHistoriqueCard, type FicheHistoriqueEntree } from "@/components/fournisseurs/FicheHistoriqueCard";
+import { FacturesAttenduesPrestataire } from "@/components/decaissements/FacturesAttenduesPrestataire";
 
 interface StatutHistoriqueEntry {
   id: string;
@@ -239,6 +240,8 @@ export default function FournisseurDetailsPage() {
               </CardContent>
             </Card>
           </div>
+
+          <FacturesAttenduesPrestataire fournisseurId={id} onChange={fetchFournisseurDetails} />
 
           {facturesEnRetard.length > 0 && (
             <div className="mb-4 flex items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">

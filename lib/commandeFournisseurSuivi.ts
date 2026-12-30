@@ -6,6 +6,21 @@ import { exigeBonDeCommande } from "@/lib/typeFournisseur";
 
 type Db = Prisma.TransactionClient;
 
+/**
+ * Montant réservé sur un bon de commande ou une facture par les décaissements en cours (pas encore
+ * payés, docs/plan-decaissements-budget.md) : il n'est plus payable depuis un autre écran. Le
+ * décaissement en train d'être payé n'y est plus (il est passé « Payée » juste avant).
+ */
+export async function reserveParDecaissements(tx: Db, ou: { commandeId: string } | { factureFournisseurId: string }): Promise<number> {
+  const r = await tx.decaissementBudget.aggregate({
+    where: { ...ou, statut: { in: ["A_VALIDER", "DEMANDEE", "A_PAYER"] } },
+    _sum: { montant: true },
+  });
+  return Number(r?._sum?.montant ?? 0);
+}
+
+const mentionReserve = (reserve: number) => (reserve > BUDGET_EPSILON ? ` (${fmt(reserve)} réservés par des décaissements en cours)` : "");
+
 /** Erreur métier d'un paiement sur bon de commande → 400 avec le message tel quel. */
 export class PaiementCommandeError extends Error {}
 
@@ -153,8 +168,9 @@ export async function controlerPaiementCommande(
   }
 
   const reste = Number(commande.montantNet) - payeSurCommande(commande.imputations);
-  if (opts.montant > reste + BUDGET_EPSILON) {
-    throw new PaiementCommandeError(`Montant supérieur au reste du bon de commande ${commande.numero} : il reste ${fmt(reste)}.`);
+  const reserveBon = await reserveParDecaissements(tx, { commandeId: commande.id });
+  if (opts.montant > reste - reserveBon + BUDGET_EPSILON) {
+    throw new PaiementCommandeError(`Montant supérieur au reste du bon de commande ${commande.numero} : il reste ${fmt(Math.max(reste - reserveBon, 0))}${mentionReserve(reserveBon)}.`);
   }
 
   // Bon réparti sur plusieurs lignes de budget : la dépense d'une ligne ne paie que les parts de cette
@@ -760,8 +776,9 @@ export async function controlerPaiementFacture(
     throw new PaiementCommandeError(`La facture ${facture.reference} est rattachée à une autre ligne de budget.`);
   }
   const reste = Number(facture.montant) - facture.depenses.reduce((s, d) => s + Number(d.montant), 0);
-  if (opts.montant > reste + BUDGET_EPSILON) {
-    throw new PaiementCommandeError(`Montant supérieur à ce qui reste à régler sur la facture ${facture.reference} : ${fmt(reste)}.`);
+  const reserveFacture = await reserveParDecaissements(tx, { factureFournisseurId: facture.id });
+  if (opts.montant > reste - reserveFacture + BUDGET_EPSILON) {
+    throw new PaiementCommandeError(`Montant supérieur à ce qui reste à régler sur la facture ${facture.reference} : ${fmt(Math.max(reste - reserveFacture, 0))}${mentionReserve(reserveFacture)}.`);
   }
   return { facture, reste };
 }
@@ -792,6 +809,9 @@ export async function controlerPaiementFactureSansBudget(tx: Db, opts: { facture
     throw new PaiementCommandeError(`La facture ${facture.reference} est rattachée à une ligne de budget : elle se paie sur cette ligne.`);
   }
   const reste = Number(facture.montant) - facture.depenses.reduce((s, d) => s + Number(d.montant), 0);
+  if ((await reserveParDecaissements(tx, { factureFournisseurId: facture.id })) > BUDGET_EPSILON) {
+    throw new PaiementCommandeError(`Un décaissement en cours règle déjà la facture ${facture.reference}.`);
+  }
   if (Math.abs(opts.montant - reste) > BUDGET_EPSILON) {
     throw new PaiementCommandeError(`Sans budget, la facture ${facture.reference} se règle en une fois : ${fmt(reste)}.`);
   }

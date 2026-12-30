@@ -12,6 +12,7 @@ import { SELECT_DECAISSEMENT } from "@/lib/decaissements/select";
 import {
   annulerDecaissement,
   DecaissementError,
+  joindreFacturePrestataire,
   joindrePreuveDecaissement,
   orienterDecaissement,
   payerDecaissement,
@@ -84,7 +85,6 @@ const schemaJson = z.discriminatedUnion("action", [
     modePaiement: z.string().min(1, "Choisissez le moyen de paiement."),
     cashRegisterId: z.coerce.number().int().positive("Choisissez la caisse."),
     note: z.string().max(500).optional().nullable(),
-    motifDeblocage: z.string().max(500).optional().nullable(),
   }),
   z.object({ action: z.literal("refuser"), motif: z.string().max(1000) }),
   z.object({ action: z.literal("refuserPreuve"), motif: z.string().max(1000) }),
@@ -128,7 +128,7 @@ export async function POST(request: NextRequest, { params }: Params) {
     if ((request.headers.get("content-type") ?? "").includes("multipart/form-data")) {
       const form = await request.formData();
       const action = String(form.get("action") ?? "");
-      if (action !== "payer" && action !== "joindrePreuve") return NextResponse.json({ error: "Action inconnue." }, { status: 400 });
+      if (action !== "payer" && action !== "joindrePreuve" && action !== "joindreFacture") return NextResponse.json({ error: "Action inconnue." }, { status: 400 });
       const d = await prisma.decaissementBudget.findUnique({
         where: { id },
         select: { id: true, numero: true, demandeBudgetId: true, montant: true, statut: true, demandeParEmail: true, payeParEmail: true, cashRegisterId: true },
@@ -136,6 +136,7 @@ export async function POST(request: NextRequest, { params }: Params) {
       if (!d) return NextResponse.json({ error: "Décaissement introuvable." }, { status: 404 });
       // Droits vérifiés avant d'écrire les fichiers (la transaction les revérifie).
       const refus = action === "payer" ? refusEtape(d.statut, "payer") ?? refusPaiement(compte, d) : refusEtape(d.statut, "joindrePreuve") ?? refusPreuve(compte, d);
+      // Fichiers du devis : pas une preuve. Facture : ce sont les fichiers de la facture (preuve).
       if (refus) return NextResponse.json({ error: refus }, { status: 403 });
       const fichiers = await enregistrerPreuvesDecaissement(d, form.getAll("fichiers") as File[]);
 
@@ -143,6 +144,20 @@ export async function POST(request: NextRequest, { params }: Params) {
         const reference = String(form.get("reference") ?? "");
         await prisma.$transaction((tx) => payerDecaissement(tx, compte, id, { reference, justificatifs: fichiers }), opts);
         await apres(id, d.numero, (x) => notifierDecaissementPaye(x, acteur));
+      } else if (action === "joindreFacture") {
+        // Facture du prestataire (paiement sur devis) : un fichier, avec son numéro, sa date et son montant.
+        if (fichiers.length === 0) return NextResponse.json({ error: "Joignez le fichier de la facture." }, { status: 400 });
+        const r = await prisma.$transaction(
+          (tx) =>
+            joindreFacturePrestataire(tx, compte, id, {
+              reference: String(form.get("reference") ?? ""),
+              date: new Date(String(form.get("date") ?? "")),
+              montant: Number(form.get("montant") ?? 0),
+              fichier: fichiers[0],
+            }),
+          opts
+        );
+        return NextResponse.json({ ok: true, ecart: r.ecart });
       } else {
         await prisma.$transaction((tx) => joindrePreuveDecaissement(tx, compte, id, fichiers), opts);
       }
@@ -163,7 +178,10 @@ export async function POST(request: NextRequest, { params }: Params) {
         break;
       }
       case "orienter": {
-        const { decaissement: d, valideEnMemeTemps } = await prisma.$transaction((tx) => orienterDecaissement(tx, compte, id, data), opts);
+        const { decaissement: d, valideEnMemeTemps } = await prisma.$transaction(
+          (tx) => orienterDecaissement(tx, compte, id, { modePaiement: data.modePaiement, cashRegisterId: data.cashRegisterId, note: data.note }),
+          opts
+        );
         await apres(id, d.numero, async (x) => {
           await notifierDecaissementAPayer(x, acteur);
           if (valideEnMemeTemps) await notifierDecaissementValide(x, acteur, true);

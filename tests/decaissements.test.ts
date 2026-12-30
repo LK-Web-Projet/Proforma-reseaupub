@@ -35,6 +35,7 @@ import {
   validerDecaissement,
   type CompteServeurDecaissement,
   refuserPreuveDecaissement,
+  joindreFacturePrestataire,
 } from "@/lib/decaissements/serveur";
 import { filtreOnglet } from "@/lib/decaissements/vues";
 
@@ -205,10 +206,19 @@ describe("Décaissements : qui peut faire quoi", () => {
 
 const agent: CompteServeurDecaissement = { ...compte({ departementIds: ["info"] }), userId: "u-agent", nom: "Agent" };
 
-function fausseBaseDemande(s: { consomme?: number; reserve?: number; paiementsDuDemandeur?: { statut: "PAYEE"; payeAt: Date }[] } = {}) {
+function fausseBaseDemande(
+  s: {
+    consomme?: number;
+    reserve?: number;
+    paiementsDuDemandeur?: { statut: "PAYEE"; payeAt: Date }[];
+    budgetsDeLaCampagne?: { numero: string }[];
+    fournisseur?: { id: string; entreprise: string; typeFournisseur: string | null; actif: boolean };
+  } = {}
+) {
   const crees: Record<string, unknown>[] = [];
   const journal: Record<string, unknown>[] = [];
   const historique: Record<string, unknown>[] = [];
+  const pieces: unknown[] = [];
   const ligne = {
     id: "ligne-1",
     designation: "Abonnement Claude",
@@ -234,8 +244,12 @@ function fausseBaseDemande(s: { consomme?: number; reserve?: number; paiementsDu
     budgetHistorique: { create: async (q: { data: Record<string, unknown> }) => (journal.push(q.data), q.data) },
     historiqueDecaissement: { create: async (q: { data: Record<string, unknown> }) => (historique.push(q.data), q.data) },
     departement: { findUnique: async (q: { where: { id: string } }) => (q.where.id === "ferme" ? { nom: "Fermé", actif: false } : { nom: "Informatique", actif: true }) },
+    invoice: { findUnique: async () => ({ numero: "PRO-2026-0010" }) },
+    demandeBudget: { findMany: async () => s.budgetsDeLaCampagne ?? [] },
+    fournisseur: { findUnique: async () => s.fournisseur ?? null },
+    pieceDecaissement: { createMany: async (q: { data: unknown[] }) => (pieces.push(...q.data), { count: q.data.length }) },
   };
-  return { tx: tx as unknown as Prisma.TransactionClient, crees, journal, historique };
+  return { tx: tx as unknown as Prisma.TransactionClient, crees, journal, historique, pieces };
 }
 
 const refusDecaissement = (motif: RegExp) => (err: unknown) => {
@@ -253,7 +267,6 @@ describe("Décaissements : demande (serveur)", () => {
     const b = fausseBaseDemande({ consomme: 20_000 });
     const d = await demanderDecaissement(b.tx, agent, entree(80_000), maintenant);
     assert.equal(d.numero, "DEC-2026-0005");
-    assert.equal(b.crees[0].bloquee, false);
     assert.equal(b.crees[0].demandeParEmail, "agent@exemple.bj");
     assert.equal(b.journal[0].action, "DECAISSEMENT_DEMANDE");
     assert.equal(b.historique[0].action, "DECAISSEMENT_DEMANDE", "historique du décaissement aussi");
@@ -270,10 +283,11 @@ describe("Décaissements : demande (serveur)", () => {
     await assert.rejects(demanderDecaissement(b.tx, { ...agent, departementIds: ["rh"] }, entree(1_000), maintenant), refusDecaissement(/membres du département/));
   });
 
-  it("demandeur en retard de preuves : demande enregistrée mais bloquée", async () => {
+  it("demandeur en retard de preuves : jamais bloqué (seulement averti à l'écran)", async () => {
     const b = fausseBaseDemande({ paiementsDuDemandeur: [{ statut: "PAYEE", payeAt: new Date("2026-12-07T09:00:00Z") }] });
     await demanderDecaissement(b.tx, agent, entree(1_000), maintenant);
-    assert.equal(b.crees[0].bloquee, true);
+    assert.equal(b.crees[0].bloquee, undefined);
+    assert.equal(b.crees[0].statut, undefined, "étape par défaut : Demandée");
   });
 });
 
@@ -473,5 +487,98 @@ describe("Décaissements : preuve refusée (serveur)", () => {
   it("réservé au comptable et à la direction, avec un motif", async () => {
     await assert.rejects(refuserPreuveDecaissement(base().tx, { ...agent }, "dec-3", "Reçu illisible"), refusDecaissement(/Réservé/));
     await assert.rejects(refuserPreuveDecaissement(base().tx, comptableS, "dec-3", " "), refusDecaissement(/motif|pourquoi/));
+  });
+});
+
+describe("Décaissements : campagne et prestataire (serveur)", () => {
+  const maintenant = new Date("2026-12-30T09:00:00Z");
+  const base = {
+    categorie: "PRESTATION" as const,
+    raisonHorsBudget: "Campagne sans budget prévu",
+    montant: 60_000,
+    objet: "Animation du stand",
+    beneficiaireNom: "Studio X",
+  };
+  const presta = { id: "f-1", entreprise: "Studio X", typeFournisseur: "Prestataire externe", actif: true };
+
+  it("campagne sans budget : pas de département exigé, proforma gardée", async () => {
+    const b = fausseBaseDemande();
+    await demanderDecaissementHorsBudget(b.tx, { ...agent, departementIds: [] }, { ...base, invoiceId: "pro-1" }, maintenant);
+    assert.equal(b.crees[0].invoiceId, "pro-1");
+    assert.equal(b.crees[0].departementId, null);
+    assert.equal(b.crees[0].statut, "A_VALIDER");
+  });
+
+  it("campagne qui a un budget : refusée, avec le budget à ouvrir", async () => {
+    const b = fausseBaseDemande({ budgetsDeLaCampagne: [{ numero: "DB-2026-0042" }] });
+    await assert.rejects(demanderDecaissementHorsBudget(b.tx, agent, { ...base, invoiceId: "pro-1" }, maintenant), refusDecaissement(/DB-2026-0042.*dépassement ou une nouvelle ligne/));
+  });
+
+  it("prestataire sans bon : sur devis joint, sa facture est attendue", async () => {
+    const b = fausseBaseDemande({ fournisseur: presta });
+    const devis = [{ url: "/Upload/x.pdf", fileName: "devis.pdf", fileType: "application/pdf" }];
+    await demanderDecaissementHorsBudget(b.tx, agent, { ...base, departementId: "info", prestataire: { fournisseurId: "f-1" }, devis }, maintenant);
+    assert.equal(b.crees[0].factureAttendue, true);
+    assert.equal(b.crees[0].fournisseurId, "f-1");
+    assert.equal(b.pieces.length, 1);
+  });
+
+  it("prestataire sans bon ni devis : refusé ; un fournisseur passe par un bon", async () => {
+    await assert.rejects(
+      demanderDecaissementHorsBudget(fausseBaseDemande({ fournisseur: presta }).tx, agent, { ...base, departementId: "info", prestataire: { fournisseurId: "f-1" } }, maintenant),
+      refusDecaissement(/Joignez le devis/)
+    );
+    const fournisseur = { ...presta, typeFournisseur: "Fournisseur" };
+    await assert.rejects(
+      demanderDecaissementHorsBudget(fausseBaseDemande({ fournisseur }).tx, agent, { ...base, departementId: "info", prestataire: { fournisseurId: "f-1" }, devis: [{ url: "u", fileName: "d.pdf", fileType: "application/pdf" }] }, maintenant),
+      refusDecaissement(/passe par un bon de commande/)
+    );
+  });
+});
+
+describe("Décaissements : facture du prestataire (serveur)", () => {
+  const paye = {
+    id: "dec-9",
+    numero: "DEC-2026-0009",
+    demandeBudgetId: null,
+    ligneId: null,
+    horsBudget: true,
+    montant: 60_000,
+    statut: "PAYEE",
+    demandeParEmail: "agent@exemple.bj",
+    payeParEmail: "caisse@exemple.bj",
+    fournisseurId: "f-1",
+    factureAttendue: true,
+    factureFournisseurId: null,
+    budgetDepenseId: null,
+    cashJournalEntryId: 77,
+    ligne: null,
+    departement: { nom: "Informatique" },
+  };
+  const base = (doublon = false) => {
+    const factures: Record<string, unknown>[] = [];
+    const pieces: Record<string, unknown>[] = [];
+    const tx = {
+      decaissementBudget: { findUnique: async () => paye, updateMany: async () => ({ count: 1 }), update: async () => ({}) },
+      factureFournisseur: { findFirst: async () => (doublon ? { id: "x" } : null), create: async (q: { data: Record<string, unknown> }) => (factures.push(q.data), { id: "fac-1", ...q.data }) },
+      cashJournalAttachment: { create: async (q: { data: Record<string, unknown> }) => (pieces.push(q.data), q.data) },
+      historiqueDecaissement: { create: async () => ({}) },
+    } as unknown as Prisma.TransactionClient;
+    return { tx, factures, pieces };
+  };
+  const fichier = { url: "/Upload/f.pdf", fileName: "facture.pdf", fileType: "application/pdf" };
+
+  it("devient une facture payée du prestataire, réglée par l'écriture de caisse, et la preuve", async () => {
+    const b = base();
+    const r = await joindreFacturePrestataire(b.tx, agent, "dec-9", { reference: "F-12", date: new Date("2026-12-29"), montant: 55_000, fichier });
+    assert.equal(b.factures[0].status, "PAYEE");
+    assert.equal(b.factures[0].paiementCaisseId, 77);
+    assert.equal(b.pieces.length, 1);
+    assert.equal(r.ecart, 5_000, "écart à rendre (reliquat)");
+  });
+
+  it("refuse une facture plus chère que le paiement, ou déjà enregistrée", async () => {
+    await assert.rejects(joindreFacturePrestataire(base().tx, agent, "dec-9", { reference: "F-12", date: new Date(), montant: 61_000, fichier }), refusDecaissement(/dépasse le montant payé/));
+    await assert.rejects(joindreFacturePrestataire(base(true).tx, agent, "dec-9", { reference: "F-12", date: new Date(), montant: 60_000, fichier }), refusDecaissement(/déjà une facture/));
   });
 });

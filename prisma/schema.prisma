@@ -549,6 +549,7 @@ model Invoice {
   documents                  DocumentProforma[]
   historique                 InvoiceHistorique[]
   activites                  ActiviteCommerciale[]
+  decaissements              DecaissementBudget[]
 }
 
 // Anciennes tables des pièces de la proforma (une seule pièce par sorte) : reprises dans
@@ -951,6 +952,7 @@ model Fournisseur {
   departementHistorique FournisseurDepartementHistorique[]
   // Chaque modification de la fiche (saisie, ou mise à jour d'après une facture normalisée lue).
   ficheHistorique       FournisseurFicheHistorique[]
+  decaissements         DecaissementBudget[]
 
   @@index([departementId])
 }
@@ -1094,6 +1096,7 @@ model FactureFournisseur {
   aibPayeEnLigne          Decimal?                             @db.Decimal(14, 2)
 
   // Deux prestataires peuvent avoir le même numéro de facture ; le même prestataire, non.
+  decaissements           DecaissementBudget[]
   @@unique([fournisseurId, reference])
   @@index([reference])
 }
@@ -1174,6 +1177,7 @@ model CommandeFournisseur {
   factures       FactureFournisseur[]
   depenses       BudgetDepense[]
   imputations    ImputationCommande[]
+  decaissements  DecaissementBudget[]
 }
 
 // Pièces de la « liasse » d'un bon de commande (procédure, section 4) : BC signé par la DG,
@@ -1727,11 +1731,49 @@ model DecaissementBudget {
   cashJournalEntry   CashJournal?             @relation("DecaissementEcriture", fields: [cashJournalEntryId], references: [id])
   historique         HistoriqueDecaissement[]
 
+  // Campagne et prestataire (ajout du 30/12/2026, docs/plan-decaissements-budget.md) : proforma imputée
+  // (campagne sans budget, ou budget lié à plusieurs proformas), prestataire payé, avec son bon de
+  // commande (avance ou solde) ou sa facture en attente ; sinon paiement sur devis (pièces jointes) et
+  // facture du prestataire attendue après paiement.
+  invoiceId            String?
+  invoice              Invoice?             @relation(fields: [invoiceId], references: [id])
+  fournisseurId        String?
+  fournisseur          Fournisseur?         @relation(fields: [fournisseurId], references: [id])
+  commandeId           String?
+  commande             CommandeFournisseur? @relation(fields: [commandeId], references: [id])
+  natureCommande       NatureDepense?
+  factureFournisseurId String?
+  factureFournisseur   FactureFournisseur?  @relation(fields: [factureFournisseurId], references: [id])
+  factureAttendue      Boolean              @default(false)
+  pieces               PieceDecaissement[]
+  // Relances déjà envoyées (preuve : rappel 24 h, retard 72 h ; facture de prestataire : tous les 3 jours ouvrés).
+  rappelPreuveAt       DateTime?
+  alertePreuveAt       DateTime?
+  relanceFactureAt     DateTime?
+
   @@index([statut])
   @@index([ligneId, statut])
   @@index([demandeParEmail, statut])
   @@index([cashRegisterId, statut])
   @@index([demandeBudgetId])
+  @@index([fournisseurId, statut])
+  @@index([commandeId])
+  @@index([factureFournisseurId])
+  @@index([invoiceId])
+}
+
+// Pièces jointes à la demande de décaissement (devis ou proforma du prestataire).
+model PieceDecaissement {
+  id             String             @id @default(uuid())
+  decaissementId String
+  url            String
+  fileName       String
+  fileType       String?
+  ajouteParEmail String
+  createdAt      DateTime           @default(now())
+  decaissement   DecaissementBudget @relation(fields: [decaissementId], references: [id], onDelete: Cascade)
+
+  @@index([decaissementId])
 }
 
 // Historique d'un décaissement : une ligne par étape (qui, quand, quoi). Jamais modifié. Les décaissements
