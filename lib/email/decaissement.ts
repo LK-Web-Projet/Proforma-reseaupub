@@ -7,6 +7,7 @@ import { escapeHtml } from "./sendEmail";
 import { notifier, texteBrut } from "@/lib/notifications/notifier";
 import type { EvenementNotification } from "@/lib/notifications/evenements";
 import { getBudgetRecipients } from "@/lib/budgetDestinataires";
+import { PAYEUR_POSSIBLE } from "@/lib/decaissements/payeurs";
 
 function getAppUrl() {
   return process.env.NEXT_PUBLIC_APP_URL || "https://proforma.reseaupub.com";
@@ -148,10 +149,10 @@ export async function chargerDecaissementPourEmail(id: string) {
 }
 type DecaissementCharge = Awaited<ReturnType<typeof chargerDecaissementPourEmail>>;
 
-/** Personnes (actives) autorisées à payer sur la caisse (Finance → Caisses). */
+/** Personnes autorisées à payer sur la caisse (Finance → Caisses), actives et avec le droit d'écrire au journal. */
 async function payeursDeLaCaisse(cashRegisterId: number | null): Promise<string[]> {
   if (cashRegisterId === null) return [];
-  const liens = await prisma.caissePayeur.findMany({ where: { cashRegisterId, user: { active: true } }, select: { user: { select: { email: true } } } });
+  const liens = await prisma.caissePayeur.findMany({ where: { cashRegisterId, user: PAYEUR_POSSIBLE }, select: { user: { select: { email: true } } } });
   return liens.map((l) => l.user.email);
 }
 

@@ -36,6 +36,7 @@ import {
   type CompteServeurDecaissement,
   refuserPreuveDecaissement,
   joindreFacturePrestataire,
+  caissesPayeesDuCompte,
 } from "@/lib/decaissements/serveur";
 import { filtreOnglet } from "@/lib/decaissements/vues";
 
@@ -580,5 +581,18 @@ describe("Décaissements : facture du prestataire (serveur)", () => {
   it("refuse une facture plus chère que le paiement, ou déjà enregistrée", async () => {
     await assert.rejects(joindreFacturePrestataire(base().tx, agent, "dec-9", { reference: "F-12", date: new Date(), montant: 61_000, fichier }), refusDecaissement(/dépasse le montant payé/));
     await assert.rejects(joindreFacturePrestataire(base(true).tx, agent, "dec-9", { reference: "F-12", date: new Date(), montant: 60_000, fichier }), refusDecaissement(/déjà une facture/));
+  });
+});
+
+describe("Décaissements : qui paie sur une caisse (serveur)", () => {
+  it("la liste de la caisse ne compte que pour un compte actif qui a le droit d'écrire au journal", async () => {
+    let filtre: unknown;
+    const db = {
+      caissePayeur: {
+        findMany: async (q: { where: unknown }) => ((filtre = q.where), [{ cashRegisterId: 2 }]),
+      },
+    } as unknown as Prisma.TransactionClient;
+    assert.deepEqual(await caissesPayeesDuCompte(db, "u-1"), [2]);
+    assert.deepEqual(filtre, { userId: "u-1", user: { active: true, role: { canSaisirCaisse: true } } });
   });
 });

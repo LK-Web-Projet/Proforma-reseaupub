@@ -21,6 +21,30 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-30 — Décaissements : payer sur une caisse exige le droit d'écrire au journal
+
+**Demande / Contexte**
+Seule une personne qui a accès en écriture à la caisse doit pouvoir payer un décaissement. Jusqu'ici,
+n'importe quel compte pouvait être ajouté dans « Qui peut payer sur cette caisse ». Décision : il faut
+figurer dans cette liste ET avoir le droit « Saisir au journal de caisse » ; le comptable (« Dépenser /
+payer ») paie toujours sur toutes les caisses.
+
+**Modifications apportées**
+- `lib/decaissements/payeurs.ts` : `PAYEUR_POSSIBLE` (compte actif dont le rôle a le droit
+  d'écrire au journal) ; `caissesPayeesDuCompte` (`serveur.ts`) ne compte que ces comptes.
+- `app/api/cash-registers/[id]/payeurs` : ne propose et n'accepte que ces comptes.
+- `lib/email/decaissement.ts` : « à payer » n'est envoyé qu'à ces comptes.
+- `components/caisse/PayeursCaisseDialog.tsx` : phrase d'explication.
+- `tests/decaissements.test.ts` : test du filtre.
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Un compte déjà dans une liste mais sans le droit : il ne voit plus « À payer » et disparaît de la
+  liste au prochain enregistrement.
+
+---
 ## 2026-12-30 — Décaissements, étape 3 bis : campagne, prestataire, plus de blocage
 
 **Demande / Contexte**

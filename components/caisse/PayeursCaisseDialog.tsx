@@ -80,7 +80,8 @@ export function PayeursCaisseDialog({ caisse, onClose }: { caisse: { id: number;
         <DialogHeader>
           <DialogTitle>Qui peut payer sur « {caisse?.name} »</DialogTitle>
           <DialogDescription>
-            Ces personnes voient et paient les décaissements envoyés à cette caisse. Le comptable peut toujours payer, sur toutes les caisses.
+            Ces personnes voient et paient les décaissements envoyés à cette caisse. Seuls les comptes qui ont le droit « Saisir au
+            journal de caisse » sont proposés. Le comptable peut toujours payer, sur toutes les caisses.
           </DialogDescription>
         </DialogHeader>
         <Input placeholder="Rechercher un nom, un rôle…" value={recherche} onChange={(e) => setRecherche(e.target.value)} />

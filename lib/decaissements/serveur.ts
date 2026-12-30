@@ -13,6 +13,7 @@ import { controlerPaiementCommande, controlerPaiementFacture, controlerPaiementF
 import { exigeBonDeCommande } from "@/lib/typeFournisseur";
 import { erreurMoyenEtCaisse } from "@/lib/moyensPaiementServeur";
 import type { SavedFile } from "@/lib/uploadDemandeBudget";
+import { PAYEUR_POSSIBLE } from "@/lib/decaissements/payeurs";
 import {
   ETAPE_ARRIVEE,
   etatPreuve,
@@ -52,9 +53,13 @@ export interface CompteServeurDecaissement extends CompteDecaissement {
 const fcfa = (n: number) => `${n.toLocaleString("fr-FR")} FCFA`;
 const texte = (v: string | null | undefined) => (v ?? "").trim();
 
-/** Caisses sur lesquelles un compte peut payer les décaissements (Finance → Caisses). */
+/**
+ * Caisses sur lesquelles un compte peut payer les décaissements : celles où il figure dans « Qui peut
+ * payer sur cette caisse », à condition que son rôle ait le droit « Saisir au journal de caisse ». Sans
+ * ce droit, la liste ne lui donne rien (le comptable, lui, paie sur toutes les caisses).
+ */
 export async function caissesPayeesDuCompte(db: Db, userId: string): Promise<number[]> {
-  const liens = await db.caissePayeur.findMany({ where: { userId }, select: { cashRegisterId: true } });
+  const liens = await db.caissePayeur.findMany({ where: { userId, user: PAYEUR_POSSIBLE }, select: { cashRegisterId: true } });
   return liens.map((l) => l.cashRegisterId);
 }
 

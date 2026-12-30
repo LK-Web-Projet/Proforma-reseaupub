@@ -115,7 +115,9 @@ et factures prestataires. Deux demandes en même temps ne peuvent donc pas dépa
   sont faits ensemble, et un second clic est refusé.
 - **Caisse suffisante** : paiement refusé si le solde de la caisse ne couvre pas le montant.
 - **Personnes autorisées par caisse** : Finance → Caisses → « Qui peut payer sur cette caisse ». Seules
-  ces personnes (et le comptable) voient et paient ce qui est envoyé à cette caisse.
+  ces personnes (et le comptable) voient et paient ce qui est envoyé à cette caisse. Il faut en plus que
+  leur rôle ait le droit « Saisir au journal de caisse » (décidé le 30/12/2026) : sans lui, la liste ne
+  les propose pas et ne leur donne rien. Le comptable paie sur toutes les caisses.
 - **Blocage après 72 h sans preuve** : une personne qui a un décaissement payé sans preuve depuis plus
   de 72 h ouvrées peut encore demander, mais sa demande est marquée **bloquée** : le comptable ne
   l'oriente qu'en la débloquant, avec un motif.
