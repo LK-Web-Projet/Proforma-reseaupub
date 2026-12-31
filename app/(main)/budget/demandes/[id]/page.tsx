@@ -31,7 +31,7 @@ import { DemandeBudgetAddDocumentsDialog } from '@/components/DemandeBudgetAddDo
 import { DemandeBudgetStatusBadge, DemandeBudgetStatus } from '@/components/DemandeBudgetStatusBadge';
 import { Badge } from '@/components/ui/badge';
 import { ATTACHMENT_TYPE_LABELS, ATTACHMENT_TYPE_COLORS } from '@/lib/demandeBudgetAttachmentTypes';
-import { TYPE_BUDGET_META, TypeBudgetValue, typeBudgetLabel, categorieLabel, cleCategorie, lignesParCategorie, totauxLignesBudget, totauxParModePaiement, typeValideParAdmin } from '@/lib/budgetTypes';
+import { TYPE_BUDGET_META, TypeBudgetValue, typeBudgetLabel, categorieLabel, cleCategorie, lignesParCategorie, totauxLignesBudget, typeValideParAdmin } from '@/lib/budgetTypes';
 import { useGarderPosition } from '@/lib/useGarderPosition';
 import { useMoyensPaiement } from '@/lib/useMoyensPaiement';
 import { echeanceJustificatif, etatJustificatif } from '@/lib/justificatifs';
@@ -132,7 +132,7 @@ interface DemandeBudgetDetail {
   departement: string | null;
   contexteMotivation: string;
   montantTotal: number;
-  modePaiement: string;
+  modePaiement: string | null;
   typeDepense: string;
   pourLeCompteDe: string | null;
   dateLimiteSouhaitee: string | null;
@@ -192,7 +192,7 @@ const formatMontant = (value: number) =>
 export default function DemandeBudgetDetailPage() {
   const { peut, utilisateur } = useDroits();
   // Noms des moyens de paiement (liste gérée : Finance → Moyens de paiement).
-  const { moyens, libelle: modePaiementLabel } = useMoyensPaiement();
+  const { libelle: modePaiementLabel } = useMoyensPaiement();
   const [demande, setDemande] = useState<DemandeBudgetDetail | null>(null);
   const [role, setRole] = useState<BudgetRole>(EMPTY_ROLE);
   const [loading, setLoading] = useState(true);
@@ -427,12 +427,10 @@ export default function DemandeBudgetDetailPage() {
             departement: l.departement?.nom ?? null,
             delai: l.dateLimite ? format(new Date(l.dateLimite), 'dd/MM/yyyy') : null,
             categorie: categorieLabel(l.categorie),
-            modePaiement: modePaiementLabel(l.modePaiement || demande.modePaiement),
             demande: Number(l.montant),
             accorde: l.statutValidation === 'ACCORDEE' ? Number(l.montantAccorde ?? l.montant) : null,
             retiree: l.statutValidation === 'RETIREE',
           })),
-          totauxParMode: totauxParModePaiement(demande.lignes, demande.modePaiement, moyens),
           totauxParDepartement: totauxParDepartement(demande.lignes).map((t) => ({ nom: t.nom, demande: t.demande, accorde: t.accorde })),
           preparePar: demande.type === 'CAMPAGNE' ? 'Chef de projet' : 'Demandeur',
         },
@@ -571,7 +569,6 @@ export default function DemandeBudgetDetailPage() {
   const etatJustif = (d: BudgetDepense) =>
     etatJustificatif({ createdAt: d.createdAt, annuleeAt: d.annuleeAt, nbJustificatifs: d.attachments.length, source: d.source, montant: d.montant }, maintenant);
   const nbJustificatifsEnRetard = demande.depenses.filter((d) => etatJustif(d) === 'EN_RETARD').length;
-  const totauxParMode = totauxParModePaiement(demande.lignes, demande.modePaiement, moyens);
 
   // Séparation des tâches : qui a validé le budget n'en enregistre pas les dépenses.
   const estValideur = sameEmail(role.email, demande.validatedByEmail);
@@ -607,7 +604,6 @@ export default function DemandeBudgetDetailPage() {
       statutLibelle: statutLigneLibelle(l),
       categorie: categorieLabel(l.categorie),
       departement: l.departement?.nom ?? SANS_DEPARTEMENT,
-      modePaiement: modePaiementLabel(l.modePaiement || demande.modePaiement),
       demande: l.demandeLigne,
       accorde: l.statutValidation === 'ACCORDEE' ? l.prevu : null,
       consomme: l.consomme,
@@ -1033,9 +1029,6 @@ export default function DemandeBudgetDetailPage() {
                       >
                         {l.departement?.nom ?? SANS_DEPARTEMENT}
                       </Badge>
-                      <Badge variant="outline" className="h-5 px-1.5 text-[10px] font-normal text-muted-foreground" title="Moyen de paiement prévu">
-                        {modePaiementLabel(l.modePaiement || demande.modePaiement)}
-                      </Badge>
                       {l.dateLimite && (() => {
                         const etat = etatDelaiLigne(l, budgetActifPourDelais, maintenant);
                         return etat ? (
@@ -1155,7 +1148,7 @@ export default function DemandeBudgetDetailPage() {
                         )}
                         {l.droits.corriger && (
                           <>
-                            <Button size="sm" className="gap-1 bg-amber-600 hover:bg-amber-700" onClick={() => setCorrectionLigne({ id: l.id, designation: l.designation, categorie: l.categorie, modePaiement: l.modePaiement || demande.modePaiement, montant: l.demandeLigne, detail: l.detail, dateLimite: l.dateLimite, departementId: l.departementId, motifDecision: l.motifDecision, mode: 'MODIFIER' })}>
+                            <Button size="sm" className="gap-1 bg-amber-600 hover:bg-amber-700" onClick={() => setCorrectionLigne({ id: l.id, designation: l.designation, categorie: l.categorie, montant: l.demandeLigne, detail: l.detail, dateLimite: l.dateLimite, departementId: l.departementId, motifDecision: l.motifDecision, mode: 'MODIFIER' })}>
                               <Pencil className="h-3.5 w-3.5" /> Modifier la ligne
                             </Button>
                             <Button size="sm" variant="ghost" className="gap-1 h-7 px-2 text-xs text-red-600" onClick={() => setCorrectionLigne({ id: l.id, designation: l.designation, categorie: l.categorie, montant: l.demandeLigne, motifDecision: l.motifDecision, mode: 'RETIRER' })}>
@@ -1243,26 +1236,6 @@ export default function DemandeBudgetDetailPage() {
             />
           </div>
           <div className="flex flex-col lg:flex-row lg:items-end justify-end gap-4 p-4 pr-6">
-            {totauxParMode.length > 0 && (
-              <div className="text-sm min-w-[260px]">
-                <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Prévu par moyen de paiement</p>
-                <table className="w-full">
-                  <tbody>
-                    {totauxParMode.map((t) => (
-                      <tr key={t.mode}>
-                        <td className="pr-4 py-0.5">{t.label}</td>
-                        <td className="text-right py-0.5 whitespace-nowrap">{formatMontant(t.demande)}</td>
-                        {nbLignesAccordees > 0 && (
-                          <td className="text-right py-0.5 pl-3 whitespace-nowrap text-muted-foreground" title="Accordé">
-                            {formatMontant(t.accorde)}
-                          </td>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
             <div className="bg-indigo-700 text-white rounded-lg px-6 py-3 text-right min-w-[220px]">
               <p className="text-indigo-100 text-xs uppercase tracking-wider mb-1">Total</p>
               <p className="text-2xl font-bold">{formatMontant(Number(demande.montantTotal))}</p>
@@ -1521,7 +1494,7 @@ export default function DemandeBudgetDetailPage() {
         demandeId={id}
         ligne={depenseLigne}
         proformas={proformasOptions}
-        defaultModePaiement={demande.modePaiement}
+        defaultModePaiement={demande.modePaiement ?? 'ESPECES'}
         plafondPetiteDepense={plafondPetiteDepense}
         typeBudget={demande.type}
         onClose={() => setDepenseLigne(null)}

@@ -54,7 +54,6 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
       periodeMois,
       departement: source.departement,
       contexteMotivation: source.contexteMotivation,
-      modePaiement: source.modePaiement,
       typeDepense: source.typeDepense,
       pourLeCompteDe: source.pourLeCompteDe,
       bonCommandeId: null,
@@ -69,7 +68,6 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
           designation: l.designation,
           montant: accorde,
           categorie: l.categorie,
-          modePaiement: l.modePaiement ?? source.modePaiement,
           detail: l.detail,
           // Département repris s'il est toujours actif (sinon à choisir à nouveau).
           departementId: l.departement?.actif ? l.departement.id : null,

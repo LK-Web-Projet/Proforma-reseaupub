@@ -4,8 +4,6 @@ import { PREFIXES_DISCUSSION } from "@/lib/budgetDiscussionPrefixes";
 import { annulerScansSignes, logBudget, refuserDemandesLignesEnAttente } from "@/lib/budgetSuivi";
 import { moisMensuelAccepte, toDateJour, toPeriodeMois } from "@/lib/budgetSchema";
 import { erreurDepartementsLignes } from "@/lib/departementsServeur";
-import { codeMoyenSchema } from "@/lib/moyensPaiement";
-import { erreurMoyensPaiement } from "@/lib/moyensPaiementServeur";
 import { journaliserProforma } from "@/lib/proformaHistoriqueServeur";
 import { estResponsable, estSaLigne, refusSaisieDepartement, saisieOuverte, type CompteBudget } from "@/lib/budgetPortee";
 import { CategorieDepense } from "@prisma/client";
@@ -171,10 +169,6 @@ export async function ouvrirBudgetCollectif(db: Db, c: CompteCollectif, brut: un
   const erreurDep = await erreurDepartementsLignes(db, departementIds);
   if (erreurDep) throw new BudgetCollectifError(erreurDep);
 
-  // Moyen « principal » du budget : recalculé à la soumission (celui du plus gros montant).
-  const moyen = await db.moyenPaiement.findFirst({ where: { actif: true }, orderBy: { ordre: "asc" }, select: { code: true } });
-  if (!moyen) throw new BudgetCollectifError("Aucun moyen de paiement actif : voyez Finance → Moyens de paiement.");
-
   const demande = await db.demandeBudget.create({
     data: {
       numero: await prochainNumeroBudget(db),
@@ -188,7 +182,6 @@ export async function ouvrirBudgetCollectif(db: Db, c: CompteCollectif, brut: un
       responsableNom: c.name,
       contexteMotivation: d.contexteMotivation,
       montantTotal: 0,
-      modePaiement: moyen.code,
       typeDepense: "",
       dateLimiteSaisie: dateLimite,
       departementsInvites: { create: departementIds.map((departementId) => ({ departementId })) },
@@ -216,7 +209,6 @@ const ligneSchema = z.object({
   designation: z.string().trim().min(1, "La désignation est requise."),
   departementId: z.string().min(1, "Choisissez le département de la ligne."),
   categorie: z.nativeEnum(CategorieDepense, { error: "Choisissez une catégorie." }),
-  modePaiement: codeMoyenSchema,
   montant: z.number().positive("Le montant doit être supérieur à 0."),
   detail: z.string().trim().max(2000, "Le détail est limité à 2000 caractères.").optional(),
   dateLimite: z.string().optional().refine((v) => !v || toDateJour(v) !== null, "Le délai n'est pas une date valide."),
@@ -317,13 +309,10 @@ export async function appliquerActionPreparation(db: Db, c: CompteCollectif, id:
         a.action === "modifierLigne" && b.lignes.some((x) => x.id === a.ligneId && x.statutValidation === StatutLigneBudget.A_CORRIGER);
       const refus = refusSaisieDepartement(c, b, a.ligne.departementId, new Date(), { ignorerDateLimite: enCorrection });
       if (refus) throw new BudgetCollectifError(refus, 403);
-      const erreurMoyen = await erreurMoyensPaiement(db, [a.ligne.modePaiement]);
-      if (erreurMoyen) throw new BudgetCollectifError(erreurMoyen);
       const donnees = {
         designation: a.ligne.designation,
         departementId: a.ligne.departementId,
         categorie: a.ligne.categorie,
-        modePaiement: a.ligne.modePaiement,
         montant: a.ligne.montant,
         detail: a.ligne.detail || null,
         dateLimite: toDateJour(a.ligne.dateLimite),
@@ -484,16 +473,12 @@ export async function appliquerActionPreparation(db: Db, c: CompteCollectif, id:
       if (aCorriger.length > 0) {
         throw new BudgetCollectifError(`${aCorriger.length} ligne(s) attendent encore leur correction : « ${aCorriger.map((l) => l.designation).join(" », « ")} ». Attendez la correction ou retirez-les.`);
       }
-      // Moyen principal : celui du plus gros montant (comme le formulaire d'un budget individuel).
-      const parMoyen = new Map<string, number>();
-      for (const l of actives) if (l.modePaiement) parMoyen.set(l.modePaiement, (parMoyen.get(l.modePaiement) ?? 0) + Number(l.montant));
-      const principal = [...parMoyen.entries()].sort((x, y) => y[1] - x[1])[0]?.[0] ?? b.modePaiement;
       const total = actives.reduce((s, l) => s + Number(l.montant), 0);
       await db.demandeBudgetLigne.updateMany({
         where: { demandeBudgetId: id, statutValidation: { not: StatutLigneBudget.RETIREE } },
         data: { statutValidation: StatutLigneBudget.EN_ATTENTE, montantAccorde: null, decideParEmail: null, decideAt: null },
       });
-      await db.demandeBudget.update({ where: { id }, data: { statut: StatutDemandeBudget.SOUMISE, soumiseAt: new Date(), rejectionReason: null, montantTotal: total, modePaiement: principal } });
+      await db.demandeBudget.update({ where: { id }, data: { statut: StatutDemandeBudget.SOUMISE, soumiseAt: new Date(), rejectionReason: null, montantTotal: total } });
       const nbDep = new Set(actives.map((l) => l.departementId)).size;
       await logBudget(db, { demandeBudgetId: id, action: ActionBudget.SOUMISSION, ...auteur, montant: total, details: `Soumis à la direction : ${actives.length} ligne(s), ${nbDep} département(s)` });
       return { suite: { type: "soumise" }, message: "Budget soumis à la direction." };

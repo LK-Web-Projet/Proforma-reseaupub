@@ -217,32 +217,3 @@ export function modePaiementLabel(value: string | null | undefined): string {
   return MODE_PAIEMENT_LABELS[value as ModePaiementValue] ?? value;
 }
 
-/**
- * Total prévu par moyen de paiement (procédure, section 4 : « le total prévu par moyen de
- * paiement est connu dès le départ »). Une ligne sans moyen prend celui de la demande ; les
- * lignes retirées ne comptent pas. `accorde` = montant accordé (0 tant que la ligne ne l'est pas).
- * `moyens` (liste gérée, dans l'ordre d'affichage) donne les noms et l'ordre ; à défaut, les libellés
- * d'origine.
- */
-export function totauxParModePaiement(
-  lignes: { montant: number | string; modePaiement?: string | null; statutValidation?: string; montantAccorde?: number | string | null }[],
-  modeParDefaut: string,
-  moyens?: readonly { code: string; nom: string }[]
-): { mode: string; label: string; demande: number; accorde: number }[] {
-  const totaux = new Map<string, { demande: number; accorde: number }>();
-  for (const l of lignes) {
-    if (l.statutValidation === 'RETIREE') continue;
-    const mode = l.modePaiement || modeParDefaut;
-    const t = totaux.get(mode) ?? { demande: 0, accorde: 0 };
-    t.demande += Number(l.montant);
-    if (l.statutValidation === 'ACCORDEE') t.accorde += Number(l.montantAccorde ?? l.montant);
-    totaux.set(mode, t);
-  }
-  const connus: readonly string[] = moyens && moyens.length > 0 ? moyens.map((m) => m.code) : MODE_PAIEMENT_VALUES;
-  const ordre = [
-    ...connus.filter((m) => totaux.has(m)),
-    ...Array.from(totaux.keys()).filter((m) => !connus.includes(m)),
-  ];
-  const libelle = (mode: string) => moyens?.find((m) => m.code === mode)?.nom ?? modePaiementLabel(mode);
-  return ordre.map((mode) => ({ mode, label: libelle(mode), ...totaux.get(mode)! }));
-}

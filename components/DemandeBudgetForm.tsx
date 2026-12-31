@@ -23,10 +23,7 @@ import {
   CATEGORIE_DEPENSE_VALUES,
   CATEGORIE_DEPENSE_LABELS,
   montantsParCategorie,
-  totauxParModePaiement,
 } from '@/lib/budgetTypes';
-import { moyensProposes } from '@/lib/moyensPaiement';
-import { useMoyensPaiement } from '@/lib/useMoyensPaiement';
 import { NotebookPen, Plus, Trash2 } from 'lucide-react';
 import { SANS_DEPARTEMENT, type DepartementOption } from '@/lib/departements';
 import { toast } from 'sonner';
@@ -51,8 +48,6 @@ interface Ligne {
   departementId: string;
   montant: string;
   categorie: string;
-  // Moyen de paiement prévu pour la ligne (le moyen « principal » de la demande en est déduit).
-  modePaiement: string;
   // Précisions facultatives sur la ligne (visibles dans la fenêtre « Détail » de la fiche).
   detail: string;
   // Délai propre à la ligne (AAAA-MM-JJ, vide = pas de délai particulier).
@@ -77,27 +72,6 @@ interface DocumentRow {
   precision: string;
 }
 
-// Moyen de paiement d'une nouvelle ligne.
-const MODE_LIGNE_DEFAUT = 'VIREMENT';
-
-/**
- * Moyen « principal » de la demande (colonne obligatoire, proposé par défaut à la saisie d'une
- * dépense) : celui qui porte le plus gros montant parmi les lignes.
- */
-function modePrincipal(lignes: { montant: number; modePaiement: string }[]): string {
-  const totaux = new Map<string, number>();
-  for (const l of lignes) totaux.set(l.modePaiement, (totaux.get(l.modePaiement) ?? 0) + l.montant);
-  let meilleur = MODE_LIGNE_DEFAUT;
-  let max = -1;
-  for (const [mode, montant] of totaux) {
-    if (montant > max) {
-      meilleur = mode;
-      max = montant;
-    }
-  }
-  return meilleur;
-}
-
 
 // Même règle que le serveur (lib/budgetSchema.ts, moisMensuelAccepte) : mois en cours ou à venir,
 // ou le mois précédent pendant les 5 premiers jours (délai de grâce de clôture).
@@ -110,7 +84,7 @@ function moisMensuelMinimum(): string {
 // Colonnes d'une ligne quand tout tient sur une rangée (conteneur ≥ 64rem) ; en dessous, 2 colonnes
 // puis 1 (téléphone), avec un libellé au-dessus de chaque champ.
 const GRILLE_LIGNE =
-  '@5xl:grid-cols-[minmax(0,1.9fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1.1fr)_auto]';
+  '@5xl:grid-cols-[minmax(0,2.2fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.1fr)_auto]';
 const LIBELLE_CHAMP = 'block text-xs font-medium text-muted-foreground @5xl:hidden';
 // Liste déroulante dont le texte passe à la ligne au lieu d'être coupé ou de déborder.
 const SELECT_QUI_PASSE_A_LA_LIGNE =
@@ -131,7 +105,7 @@ function echeanceDesLignes(dates: string[]): string {
 
 const jourFr = (jour: string) => jour.split('-').reverse().join('/');
 
-const emptyLigne: Ligne = { designation: '', departementId: '', montant: '', categorie: '', modePaiement: MODE_LIGNE_DEFAUT, detail: '', dateLimite: '' };
+const emptyLigne: Ligne = { designation: '', departementId: '', montant: '', categorie: '', detail: '', dateLimite: '' };
 
 const emptyForm = {
   contexteMotivation: '',
@@ -147,8 +121,6 @@ export interface DemandeBudgetInitialData {
   periodeMois: string | null;
   departement: string | null;
   contexteMotivation: string;
-  /** Moyen de la demande : repris pour les anciennes lignes enregistrées sans moyen propre. */
-  modePaiement: string;
   pourLeCompteDe: string | null;
   dateLimiteSouhaitee: string | null;
   proformaIds: string[];
@@ -161,7 +133,6 @@ export interface DemandeBudgetInitialData {
     /** Département actuel de la ligne (modification) : gardé dans la liste même s'il a été désactivé. */
     departement?: { id: string; nom: string; code?: string | null } | null;
     categorie?: string | null;
-    modePaiement?: string | null;
     detail?: string | null;
     dateLimite?: string | null;
     precedent?: { prevu: number; plafond: number; realise: number };
@@ -262,14 +233,6 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
     );
   }, [departementDuCompte, mode]);
 
-  // Moyens de paiement proposés sur chaque ligne : les actifs, plus ceux déjà présents sur un budget modifié.
-  const { moyens } = useMoyensPaiement();
-  const codesInitiaux = React.useMemo(
-    () => [initialData?.modePaiement, ...(initialData?.lignes ?? []).map((l) => l.modePaiement)],
-    [initialData]
-  );
-  const optionsMoyen = React.useMemo(() => moyensProposes(moyens, ...codesInitiaux), [moyens, codesInitiaux]);
-
   useEffect(() => {
     fetch('/api/factures?choix=1')
       .then((res) => (res.ok ? res.json() : []))
@@ -290,7 +253,6 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
         departementId: l.departementId ?? l.departement?.id ?? '',
         montant: String(l.montant),
         categorie: l.categorie ?? '',
-        modePaiement: l.modePaiement || initialData.modePaiement || MODE_LIGNE_DEFAUT,
         detail: l.detail ?? '',
         dateLimite: l.dateLimite ? l.dateLimite.slice(0, 10) : '',
         detailOuvert: !!l.detail,
@@ -338,7 +300,7 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
   const removeLigne = (index: number) => setLignes((prev) => prev.filter((_, i) => i !== index));
   const updateLigne = (
     index: number,
-    field: 'designation' | 'departementId' | 'montant' | 'categorie' | 'modePaiement' | 'detail' | 'dateLimite',
+    field: 'designation' | 'departementId' | 'montant' | 'categorie' | 'detail' | 'dateLimite',
     value: string
   ) => {
     setLignes((prev) => {
@@ -379,11 +341,6 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
   const echeance = echeanceManuelle ? form.dateLimiteSouhaitee : echeanceLignes;
 
   const total = lignes.reduce((sum, l) => sum + (Number(l.montant) || 0), 0);
-  const totauxParMode = totauxParModePaiement(
-    lignes.map((l) => ({ montant: Number(l.montant) || 0, modePaiement: l.modePaiement })),
-    MODE_LIGNE_DEFAUT,
-    moyens
-  ).filter((t) => t.demande > 0);
   const totauxCategories = montantsParCategorie(lignes.map((l) => ({ montant: Number(l.montant) || 0, categorie: l.categorie })));
   // Total par département (lignes avec un montant), du plus gros au plus petit.
   const totauxParDepartement = React.useMemo(() => {
@@ -472,10 +429,6 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
       data.append('type', typeBudget);
       if (typeBudget === 'MENSUEL') data.append('periodeMois', periodeMois);
       data.append('contexteMotivation', form.contexteMotivation);
-      data.append(
-        'modePaiement',
-        modePrincipal(lignesValides.map((l) => ({ montant: Number(l.montant), modePaiement: l.modePaiement })))
-      );
       data.append('pourLeCompteDe', pourLeCompteDe);
       if (echeance) data.append('dateLimiteSouhaitee', new Date(echeance).toISOString());
       data.append('proformaIds', JSON.stringify(beneficiaireType === 'CAMPAGNE_CLIENT' ? proformaIds : []));
@@ -488,7 +441,6 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
             departementId: l.departementId,
             montant: Number(l.montant),
             categorie: l.categorie,
-            modePaiement: l.modePaiement,
             detail: l.detail.trim() || undefined,
             dateLimite: l.dateLimite || undefined,
           }))
@@ -729,7 +681,6 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
             <span>Désignation</span>
             <span>Département *</span>
             <span>Catégorie *</span>
-            <span>Moyen de paiement</span>
             <span>Montant (XOF)</span>
             <span title="Date limite propre à cette ligne (facultatif)">Délai</span>
             <span className="w-[76px]" aria-hidden="true" />
@@ -771,20 +722,6 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
                       <SelectContent>
                         {CATEGORIE_DEPENSE_VALUES.map((c) => (
                           <SelectItem key={c} value={c}>{CATEGORIE_DEPENSE_LABELS[c]}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="min-w-0 space-y-1">
-                    <span className={LIBELLE_CHAMP}>Moyen de paiement</span>
-                    <Select
-                      value={ligne.modePaiement || MODE_LIGNE_DEFAUT}
-                      onValueChange={(v) => updateLigne(index, 'modePaiement', v)}
-                    >
-                      <SelectTrigger className={SELECT_QUI_PASSE_A_LA_LIGNE} aria-label="Moyen de paiement"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        {optionsMoyen.map((m) => (
-                          <SelectItem key={m.code} value={m.code}>{m.nom}{!m.actif ? ' (désactivé)' : ''}</SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
@@ -883,15 +820,6 @@ export function DemandeBudgetForm({ onSuccess, onCancel, mode = 'create', demand
               {totauxCategories.map((t) => (
                 <span key={t.cle}>
                   {t.label} : <span className="font-medium text-foreground">{formatMontant(t.montant)}</span>
-                </span>
-              ))}
-            </div>
-          )}
-          {totauxParMode.length > 1 && (
-            <div className="flex flex-wrap justify-end gap-x-4 gap-y-1 text-xs text-muted-foreground">
-              {totauxParMode.map((t) => (
-                <span key={t.mode}>
-                  {t.label} : <span className="font-medium text-foreground">{formatMontant(t.demande)}</span>
                 </span>
               ))}
             </div>

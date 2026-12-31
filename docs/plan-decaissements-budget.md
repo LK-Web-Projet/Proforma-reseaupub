@@ -191,8 +191,9 @@ déjà utilisée pour l'état du soir). Un refus de preuve les remet à zéro : 
   ajout de « hors budget », département, catégorie, raison, qui a validé et quand, écriture de caisse
   du paiement (pas de dépense de budget), et une étape « À valider ». Un historique propre aux
   décaissements (les hors budget n'ont pas d'historique de budget).
-- **Moyen de paiement du budget** : devient facultatif (il n'est plus saisi). Les anciennes valeurs
-  restent pour l'historique.
+- **Moyen de paiement du budget** (migration de l'étape 5) : devient facultatif sur le budget et sur
+  les demandes d'ajout de ligne (il n'est plus saisi). Les anciennes valeurs restent en base pour
+  l'historique, sans être affichées.
 
 ## Étapes
 
@@ -216,8 +217,10 @@ déjà utilisée pour l'état du soir). Un refus de preuve les remet à zéro : 
 4. **Preuves et reliquat** — fait (migration `20270101130000`) : relances (24 h, 72 h ; facture de
    prestataire tous les 3 jours ouvrés, minuterie interne), retour de reliquat, section « Décaissements
    sans preuve » dans l'état du soir (une preuve refusée y compte comme manquante).
-5. **Formulaire de budget** : retrait du moyen de paiement des lignes (formulaire, budget collectif,
-   demande d'ajout de ligne) et des totaux par moyen.
+5. **Formulaire de budget** — fait (migration `20270101140000`) : retrait du moyen de paiement des
+   lignes (formulaire, budget collectif, demande d'ajout de ligne, correction d'une ligne), des totaux
+   par moyen (formulaire, préparation, fiche, PDF) et du regroupement « par moyen » du rapport de
+   suivi budgétaire. Le moyen reste choisi au paiement (décaissement ou bouton « Dépense »).
 
 Chaque étape est testée, puis poussée sur `review_code` sur demande.
 

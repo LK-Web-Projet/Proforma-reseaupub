@@ -7,8 +7,6 @@ import { droitsLigne, PREFIXES_DISCUSSION } from "@/lib/budgetDiscussion";
 import { logBudget, majStatutApresDecision } from "@/lib/budgetSuivi";
 import { toDateJour } from "@/lib/budgetSchema";
 import { erreurDepartementsLignes } from "@/lib/departementsServeur";
-import { codeMoyenSchema } from "@/lib/moyensPaiement";
-import { erreurMoyensPaiement } from "@/lib/moyensPaiementServeur";
 import { sendDemandeValideeNotification, sendLigneCorrigeeNotification, sendLigneRetireeNotification, sendDemandeRejeteeNotification } from "@/lib/email/demandeBudget";
 
 class CorrectionError extends Error {}
@@ -19,7 +17,6 @@ const schema = z.discriminatedUnion("action", [
     designation: z.string().trim().min(1, "La désignation est requise."),
     categorie: z.nativeEnum(CategorieDepense, { message: "Choisissez une catégorie." }),
     montant: z.number().positive("Le montant doit être supérieur à 0."),
-    modePaiement: codeMoyenSchema.optional(),
     departementId: z.string().min(1).optional(),
     // Absents = inchangés ; chaîne vide = effacés.
     detail: z.string().trim().max(2000, "Le détail est limité à 2000 caractères.").optional(),
@@ -79,17 +76,12 @@ export async function PATCH(
           const erreur = await erreurDepartementsLignes(tx, [data.departementId]);
           if (erreur) throw new CorrectionError(erreur);
         }
-        if (data.modePaiement && data.modePaiement !== actuelle.modePaiement) {
-          const erreur = await erreurMoyensPaiement(tx, [data.modePaiement]);
-          if (erreur) throw new CorrectionError(erreur);
-        }
         await tx.demandeBudgetLigne.update({
           where: { id: ligne.id },
           data: {
             designation: data.designation,
             categorie: data.categorie,
             montant: data.montant,
-            ...(data.modePaiement ? { modePaiement: data.modePaiement } : {}),
             ...(data.departementId ? { departementId: data.departementId } : {}),
             ...(data.detail !== undefined ? { detail: data.detail || null } : {}),
             ...(data.dateLimite !== undefined ? { dateLimite: toDateJour(data.dateLimite) } : {}),

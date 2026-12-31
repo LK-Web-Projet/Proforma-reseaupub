@@ -6,8 +6,6 @@ import { accesAuBudget } from "@/lib/budgetPortee";
 import { toDateJour } from "@/lib/budgetSchema";
 import { logBudget, majStatutApresDecision, verrouillerBudget } from "@/lib/budgetSuivi";
 import { erreurDepartementsLignes } from "@/lib/departementsServeur";
-import { codeMoyenSchema } from "@/lib/moyensPaiement";
-import { erreurMoyensPaiement } from "@/lib/moyensPaiementServeur";
 
 /**
  * Nouvelle ligne demandée sur un budget déjà soumis ou validé (2026-12-01), en deux étapes :
@@ -30,7 +28,6 @@ export const demandeLigneSchema = z.object({
   designation: z.string().trim().min(1, "La désignation est requise.").max(500, "Désignation trop longue (500 caractères max)."),
   departementId: z.string({ error: "Choisissez le département de la ligne." }).min(1, "Choisissez le département de la ligne."),
   categorie: z.nativeEnum(CategorieDepense, { error: "Choisissez une catégorie." }),
-  modePaiement: codeMoyenSchema,
   montant: z.number({ error: "Indiquez un montant valide." }).positive("Le montant doit être supérieur à 0.").max(9_999_999_999, "Montant trop élevé."),
   detail: z.string().trim().max(2000, "Le détail est limité à 2000 caractères.").optional(),
   dateLimite: z.string().optional().refine((v) => !v || toDateJour(v) !== null, "Le délai n'est pas une date valide."),
@@ -56,8 +53,8 @@ async function chargerBudget(db: Db, id: string) {
   return { ...b, nbDepenses: b._count.depenses };
 }
 
-async function verifierChoix(db: Db, d: { departementId: string; modePaiement: string }) {
-  const erreur = (await erreurDepartementsLignes(db, [d.departementId])) ?? (await erreurMoyensPaiement(db, [d.modePaiement]));
+async function verifierChoix(db: Db, d: { departementId: string }) {
+  const erreur = await erreurDepartementsLignes(db, [d.departementId]);
   if (erreur) throw new DemandeLigneError(erreur);
 }
 
@@ -85,7 +82,6 @@ export async function creerDemandeLigne(db: Db, caps: BudgetCapabilities, id: st
       designation: data.designation,
       departementId: data.departementId,
       categorie: data.categorie,
-      modePaiement: data.modePaiement,
       montant: data.montant,
       detail: data.detail || null,
       dateLimite: toDateJour(data.dateLimite),
@@ -134,7 +130,6 @@ export async function deciderDemandeLigne(
       designation: d.designation,
       montant: d.montant,
       categorie: d.categorie,
-      modePaiement: d.modePaiement,
       departementId: d.departementId,
       detail: d.detail,
       dateLimite: d.dateLimite,

@@ -3,14 +3,13 @@ import { ActionBudget, Prisma, StatutDemandeBudget, StatutDemandeLigne, StatutDe
 import prisma from "@/lib/prisma";
 import { logBudget, cloturerBudgetsMensuelsEchus, montantAccordeLigne } from "@/lib/budgetSuivi";
 import { erreurDepartementsLignes } from "@/lib/departementsServeur";
-import { erreurMoyensPaiement } from "@/lib/moyensPaiementServeur";
 import { journaliserProforma } from "@/lib/proformaHistoriqueServeur";
 import { fcfa } from "@/lib/proformaHistorique";
 import { typeBudgetDisponible, typeBudgetLabel } from "@/lib/budgetTypes";
 import { requireBudgetUser } from "@/lib/budgetAuth";
 import { requirePage } from "@/lib/authz";
 import { filtreListeBudgets, ligneVisible, voitToutLeBudget } from "@/lib/budgetPortee";
-import { parseDemandeBudgetFormData, toPeriodeMois, firstZodMessage, lignesAvecMode } from "@/lib/budgetSchema";
+import { parseDemandeBudgetFormData, toPeriodeMois, firstZodMessage, lignesACreer } from "@/lib/budgetSchema";
 import { saveTypedDemandeBudgetAttachments, assertTypedAttachmentsAllowed, describeFsError, UploadRejectedError } from "@/lib/uploadDemandeBudget";
 import { sendDemandeSoumiseNotification } from "@/lib/email/demandeBudget";
 import { etatJustificatif } from "@/lib/justificatifs";
@@ -159,9 +158,6 @@ export async function POST(request: NextRequest) {
     // mensuel par service et par mois » a été retirée le 2026-11-24) : départements existants et actifs.
     const erreurDepartements = await erreurDepartementsLignes(prisma, data.lignes.map((l) => l.departementId));
     if (erreurDepartements) return NextResponse.json({ error: erreurDepartements }, { status: 400 });
-    // Moyens de paiement du budget et des lignes : existants et actifs.
-    const erreurMoyens = await erreurMoyensPaiement(prisma, [data.modePaiement, ...data.lignes.map((l) => l.modePaiement)]);
-    if (erreurMoyens) return NextResponse.json({ error: erreurMoyens }, { status: 400 });
 
     const montantTotal = data.lignes.reduce((sum, l) => sum + l.montant, 0);
 
@@ -188,13 +184,12 @@ export async function POST(request: NextRequest) {
         departement: data.departement,
         contexteMotivation: data.contexteMotivation,
         montantTotal,
-        modePaiement: data.modePaiement,
         typeDepense: data.typeDepense ?? "",
         // Budget mensuel : plus de receveur (chaque ligne porte son département).
         pourLeCompteDe: data.type === TypeBudget.MENSUEL ? null : data.pourLeCompteDe,
         dateLimiteSouhaitee: data.dateLimiteSouhaitee ? new Date(data.dateLimiteSouhaitee) : undefined,
         bonCommandeId: data.bonCommandeId || undefined,
-        lignes: { create: lignesAvecMode(data).map((l) => ({ ...l, ajouteeParEmail: caps.email, ajouteeParNom: caps.name })) },
+        lignes: { create: lignesACreer(data).map((l) => ({ ...l, ajouteeParEmail: caps.email, ajouteeParNom: caps.name })) },
         proformas: { create: data.proformaIds.map((invoiceId) => ({ invoiceId })) },
       },
       include: { lignes: true },

@@ -26,7 +26,8 @@ export interface BudgetDepenseOption {
   /** Type du budget (MENSUEL, CAMPAGNE…). */
   type?: string;
   statut: string;
-  modePaiement: string;
+  /** Ancien moyen du budget (null pour les budgets saisis depuis le 2026-12-31). */
+  modePaiement: string | null;
   depensable: boolean;
   /** Pourquoi le budget n'accepte pas de dépense (non validé, clôturé, budget signé manquant). */
   motif?: string | null;

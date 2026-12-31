@@ -12,9 +12,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { categorieLabel, montantsParCategorie, totauxParModePaiement } from '@/lib/budgetTypes';
+import { categorieLabel, montantsParCategorie } from '@/lib/budgetTypes';
 import { nbNonLus } from '@/lib/budgetLecture';
-import { useMoyensPaiement } from '@/lib/useMoyensPaiement';
 import { LignesDepartementEditables, type EtatSection } from '@/components/budget/LignesDepartementEditables';
 import { DiscussionLigneDialog, type BudgetCommentaire, type DroitsLigneEcran } from '@/components/budget/BudgetLigneCommentaires';
 import { DocumentsLigneDialog, type DocumentLigne } from '@/components/budget/DocumentsLigneDialog';
@@ -25,7 +24,6 @@ export interface LignePreparation {
   designation: string;
   montant: number | string;
   categorie: string | null;
-  modePaiement: string | null;
   detail: string | null;
   dateLimite: string | null;
   departementId: string | null;
@@ -102,7 +100,6 @@ export function PreparationBudgetCard({ demande, onChange }: { demande: BudgetPr
   const [documentsDe, setDocumentsDe] = useState<{ ligne: LignePreparation; modifiable: boolean } | null>(null);
   const [discussionDe, setDiscussionDe] = useState<string | null>(null);
   const [etats, setEtats] = useState<Record<string, EtatSection>>({});
-  const { moyens, libelle: libelleMoyen } = useMoyensPaiement();
   // Discussions lues depuis le dernier chargement (sans recharger le budget).
   const [lusIci, setLusIci] = useState<Record<string, string>>({});
   const discussionLue = useCallback((ligneId: string, luAt: string) => setLusIci((x) => ({ ...x, [ligneId]: luAt })), []);
@@ -128,9 +125,8 @@ export function PreparationBudgetCard({ demande, onChange }: { demande: BudgetPr
   }, [invites, demande.lignes, p]);
   // Totaux en direct : montants saisis (même pas encore enregistrés) remontés par chaque département.
   const onEtat = useCallback((depId: string, etat: EtatSection) => setEtats((p) => ({ ...p, [depId]: etat })), []);
-  const montantsAffiches = sections.flatMap((s) => etats[s.departement.id]?.montants ?? s.lignes.filter((l) => l.statutValidation !== 'RETIREE').map((l) => ({ montant: Number(l.montant), modePaiement: l.modePaiement, categorie: l.categorie })));
+  const montantsAffiches = sections.flatMap((s) => etats[s.departement.id]?.montants ?? s.lignes.filter((l) => l.statutValidation !== 'RETIREE').map((l) => ({ montant: Number(l.montant), categorie: l.categorie })));
   const total = montantsAffiches.reduce((s, x) => s + x.montant, 0);
-  const totauxParMode = totauxParModePaiement(montantsAffiches, 'ESPECES', moyens).filter((x) => x.demande > 0);
   const totauxCategories = montantsParCategorie(montantsAffiches);
   const nonEnregistre = sections.some((s) => etats[s.departement.id]?.modifie);
   useEffect(() => {
@@ -289,13 +285,6 @@ export function PreparationBudgetCard({ demande, onChange }: { demande: BudgetPr
                 ))}
               </div>
             )}
-            {totauxParMode.length > 1 && (
-              <div className="flex flex-wrap justify-end gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                {totauxParMode.map((x) => (
-                  <span key={x.mode}>{x.label} : <span className="font-medium text-foreground">{fcfa(x.demande)}</span></span>
-                ))}
-              </div>
-            )}
             {nonEnregistre && <p className="text-xs text-amber-700">Certaines lignes ne sont pas encore enregistrées : les totaux en tiennent compte.</p>}
           </div>
         </CardContent>
@@ -312,7 +301,6 @@ export function PreparationBudgetCard({ demande, onChange }: { demande: BudgetPr
                 statutLibelle: '',
                 departement: ligneDiscutee.departement?.nom ?? 'Sans département',
                 categorie: categorieLabel(ligneDiscutee.categorie),
-                modePaiement: libelleMoyen(ligneDiscutee.modePaiement),
                 demande: Number(ligneDiscutee.montant),
                 accorde: null,
                 detail: ligneDiscutee.detail,

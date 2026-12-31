@@ -32,12 +32,10 @@ export interface BudgetPdfData {
     /** Délai de la ligne déjà formaté (jj/mm/aaaa), ou null. */
     delai?: string | null;
     categorie: string;
-    modePaiement: string;
     demande: number;
     accorde: number | null; // null = pas encore décidée
     retiree: boolean;
   }[];
-  totauxParMode: { label: string; demande: number; accorde: number }[];
   /** Total par département (lignes non retirées). */
   totauxParDepartement?: { nom: string; demande: number; accorde: number }[];
   /** Libellé de la personne qui prépare (« Chef de projet » pour une campagne). */
@@ -141,8 +139,7 @@ export async function generateBudgetPdf(data: BudgetPdfData, entreprise: BudgetP
 
   // ── Tableau des lignes ────────────────────────────────────────────────────
   const cols = [
-    { titre: "Désignation", x: M, w: 275 },
-    { titre: "Moyen", x: M + 275, w: 85 },
+    { titre: "Désignation", x: M, w: 360 },
     { titre: "Demandé", x: M + 360, w: 78, right: true },
     { titre: "Accordé", x: M + 438, w: 77, right: true },
   ];
@@ -166,8 +163,8 @@ export async function generateBudgetPdf(data: BudgetPdfData, entreprise: BudgetP
     page.drawRectangle({ x: M, y: y - 6, width: W - 2 * M, height: 18, color: bande });
     text(`${categorie}${suite ? " (suite)" : ` — ${lignes.length} ligne${lignes.length > 1 ? "s" : ""}`}`, M + 4, y, 9, fontBold);
     if (!suite) {
-      textRight(montant(lignes.reduce((s, l) => s + l.demande, 0)), cols[2].x + cols[2].w - 4, y, 9, fontBold);
-      textRight(lignes.some((l) => l.accorde !== null) ? montant(lignes.reduce((s, l) => s + (l.accorde ?? 0), 0)) : "—", cols[3].x + cols[3].w - 4, y, 9, fontBold);
+      textRight(montant(lignes.reduce((s, l) => s + l.demande, 0)), cols[1].x + cols[1].w - 4, y, 9, fontBold);
+      textRight(lignes.some((l) => l.accorde !== null) ? montant(lignes.reduce((s, l) => s + (l.accorde ?? 0), 0)) : "—", cols[2].x + cols[2].w - 4, y, 9, fontBold);
     }
     y -= 18;
   };
@@ -198,9 +195,8 @@ export async function generateBudgetPdf(data: BudgetPdfData, entreprise: BudgetP
     const couleur = l.retiree ? gray : black;
     lignesDesignation.forEach((t, i) => text(t, cols[0].x + 4, y - i * 11, 9, fontRegular, couleur));
     complements.forEach((t, i) => text(t, cols[0].x + 4, y - lignesDesignation.length * 11 - i * 9 + 2, 7, fontRegular, gray));
-    text(l.modePaiement, cols[1].x + 4, y, 8, fontRegular, couleur);
-    textRight(montant(l.demande), cols[2].x + cols[2].w - 4, y, 9, fontRegular, couleur);
-    textRight(l.accorde === null ? "—" : montant(l.accorde), cols[3].x + cols[3].w - 4, y, 9, fontRegular, couleur);
+    textRight(montant(l.demande), cols[1].x + cols[1].w - 4, y, 9, fontRegular, couleur);
+    textRight(l.accorde === null ? "—" : montant(l.accorde), cols[2].x + cols[2].w - 4, y, 9, fontRegular, couleur);
     y -= hauteur;
   });
 
@@ -210,23 +206,9 @@ export async function generateBudgetPdf(data: BudgetPdfData, entreprise: BudgetP
   y -= 4;
   page.drawRectangle({ x: M, y: y - 6, width: W - 2 * M, height: 20, color: light });
   text("TOTAL", M + 4, y, 10, fontBold);
-  textRight(montant(totalDemande), cols[2].x + cols[2].w - 4, y, 10, fontBold);
-  textRight(totalAccorde > 0 ? montant(totalAccorde) : "—", cols[3].x + cols[3].w - 4, y, 10, fontBold);
+  textRight(montant(totalDemande), cols[1].x + cols[1].w - 4, y, 10, fontBold);
+  textRight(totalAccorde > 0 ? montant(totalAccorde) : "—", cols[2].x + cols[2].w - 4, y, 10, fontBold);
   y -= 30;
-
-  // Total prévu par moyen de paiement (section 4, point 5).
-  if (data.totauxParMode.length > 0) {
-    if (y < 260) nouvellePage();
-    text("Total prévu par moyen de paiement", M, y, 10, fontBold, primary);
-    y -= 16;
-    for (const t of data.totauxParMode) {
-      text(t.label, M + 4, y, 9);
-      textRight(montant(t.demande), cols[2].x + cols[2].w - 4, y, 9);
-      textRight(t.accorde > 0 ? montant(t.accorde) : "—", cols[3].x + cols[3].w - 4, y, 9);
-      y -= 14;
-    }
-    y -= 10;
-  }
 
   // Total par département (chaque ligne porte son département).
   const parDepartement = data.totauxParDepartement ?? [];
@@ -237,8 +219,8 @@ export async function generateBudgetPdf(data: BudgetPdfData, entreprise: BudgetP
     for (const t of parDepartement) {
       if (y < 200) nouvellePage();
       text(t.nom, M + 4, y, 9);
-      textRight(montant(t.demande), cols[2].x + cols[2].w - 4, y, 9);
-      textRight(t.accorde > 0 ? montant(t.accorde) : "—", cols[3].x + cols[3].w - 4, y, 9);
+      textRight(montant(t.demande), cols[1].x + cols[1].w - 4, y, 9);
+      textRight(t.accorde > 0 ? montant(t.accorde) : "—", cols[2].x + cols[2].w - 4, y, 9);
       y -= 14;
     }
     y -= 10;

@@ -21,6 +21,38 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-31 — Décaissements, étape 5 : plus de moyen de paiement sur les lignes de budget
+
+**Demande / Contexte**
+Cinquième étape du plan `docs/plan-decaissements-budget.md` : le moyen de paiement se choisit
+désormais au décaissement (ou au bouton « Dépense ») ; il n'est plus demandé à la saisie d'un budget.
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20270101140000_budget_sans_moyen_paiement` : `modePaiement`
+  devient facultatif sur `DemandeBudget` et `BudgetDemandeLigne` (anciennes valeurs conservées).
+- Serveur : `lib/budgetSchema.ts` (plus de moyen dans le budget ni les lignes, `lignesAvecMode` →
+  `lignesACreer`), création et re-soumission (`app/api/demandes-budget/route.ts`,
+  `[id]/resoumettre`), correction d'une ligne (`[id]/lignes/[ligneId]`), reconduction, budget
+  collectif (`lib/budgetCollectifServeur.ts` : plus de moyen « principal » à l'ouverture ni à la
+  soumission), demandes d'ajout de ligne (`lib/budgetDemandeLigneServeur.ts`).
+- Écrans : formulaire de budget (`components/DemandeBudgetForm.tsx`, colonne et totaux par moyen
+  retirés), budget collectif (`LignesDepartementEditables.tsx`, `PreparationBudgetCard.tsx`), demande
+  d'ajout de ligne (`BudgetNouvellesLignesCard.tsx`), correction d'une ligne
+  (`BudgetLigneCorrectionDialog.tsx`), détail d'une ligne (`BudgetLigneDetailDialog.tsx`), fiche du
+  budget (badge et tableau « Prévu par moyen de paiement » retirés), PDF du budget (colonne « Moyen »
+  et totaux par moyen retirés), rapport de suivi budgétaire (regroupement et colonne « par moyen »
+  retirés, à l'écran et dans l'export Excel).
+- `lib/budgetTypes.ts` : `totauxParModePaiement` supprimé (plus utilisé).
+- Le moyen d'une dépense réellement payée reste affiché (tableau des dépenses).
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Créer un budget, un budget collectif et une demande d'ajout de ligne : aucun moyen n'est demandé.
+- Bouton « Dépense » d'un nouveau budget : le moyen proposé par défaut est « Espèces ».
+
+---
 ## 2026-12-31 — Décaissements, étape 4 : relances, retour de reliquat, état du soir
 
 **Demande / Contexte**

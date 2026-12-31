@@ -8,8 +8,6 @@ import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { CATEGORIE_DEPENSE_VALUES, CATEGORIE_DEPENSE_LABELS } from '@/lib/budgetTypes';
-import { moyensProposes } from '@/lib/moyensPaiement';
-import { useMoyensPaiement } from '@/lib/useMoyensPaiement';
 import { toast } from 'sonner';
 import type { DepartementOption } from '@/lib/departements';
 
@@ -17,7 +15,6 @@ export interface BudgetLigneCorrectionCible {
   id: string;
   designation: string;
   categorie: string | null;
-  modePaiement?: string | null;
   montant: number;
   detail?: string | null;
   dateLimite?: string | null;
@@ -43,7 +40,6 @@ export function BudgetLigneCorrectionDialog({
 }) {
   const [designation, setDesignation] = useState('');
   const [categorie, setCategorie] = useState('');
-  const [modePaiement, setModePaiement] = useState('');
   const [montant, setMontant] = useState('');
   const [detail, setDetail] = useState('');
   const [departementId, setDepartementId] = useState('');
@@ -51,13 +47,11 @@ export function BudgetLigneCorrectionDialog({
   const [dateLimite, setDateLimite] = useState('');
   const [reponse, setReponse] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const { moyens } = useMoyensPaiement();
 
   useEffect(() => {
     if (!ligne) return;
     setDesignation(ligne.designation);
     setCategorie(ligne.categorie ?? '');
-    setModePaiement(ligne.modePaiement ?? '');
     setMontant(String(ligne.montant));
     setDetail(ligne.detail ?? '');
     setDepartementId(ligne.departementId ?? '');
@@ -86,7 +80,6 @@ export function BudgetLigneCorrectionDialog({
         categorie,
         departementId,
         montant: m,
-        modePaiement: modePaiement || undefined,
         // Toujours envoyés : une chaîne vide efface le détail ou le délai.
         detail: detail.trim(),
         dateLimite,
@@ -168,17 +161,6 @@ export function BudgetLigneCorrectionDialog({
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label>Moyen de paiement prévu</Label>
-                    <Select value={modePaiement} onValueChange={setModePaiement}>
-                      <SelectTrigger><SelectValue placeholder="Moyen de paiement" /></SelectTrigger>
-                      <SelectContent>
-                        {moyensProposes(moyens, ligne?.modePaiement, modePaiement).map((m) => (
-                          <SelectItem key={m.code} value={m.code}>{m.nom}{!m.actif ? ' (désactivé)' : ''}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
                   <div className="space-y-2">
                     <Label htmlFor="corr-delai">Délai (facultatif)</Label>
                     <Input id="corr-delai" type="date" value={dateLimite} onChange={(e) => setDateLimite(e.target.value)} />

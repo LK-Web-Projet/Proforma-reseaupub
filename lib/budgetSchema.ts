@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { CategorieDepense, TypeBudget } from "@prisma/client";
-import { codeMoyenSchema } from "@/lib/moyensPaiement";
 import { JOURS_GRACE_CLOTURE_MENSUELLE } from "@/lib/budgetSuivi";
 
 /**
@@ -23,9 +22,6 @@ const ligneSchema = z.object({
   departementId: z.string({ message: "Choisissez le département de chaque ligne." }).min(1, "Choisissez le département de chaque ligne."),
   montant: z.number().min(0),
   categorie: z.nativeEnum(CategorieDepense, { message: "Choisissez une catégorie pour chaque ligne." }),
-  // Moyen de paiement prévu pour la ligne (code, vérifié existant et actif par la route) ; absent =
-  // celui de la demande (voir lignesAvecMode).
-  modePaiement: codeMoyenSchema.optional(),
   // Précisions facultatives (texte libre) et délai propre à la ligne ("AAAA-MM-JJ" ou ISO).
   detail: z.string().trim().max(2000, "Le détail d'une ligne est limité à 2000 caractères.").optional(),
   dateLimite: z
@@ -47,8 +43,6 @@ export const demandeBudgetSchema = z
     periodeMois: z.string().optional(),
     departement: z.string().optional(),
     contexteMotivation: z.string().min(1, "Le contexte et la motivation sont requis."),
-    // Moyen « principal » : le formulaire l'envoie, déduit des lignes (celui du plus gros montant).
-    modePaiement: codeMoyenSchema,
     // Type de dépense et bon de commande associé : plus saisis dans le formulaire (facultatifs ;
     // absents à la re-soumission → la valeur déjà enregistrée est conservée).
     typeDepense: z.string().trim().optional(),
@@ -78,17 +72,16 @@ export const demandeBudgetSchema = z
 export type DemandeBudgetInput = z.infer<typeof demandeBudgetSchema>;
 
 /**
- * Lignes prêtes à créer : chaque ligne porte son moyen de paiement (celui de la demande par défaut),
- * son détail (vide → null) et son délai (date du jour, à midi UTC). Sans l'identifiant d'une ligne
+ * Lignes prêtes à créer : leur détail (vide → null) et leur délai (date du jour, à midi UTC). Plus de
+ * moyen de paiement (choisi au décaissement depuis le 2026-12-31). Sans l'identifiant d'une ligne
  * existante : il ne sert qu'à la re-soumission.
  */
-export function lignesAvecMode(data: DemandeBudgetInput) {
+export function lignesACreer(data: DemandeBudgetInput) {
   return data.lignes.map((l) => ({
     designation: l.designation,
     departementId: l.departementId,
     montant: l.montant,
     categorie: l.categorie,
-    modePaiement: l.modePaiement ?? data.modePaiement,
     detail: l.detail ? l.detail : null,
     dateLimite: toDateJour(l.dateLimite),
   }));
@@ -112,7 +105,6 @@ export function parseDemandeBudgetFormData(formData: FormData) {
     periodeMois: (formData.get("periodeMois") as string) || undefined,
     departement: (formData.get("departement") as string) || undefined,
     contexteMotivation: (formData.get("contexteMotivation") as string) || "",
-    modePaiement: formData.get("modePaiement") as string,
     typeDepense: (formData.get("typeDepense") as string) || undefined,
     pourLeCompteDe: (formData.get("pourLeCompteDe") as string) || undefined,
     dateLimiteSouhaitee: (formData.get("dateLimiteSouhaitee") as string) || undefined,

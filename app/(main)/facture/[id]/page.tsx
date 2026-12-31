@@ -315,7 +315,7 @@ export default function FactureDetailPage() {
   const [budgetsDepense, setBudgetsDepense] = useState<BudgetDepenseOption[]>([]);
   const [facturesPrestataires, setFacturesPrestataires] = useState<FacturePrestataire[]>([]);
   const [choixLigneOuvert, setChoixLigneOuvert] = useState(false);
-  const [depenseBudget, setDepenseBudget] = useState<{ demandeId: string; typeBudget?: string; modePaiement: string; ligne: BudgetDepenseDialogLigne } | null>(null);
+  const [depenseBudget, setDepenseBudget] = useState<{ demandeId: string; typeBudget?: string; modePaiement: string | null; ligne: BudgetDepenseDialogLigne } | null>(null);
 
   useEffect(() => {
     fetch('/api/demandes-budget/me-role')

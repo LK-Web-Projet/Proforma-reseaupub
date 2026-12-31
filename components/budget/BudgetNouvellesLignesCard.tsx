@@ -14,8 +14,6 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { CATEGORIE_DEPENSE_LABELS, CATEGORIE_DEPENSE_VALUES, categorieLabel } from '@/lib/budgetTypes';
-import { moyensProposes } from '@/lib/moyensPaiement';
-import { useMoyensPaiement } from '@/lib/useMoyensPaiement';
 import type { DepartementOption } from '@/lib/departements';
 
 export interface NouvelleLigneDemandee {
@@ -23,7 +21,6 @@ export interface NouvelleLigneDemandee {
   designation: string;
   montant: number | string;
   categorie: string;
-  modePaiement: string;
   departement: { id: string; nom: string } | null;
   detail: string | null;
   dateLimite: string | null;
@@ -49,7 +46,7 @@ const STATUTS: Record<NouvelleLigneDemandee['statut'], { label: string; classNam
   REFUSEE: { label: 'Refusée', className: 'bg-red-50 text-red-700 border-red-200' },
 };
 
-const VIDE = { designation: '', departementId: '', categorie: '', modePaiement: 'ESPECES', montant: '', dateLimite: '', detail: '', motif: '' };
+const VIDE = { designation: '', departementId: '', categorie: '', montant: '', dateLimite: '', detail: '', motif: '' };
 
 async function envoyer(url: string, corps: unknown) {
   const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corps) });
@@ -77,7 +74,6 @@ export function BudgetNouvellesLignesCard({
   departementIds: string[] | null;
   onChange: () => void;
 }) {
-  const { moyens, libelle: libelleMoyen } = useMoyensPaiement();
   const [formulaire, setFormulaire] = useState(false);
   const [f, setF] = useState(VIDE);
   const [departements, setDepartements] = useState<DepartementOption[]>([]);
@@ -116,7 +112,6 @@ export function BudgetNouvellesLignesCard({
         designation: f.designation.trim(),
         departementId: f.departementId,
         categorie: f.categorie,
-        modePaiement: f.modePaiement,
         montant: Number(f.montant),
         detail: f.detail.trim() || undefined,
         dateLimite: f.dateLimite || undefined,
@@ -176,7 +171,7 @@ export function BudgetNouvellesLignesCard({
               <div className="min-w-0">
                 <p className="text-sm font-medium break-words">{d.designation} — {fcfa(Number(d.montant))}</p>
                 <p className="text-xs text-muted-foreground">
-                  {d.departement?.nom} · {categorieLabel(d.categorie)} · {libelleMoyen(d.modePaiement)}
+                  {d.departement?.nom} · {categorieLabel(d.categorie)}
                   {d.dateLimite ? ` · délai ${format(new Date(d.dateLimite), 'dd/MM/yyyy')}` : ''}
                 </p>
                 <p className="text-xs text-muted-foreground">
@@ -253,15 +248,6 @@ export function BudgetNouvellesLignesCard({
               <div className="space-y-2">
                 <Label htmlFor="nl-montant">Montant (XOF) *</Label>
                 <Input id="nl-montant" type="number" min={0} step="0.01" value={f.montant} onChange={(e) => maj('montant')(e.target.value)} />
-              </div>
-              <div className="space-y-2">
-                <Label>Moyen de paiement *</Label>
-                <Select value={f.modePaiement} onValueChange={maj('modePaiement')}>
-                  <SelectTrigger className="w-full" aria-label="Moyen de paiement"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {moyensProposes(moyens, f.modePaiement).map((m) => <SelectItem key={m.code} value={m.code}>{m.nom}</SelectItem>)}
-                  </SelectContent>
-                </Select>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="nl-delai">Délai (facultatif)</Label>

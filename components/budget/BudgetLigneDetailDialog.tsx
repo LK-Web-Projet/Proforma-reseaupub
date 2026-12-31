@@ -14,7 +14,6 @@ export interface BudgetLigneDetailCible {
   statutLibelle: string;
   departement: string;
   categorie: string;
-  modePaiement: string;
   demande: number;
   /** null = ligne pas (encore) accordée. */
   accorde: number | null;
@@ -48,9 +47,6 @@ export function BudgetLigneResume({ ligne, detailReduit = false }: { ligne: Budg
           {ligne.departement}
         </Badge>
         <Badge variant="outline" className="font-normal text-muted-foreground">{ligne.categorie}</Badge>
-        <Badge variant="outline" className="font-normal text-muted-foreground" title="Moyen de paiement prévu">
-          {ligne.modePaiement}
-        </Badge>
       </div>
 
       <dl className={cn('grid grid-cols-2 gap-3 rounded-md border bg-muted/30 p-3 text-sm', montants.length > 2 && 'sm:grid-cols-4')}>

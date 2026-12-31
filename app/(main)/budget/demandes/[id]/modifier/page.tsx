@@ -18,7 +18,6 @@ interface DemandeBudgetRaw {
   requesterEmail: string;
   departement: string | null;
   contexteMotivation: string;
-  modePaiement: string;
   pourLeCompteDe: string | null;
   dateLimiteSouhaitee: string | null;
   proformas: { invoice: { id: string } }[];
@@ -27,7 +26,6 @@ interface DemandeBudgetRaw {
     designation: string;
     montant: number;
     categorie: string | null;
-    modePaiement: string | null;
     detail: string | null;
     dateLimite: string | null;
     departementId: string | null;
@@ -104,7 +102,6 @@ export default function ModifierDemandeBudgetPage() {
     periodeMois: demande.periodeMois,
     departement: demande.departement,
     contexteMotivation: demande.contexteMotivation,
-    modePaiement: demande.modePaiement,
     pourLeCompteDe: demande.pourLeCompteDe,
     dateLimiteSouhaitee: demande.dateLimiteSouhaitee,
     proformaIds: demande.proformas.map((p) => p.invoice.id),

@@ -3,13 +3,12 @@ import { ActionBudget, TypeBudget } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { annulerScansSignes, logBudget, verrouillerBudget } from "@/lib/budgetSuivi";
 import { erreurDepartementsLignes } from "@/lib/departementsServeur";
-import { erreurMoyensPaiement } from "@/lib/moyensPaiementServeur";
 import { journaliserProforma } from "@/lib/proformaHistoriqueServeur";
 import { fcfa } from "@/lib/proformaHistorique";
 import { typeBudgetDisponible, typeBudgetLabel } from "@/lib/budgetTypes";
 import { requireBudgetUser, isSameEmail } from "@/lib/budgetAuth";
 import { requirePage } from "@/lib/authz";
-import { parseDemandeBudgetFormData, toPeriodeMois, firstZodMessage, lignesAvecMode } from "@/lib/budgetSchema";
+import { parseDemandeBudgetFormData, toPeriodeMois, firstZodMessage, lignesACreer } from "@/lib/budgetSchema";
 import { saveTypedDemandeBudgetAttachments, assertTypedAttachmentsAllowed, describeFsError, UploadRejectedError } from "@/lib/uploadDemandeBudget";
 import { sendDemandeSoumiseNotification } from "@/lib/email/demandeBudget";
 
@@ -65,27 +64,19 @@ export async function POST(
 
     // Départements des lignes : existants et actifs — un département désactivé depuis reste accepté
     // s'il était déjà sur ce budget.
-    const anciennesLignes = await prisma.demandeBudgetLigne.findMany({ where: { demandeBudgetId: id }, select: { id: true, departementId: true, modePaiement: true } });
+    const anciennesLignes = await prisma.demandeBudgetLigne.findMany({ where: { demandeBudgetId: id }, select: { id: true, departementId: true } });
     const erreurDepartements = await erreurDepartementsLignes(
       prisma,
       data.lignes.map((l) => l.departementId),
       new Set(anciennesLignes.map((l) => l.departementId).filter((d): d is string => !!d))
     );
     if (erreurDepartements) return NextResponse.json({ error: erreurDepartements }, { status: 400 });
-    // Moyens de paiement : existants et actifs — un moyen désactivé depuis reste accepté s'il était
-    // déjà sur ce budget.
-    const erreurMoyens = await erreurMoyensPaiement(
-      prisma,
-      [data.modePaiement, ...data.lignes.map((l) => l.modePaiement)],
-      new Set([existing.modePaiement, ...anciennesLignes.map((l) => l.modePaiement)].filter((m): m is string => !!m))
-    );
-    if (erreurMoyens) return NextResponse.json({ error: erreurMoyens }, { status: 400 });
     const montantTotal = data.lignes.reduce((sum, l) => sum + l.montant, 0);
 
     // Lignes conservées : celles de ce budget dont l'identifiant revient (une seule fois chacune).
     const idsExistants = new Set(anciennesLignes.map((l) => l.id));
     const conservees = new Set<string>();
-    const lignesPretes = lignesAvecMode(data).map((ligne, i) => {
+    const lignesPretes = lignesACreer(data).map((ligne, i) => {
       const ligneId = data.lignes[i].id;
       if (!ligneId || !idsExistants.has(ligneId) || conservees.has(ligneId)) return { ligneId: null, ligne };
       conservees.add(ligneId);
@@ -125,7 +116,6 @@ export async function POST(
           departement: data.departement,
           contexteMotivation: data.contexteMotivation,
           montantTotal,
-          modePaiement: data.modePaiement,
           // Plus saisis dans le formulaire : absents (undefined) → valeur enregistrée conservée.
           typeDepense: data.typeDepense,
           // Budget mensuel : plus de receveur (chaque ligne porte son département).

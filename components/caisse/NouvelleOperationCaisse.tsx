@@ -77,7 +77,7 @@ export function NouvelleOperationCaisse({
   const [depenseBudget, setDepenseBudget] = useState<{
     demandeId: string;
     typeBudget?: string;
-    modePaiement: string;
+    modePaiement: string | null;
     ligne: BudgetDepenseDialogLigne;
     proforma: InvoiceOption | null;
   } | null>(null);

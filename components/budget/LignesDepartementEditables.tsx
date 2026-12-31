@@ -12,18 +12,15 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { ChampAutoHauteur } from '@/components/budget/ChampAutoHauteur';
 import { CATEGORIE_DEPENSE_LABELS, CATEGORIE_DEPENSE_VALUES, categorieLabel } from '@/lib/budgetTypes';
-import { moyensProposes } from '@/lib/moyensPaiement';
-import { useMoyensPaiement } from '@/lib/useMoyensPaiement';
 import { cn } from '@/lib/utils';
 import type { LignePreparation } from '@/components/budget/PreparationBudgetCard';
 
-const MODE_DEFAUT = 'ESPECES';
 const fcfa = (n: number) => new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'XOF', maximumFractionDigits: 0 }).format(n);
 const jourFr = (iso: string | null | undefined) => (iso ? format(new Date(iso), 'dd/MM/yyyy', { locale: fr }) : null);
 
 // Même présentation que les lignes du budget ponctuel (DemandeBudgetForm) : une rangée quand la place
 // suffit (conteneur ≥ 56rem), deux colonnes sinon, empilé sur téléphone — jamais de défilement horizontal.
-const GRILLE = '@4xl:grid-cols-[minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]';
+const GRILLE = '@4xl:grid-cols-[minmax(0,2.4fr)_minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_auto]';
 const LIBELLE = 'block text-xs font-medium text-muted-foreground @4xl:hidden';
 const SELECT_LIGNE = 'w-full min-h-9 data-[size=default]:h-auto whitespace-normal text-left *:data-[slot=select-value]:line-clamp-none';
 
@@ -33,7 +30,6 @@ interface Brouillon {
   id?: string;
   designation: string;
   categorie: string;
-  modePaiement: string;
   montant: string;
   detail: string;
   dateLimite: string;
@@ -49,13 +45,12 @@ const depuisLigne = (l: LignePreparation): Brouillon => ({
   id: l.id,
   designation: l.designation,
   categorie: l.categorie ?? '',
-  modePaiement: l.modePaiement ?? MODE_DEFAUT,
   montant: String(Number(l.montant)),
   detail: l.detail ?? '',
   dateLimite: l.dateLimite ? l.dateLimite.slice(0, 10) : '',
 });
 
-const CHAMPS = ['designation', 'categorie', 'modePaiement', 'montant', 'detail', 'dateLimite'] as const;
+const CHAMPS = ['designation', 'categorie', 'montant', 'detail', 'dateLimite'] as const;
 const change = (b: Brouillon, l: LignePreparation) => {
   const o = depuisLigne(l);
   return CHAMPS.some((c) => (c === 'montant' ? Number(b.montant) !== Number(o.montant) : b[c].trim() !== o[c].trim()));
@@ -63,11 +58,11 @@ const change = (b: Brouillon, l: LignePreparation) => {
 const vide = (b: Brouillon) => !b.designation.trim() && !b.categorie && !b.montant.trim() && !b.detail.trim() && !b.dateLimite;
 
 let compteur = 0;
-const nouvelle = (): Brouillon => ({ cle: `nouvelle-${++compteur}`, designation: '', categorie: '', modePaiement: MODE_DEFAUT, montant: '', detail: '', dateLimite: '' });
+const nouvelle = (): Brouillon => ({ cle: `nouvelle-${++compteur}`, designation: '', categorie: '', montant: '', detail: '', dateLimite: '' });
 
 /** Ce que la section remonte à la carte : montants affichés (pour les totaux) et modifications en cours. */
 export interface EtatSection {
-  montants: { montant: number; modePaiement: string | null; categorie: string | null }[];
+  montants: { montant: number; categorie: string | null }[];
   modifie: boolean;
 }
 
@@ -113,14 +108,13 @@ export function LignesDepartementEditables({
   onEtat: (depId: string, etat: EtatSection) => void;
   onEnregistre: () => void;
 }) {
-  const { moyens } = useMoyensPaiement();
   const initiaux = () => Object.fromEntries(lignes.filter(estModifiable).map((l) => [l.id, depuisLigne(l)]));
   const [brouillons, setBrouillons] = useState<Record<string, Brouillon>>(initiaux);
   const [nouvelles, setNouvelles] = useState<Brouillon[]>([]);
   const [envoi, setEnvoi] = useState(false);
 
   // Repart des lignes enregistrées à chaque rechargement (après « Enregistrer » ou une action).
-  const signature = lignes.map((l) => `${l.id}:${l.montant}:${l.statutValidation}:${l.designation}:${l.categorie}:${l.modePaiement}:${l.dateLimite}:${l.detail}`).join('|');
+  const signature = lignes.map((l) => `${l.id}:${l.montant}:${l.statutValidation}:${l.designation}:${l.categorie}:${l.dateLimite}:${l.detail}`).join('|');
   useEffect(() => {
     setBrouillons(initiaux());
     setNouvelles([]);
@@ -150,11 +144,11 @@ export function LignesDepartementEditables({
       if (b?.supprimee) continue;
       m.push(
         b
-          ? { montant: Number(b.montant) || 0, modePaiement: b.modePaiement, categorie: b.categorie || null }
-          : { montant: Number(l.montant), modePaiement: l.modePaiement, categorie: l.categorie }
+          ? { montant: Number(b.montant) || 0, categorie: b.categorie || null }
+          : { montant: Number(l.montant), categorie: l.categorie }
       );
     }
-    for (const b of nouvelles) m.push({ montant: Number(b.montant) || 0, modePaiement: b.modePaiement, categorie: b.categorie || null });
+    for (const b of nouvelles) m.push({ montant: Number(b.montant) || 0, categorie: b.categorie || null });
     return m;
   }, [lignes, brouillons, nouvelles]);
   const total = montants.reduce((s, x) => s + x.montant, 0);
@@ -189,7 +183,6 @@ export function LignesDepartementEditables({
         departementId: departement.id,
         designation: b.designation.trim(),
         categorie: b.categorie,
-        modePaiement: b.modePaiement || MODE_DEFAUT,
         montant: Number(b.montant),
         detail: b.detail.trim() || undefined,
         dateLimite: b.dateLimite || undefined,
@@ -214,8 +207,6 @@ export function LignesDepartementEditables({
     }
   };
 
-  const nomMoyen = (code: string | null) => moyens.find((m) => m.code === code)?.nom ?? code ?? '—';
-
   /** Champs d'une ligne modifiable (existante ou nouvelle). */
   const champs = (b: Brouillon, maj: (champ: keyof Brouillon, v: string | boolean) => void, actions: ReactNode) => (
     <div className={cn('grid grid-cols-1 @xl:grid-cols-2 gap-3 items-start', GRILLE)}>
@@ -235,15 +226,6 @@ export function LignesDepartementEditables({
           <SelectTrigger className={SELECT_LIGNE} aria-label="Catégorie"><SelectValue placeholder="Catégorie" /></SelectTrigger>
           <SelectContent>
             {CATEGORIE_DEPENSE_VALUES.map((c) => <SelectItem key={c} value={c}>{CATEGORIE_DEPENSE_LABELS[c]}</SelectItem>)}
-          </SelectContent>
-        </Select>
-      </div>
-      <div className="min-w-0 space-y-1">
-        <span className={LIBELLE}>Moyen de paiement</span>
-        <Select value={b.modePaiement || MODE_DEFAUT} onValueChange={(v) => maj('modePaiement', v)}>
-          <SelectTrigger className={SELECT_LIGNE} aria-label="Moyen de paiement"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            {moyensProposes(moyens, b.modePaiement).map((m) => <SelectItem key={m.code} value={m.code}>{m.nom}</SelectItem>)}
           </SelectContent>
         </Select>
       </div>
@@ -338,7 +320,6 @@ export function LignesDepartementEditables({
         <div className={cn('hidden @4xl:grid gap-3 border-b px-3 py-1.5 text-xs font-medium text-muted-foreground', GRILLE)}>
           <span>Désignation</span>
           <span>Catégorie</span>
-          <span>Moyen de paiement</span>
           <span>Montant (XOF)</span>
           <span>Délai</span>
           <span className="w-[7.5rem]" aria-hidden="true" />
@@ -405,7 +386,6 @@ export function LignesDepartementEditables({
               <div className={cn('grid grid-cols-1 @xl:grid-cols-2 gap-x-3 gap-y-1 items-center', GRILLE)}>
                 <p className={cn('min-w-0 font-medium break-words @xl:col-span-2 @4xl:col-span-1', retiree && 'line-through')}>{l.designation}</p>
                 <p className="min-w-0 text-xs text-muted-foreground @4xl:text-sm @4xl:text-foreground">{categorieLabel(l.categorie)}</p>
-                <p className="min-w-0 text-xs text-muted-foreground @4xl:text-sm @4xl:text-foreground">{nomMoyen(l.modePaiement)}</p>
                 <p className={cn('font-semibold tabular-nums', retiree && 'line-through')}>{fcfa(Number(l.montant))}</p>
                 <p className="text-xs text-muted-foreground @4xl:text-sm">{jourFr(l.dateLimite) ?? '—'}</p>
                 <div className="flex items-center justify-end gap-1 @xl:col-span-2 @4xl:col-span-1">
