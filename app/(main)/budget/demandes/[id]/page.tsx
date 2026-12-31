@@ -569,7 +569,7 @@ export default function DemandeBudgetDetailPage() {
   // Justificatif attendu sous 24 h ouvrées : au-delà, la dépense passe en rouge (lib/justificatifs.ts).
   const maintenant = new Date();
   const etatJustif = (d: BudgetDepense) =>
-    etatJustificatif({ createdAt: d.createdAt, annuleeAt: d.annuleeAt, nbJustificatifs: d.attachments.length, source: d.source }, maintenant);
+    etatJustificatif({ createdAt: d.createdAt, annuleeAt: d.annuleeAt, nbJustificatifs: d.attachments.length, source: d.source, montant: d.montant }, maintenant);
   const nbJustificatifsEnRetard = demande.depenses.filter((d) => etatJustif(d) === 'EN_RETARD').length;
   const totauxParMode = totauxParModePaiement(demande.lignes, demande.modePaiement, moyens);
 

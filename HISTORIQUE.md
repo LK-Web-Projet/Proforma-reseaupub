@@ -21,6 +21,44 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2026-12-31 — Décaissements, étape 4 : relances, retour de reliquat, état du soir
+
+**Demande / Contexte**
+Quatrième étape du plan `docs/plan-decaissements-budget.md` : relancer les preuves (rappel 24 h,
+retard 72 h ouvrées) et la facture d'un prestataire payé sur devis (tous les 3 jours ouvrés), sans
+aucun blocage (avertissements ⚠) ; enregistrer le retour d'un reliquat ; ajouter les décaissements sans
+preuve à l'état du soir.
+
+**Modifications apportées**
+- `prisma/schema.prisma` + migration `20270101130000_decaissements_reliquat` : montant, date, auteur et
+  écriture de caisse du reliquat ; action d'historique `DECAISSEMENT_RELIQUAT`.
+- `lib/decaissements/regles.ts` : `relanceDue` (rappel, retard, facture), `refusReliquat`, action
+  « reliquat » ; `demandeurBloque` retiré.
+- `lib/decaissements/relances.ts` (nouveau) + `lib/taches/planificateur.ts` : relances envoyées les jours
+  ouvrés de 8 h à 18 h, chacune « prise » une seule fois en base.
+- `lib/decaissements/serveur.ts` : `retournerReliquatDecaissement` (entrée en caisse ; sur budget,
+  dépense négative sur la ligne ; campagne, dépense de la proforma diminuée) ; un refus de preuve remet
+  les relances à zéro.
+- `lib/email/decaissement.ts` + `lib/notifications/evenements.ts` : rappel, retard, facture attendue,
+  reliquat rendu ; e-mail « payé » sans la phrase sur le blocage, avec l'avertissement ⚠.
+- `lib/rapports/etatSoir.ts` : section « Décaissements sans preuve » ; les dépenses de décaissement et
+  les reliquats ne sont plus comptés dans les justificatifs manquants.
+- `lib/annulationEcriture.ts`, annulation d'une dépense de budget : un reliquat ne s'annule pas, ni un
+  paiement dont le reliquat est rendu. `lib/justificatifs.ts` : rien à justifier pour un reliquat.
+- Écran : bouton et fenêtre « Retour de reliquat », « dont X rendus » dans la liste, ligne dans le
+  détail.
+- `tests/decaissements.test.ts` : relances, droits du reliquat, reliquat sur budget et sur campagne.
+
+**Erreurs rencontrées & solutions**
+- Aucune particulière.
+
+**À tester / points d'attention**
+- Les relances ne partent qu'en production (minuterie active seulement si `SCHEDULER_ENABLED=true`).
+- Reliquat sur une ligne de budget : le reste de la ligne remonte ; sur une campagne sans budget : la
+  marge de la proforma remonte.
+- État du soir : la nouvelle section apparaît ; plus de doublon avec les justificatifs manquants.
+
+---
 ## 2026-12-30 — Décaissements : payer sur une caisse exige le droit d'écrire au journal
 
 **Demande / Contexte**

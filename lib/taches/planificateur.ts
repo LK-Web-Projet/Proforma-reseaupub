@@ -9,6 +9,7 @@ import { notifierRappelsSaisie } from "@/lib/budgetCollectifServeur";
 import { creerRelancesDevis, envoyerRappelsActivites, envoyerResumesMatin } from "@/lib/crmTachesServeur";
 import { reprendreEnvoisEnAttente } from "@/lib/campagnesCamptrackServeur";
 import { purgerSessionsExpirees } from "@/lib/auth/session";
+import { envoyerRelancesDecaissements } from "@/lib/decaissements/relances";
 
 /**
  * Minuterie interne : l'application déclenche elle-même ses tâches à heure fixe, sans crontab.
@@ -100,7 +101,7 @@ const TACHES: Tache[] = [
     executer: async () => {
       const etat = await construireEtatSoir();
       const envoi = await envoyerEtatSoir(etat);
-      return `${envoi.envoye ? "envoyé" : "rien à envoyer"} — ${etat.campagnes.length} campagne(s), ${etat.justificatifs.length} justificatif(s), ${etat.avancesNonJustifiees.length} avance(s)`;
+      return `${envoi.envoye ? "envoyé" : "rien à envoyer"} — ${etat.campagnes.length} campagne(s), ${etat.justificatifs.length} justificatif(s), ${etat.avancesNonJustifiees.length} avance(s), ${etat.decaissements.length} décaissement(s) sans preuve`;
     },
   },
 ];
@@ -160,6 +161,18 @@ async function tick() {
     }
   } catch (error) {
     console.error("[planificateur] campagnes CampTrack :", error);
+  }
+  // Relances des décaissements (preuve à 24 h et 72 h ouvrées, facture du prestataire tous les 3 jours
+  // ouvrés) : à chaque passage, les jours ouvrés de 8 h à 18 h (heure du Bénin). Chaque relance est
+  // « prise » une seule fois en base (lib/decaissements/relances.ts).
+  const { heure, jourSemaine } = maintenantBenin();
+  if (jourSemaine >= 1 && jourSemaine <= 5 && heure >= 8 && heure < 18) {
+    try {
+      const bilan = await envoyerRelancesDecaissements();
+      if (!bilan.startsWith("0 rappel(s) de preuve, 0 preuve(s) en retard, 0 relance(s)")) console.log(`[planificateur] décaissements : ${bilan}`);
+    } catch (error) {
+      console.error("[planificateur] relances des décaissements :", error);
+    }
   }
   for (const tache of TACHES) {
     const cle = cleSiDue(tache);

@@ -68,6 +68,8 @@ const SELECT_ANNULATION = {
   lotPaiement: { select: { id: true } },
   paiementCampTrack: { select: { reference: true } },
   facturePayee: { select: { id: true } },
+  decaissement: { select: { numero: true, montantReliquat: true } },
+  decaissementReliquat: { select: { numero: true } },
 } satisfies Prisma.CashJournalSelect;
 type EcritureAAnnuler = Prisma.CashJournalGetPayload<{ select: typeof SELECT_ANNULATION }>;
 
@@ -75,6 +77,8 @@ type EcritureAAnnuler = Prisma.CashJournalGetPayload<{ select: typeof SELECT_ANN
 export function refusAnnulationEcriture(e: EcritureAAnnuler): string | null {
   if (e.annulation) return `Cette écriture est déjà annulée (contre-écriture n° ${e.annulation.id}).`;
   if (e.ecritureAnnuleeId || e.budgetDepenseAnnulee) return "Cette écriture est elle-même une annulation. Saisissez de nouveau l'opération si elle était juste.";
+  if (e.decaissementReliquat) return `Ce retour de reliquat (décaissement ${e.decaissementReliquat.numero}) ne s'annule pas.`;
+  if (e.decaissement?.montantReliquat != null) return `Le reliquat du décaissement ${e.decaissement.numero} a déjà été rendu : ce paiement ne s'annule plus.`;
   if (e.budgetDepense) return `Cette dépense vient du budget ${e.budgetDepense.demandeBudget.numero} : annulez-la depuis la fiche du budget, pour que la ligne retrouve son montant.`;
   if (e.lotPaiement || e.paiementCampTrack) return "Cette écriture vient de CampTrack : l'annuler ici laisserait les deux applications en désaccord.";
   if (e.type !== OperationType.RECETTE && e.type !== OperationType.DEPENSE) return "Cette ancienne écriture ne peut pas être annulée automatiquement.";

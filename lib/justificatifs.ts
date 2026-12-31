@@ -38,6 +38,8 @@ export interface DepensePourJustificatif {
   nbJustificatifs: number;
   /** Dépense reçue de Camptrack : les pièces (états signés, historique MTN) y sont tenues. */
   source?: string | null;
+  /** Montant : négatif pour un retour de reliquat (rien à justifier). */
+  montant?: unknown;
 }
 
 export type EtatJustificatif = "RECU" | "ATTENDU" | "EN_RETARD" | "SANS_OBJET";
@@ -51,7 +53,7 @@ export type EtatJustificatif = "RECU" | "ATTENDU" | "EN_RETARD" | "SANS_OBJET";
  * Le compte part de l'enregistrement de la dépense (remise des fonds), pas de sa date déclarée.
  */
 export function etatJustificatif(d: DepensePourJustificatif, maintenant: Date = new Date()): EtatJustificatif {
-  if (d.annuleeAt) return "SANS_OBJET";
+  if (d.annuleeAt || Number(d.montant ?? 0) < 0) return "SANS_OBJET";
   if (d.nbJustificatifs > 0 || d.source === "CAMPTRACK") return "RECU";
   return maintenant.getTime() > echeanceJustificatif(d.createdAt).getTime() ? "EN_RETARD" : "ATTENDU";
 }

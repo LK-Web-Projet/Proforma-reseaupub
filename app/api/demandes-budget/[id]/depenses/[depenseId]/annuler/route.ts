@@ -49,10 +49,15 @@ export async function POST(
       async (tx) => {
         const depense = await tx.budgetDepense.findFirst({
           where: { id: depenseId, demandeBudgetId: id },
-          include: { ligne: true, demandeBudget: { include: { lignes: true } } },
+          include: { ligne: true, demandeBudget: { include: { lignes: true } }, decaissement: { select: { numero: true, montantReliquat: true } } },
         });
         if (!depense) throw new AnnulationError("Dépense introuvable sur ce budget.");
         if (depense.annuleeAt) throw new AnnulationError("Cette dépense est déjà annulée.");
+        // Retour de reliquat (dépense négative) : ne s'annule pas ; un paiement dont le reliquat est rendu non plus.
+        if (Number(depense.montant) < 0) throw new AnnulationError("Un retour de reliquat ne s'annule pas.");
+        if (depense.decaissement?.montantReliquat != null) {
+          throw new AnnulationError(`Le reliquat du décaissement ${depense.decaissement.numero} a déjà été rendu : cette dépense ne s'annule plus.`);
+        }
 
         // Verrou : deux annulations simultanées ne peuvent pas créer deux contre-écritures.
         await tx.$queryRaw`SELECT id FROM "BudgetDepense" WHERE id = ${depense.id} FOR UPDATE`;

@@ -46,6 +46,11 @@ export interface DecaissementEcran {
   factureAttendue?: boolean;
   /** Devis ou proforma du prestataire joints à la demande. */
   pieces?: { id: string; url: string; fileName: string }[];
+  commandeId?: string | null;
+  /** Retour de reliquat : montant rendu à la caisse, quand et par qui. */
+  montantReliquat?: number | string | null;
+  reliquatAt?: string | null;
+  reliquatParNom?: string | null;
   /** Le demandeur a des preuves en retard (plus de 72 h) : avertissement ⚠. */
   demandeurEnRetard?: boolean;
   /** Page Décaissements : boutons à afficher pour ce compte (calculés par le serveur). */

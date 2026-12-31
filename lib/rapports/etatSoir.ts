@@ -7,12 +7,14 @@ import { echeanceJustificatif, etatJustificatif } from "@/lib/justificatifs";
 import { etatLiasse } from "@/lib/commandeFournisseurLiasse";
 import { libelleMoyen } from "@/lib/moyensPaiement";
 import { notifier } from "@/lib/notifications/notifier";
+import { etatPreuve, HEURES_RETARD_PREUVE } from "@/lib/decaissements/regles";
 
 // État du soir (procédure de paiement, sections 7 et 8) envoyé à la DG, comptables en copie :
 //   1. par campagne ouverte : prévu, payé par moyen (espèces, MoMo, chèque, virement, carte), payé
 //      du jour, reste à payer ;
 //   2. justificatifs manquants (en retard d'abord) ;
-//   3. avances fournisseurs non justifiées (liasse incomplète).
+//   3. avances fournisseurs non justifiées (liasse incomplète) ;
+//   4. décaissements payés sans preuve ou sans facture du prestataire (une preuve refusée y compte).
 // Canal (email / application / les deux) : Paramètres > Notifications, événement ETAT_DU_SOIR.
 
 const FUSEAU = "Africa/Porto-Novo";
@@ -21,7 +23,9 @@ const jourBenin = (d: Date) => new Intl.DateTimeFormat("fr-CA", { timeZone: FUSE
 export async function listerJustificatifsManquants(maintenant = new Date()): Promise<JustificatifManquant[]> {
   const depenses = await prisma.budgetDepense.findMany({
     // Les dépenses reçues de Camptrack sont justifiées dans Camptrack (états signés, historique MTN).
-    where: { annuleeAt: null, source: { not: "CAMPTRACK" }, attachments: { none: {} } },
+    // Dépense d'un décaissement : suivie dans la section des décaissements (preuve refusée comprise).
+    // Retour de reliquat (montant négatif) : rien à justifier.
+    where: { annuleeAt: null, source: { not: "CAMPTRACK" }, attachments: { none: {} }, decaissement: { is: null }, montant: { gt: 0 } },
     orderBy: { createdAt: "asc" },
     include: {
       demandeBudget: { select: { id: true, numero: true } },
@@ -77,6 +81,63 @@ export interface DepenseARattacherEtat {
   date: Date;
 }
 
+export interface DecaissementSansPreuve {
+  numero: string;
+  objet: string;
+  beneficiaire: string;
+  montant: number;
+  demandeur: string;
+  imputation: string;
+  /** Facture du prestataire attendue (payé sur devis) plutôt qu'une preuve ordinaire. */
+  facture: boolean;
+  /** Preuve refusée par le comptable (motif). */
+  motifRefus: string | null;
+  echeance: Date;
+  enRetard: boolean;
+}
+
+/** Décaissements payés sans preuve (ou sans la facture du prestataire), en retard d'abord. */
+export async function listerDecaissementsSansPreuve(maintenant = new Date()): Promise<DecaissementSansPreuve[]> {
+  const payes = await prisma.decaissementBudget.findMany({
+    where: { statut: "PAYEE" },
+    select: {
+      numero: true,
+      objet: true,
+      beneficiaireNom: true,
+      montant: true,
+      montantReliquat: true,
+      demandeParNom: true,
+      demandeParEmail: true,
+      statut: true,
+      payeAt: true,
+      preuveRefuseeAt: true,
+      motifPreuveRefusee: true,
+      factureAttendue: true,
+      horsBudget: true,
+      ligne: { select: { designation: true } },
+      demandeBudget: { select: { numero: true } },
+      departement: { select: { nom: true } },
+      fournisseur: { select: { entreprise: true } },
+    },
+  });
+  return payes
+    .map((d) => ({
+      numero: d.numero,
+      objet: d.objet,
+      beneficiaire: d.fournisseur?.entreprise ?? d.beneficiaireNom,
+      montant: Number(d.montant) - Number(d.montantReliquat ?? 0),
+      demandeur: d.demandeParNom || d.demandeParEmail,
+      imputation: d.horsBudget
+        ? `Hors budget${d.departement ? ` — ${d.departement.nom}` : ""}`
+        : `${d.demandeBudget?.numero ?? ""} — ${d.ligne?.designation ?? ""}`,
+      facture: d.factureAttendue,
+      motifRefus: d.preuveRefuseeAt ? d.motifPreuveRefusee : null,
+      echeance: echeanceJustificatif(d.preuveRefuseeAt ?? d.payeAt ?? maintenant, HEURES_RETARD_PREUVE),
+      enRetard: etatPreuve(d, maintenant) === "RETARD",
+    }))
+    .sort((a, b) => Number(b.enRetard) - Number(a.enRetard) || a.echeance.getTime() - b.echeance.getTime());
+}
+
 export interface EtatSoir {
   jour: string;
   campagnes: CampagneEtat[];
@@ -84,6 +145,8 @@ export interface EtatSoir {
   avancesNonJustifiees: AvanceNonJustifiee[];
   /** Paiements reçus de Camptrack sans ligne de budget, sur une campagne qui a un budget. */
   aRattacher: DepenseARattacherEtat[];
+  /** Décaissements payés sans preuve ou sans facture du prestataire. */
+  decaissements: DecaissementSansPreuve[];
 }
 
 export async function construireEtatSoir(maintenant = new Date()): Promise<EtatSoir> {
@@ -172,7 +235,14 @@ export async function construireEtatSoir(maintenant = new Date()): Promise<EtatS
     date: p.datePaiement,
   }));
 
-  return { jour, campagnes, justificatifs: await listerJustificatifsManquants(maintenant), avancesNonJustifiees, aRattacher };
+  return {
+    jour,
+    campagnes,
+    justificatifs: await listerJustificatifsManquants(maintenant),
+    avancesNonJustifiees,
+    aRattacher,
+    decaissements: await listerDecaissementsSansPreuve(maintenant),
+  };
 }
 
 const nf = (n: number) => `${new Intl.NumberFormat("fr-FR").format(Math.round(n))} F`;
@@ -227,6 +297,22 @@ function construireHtml(etat: EtatSoir): string {
         .join("")}</tbody></table>`
     : "";
 
+  const decaissements = etat.decaissements.length
+    ? `<table style="width:100%;border-collapse:collapse;border:1px solid #eef0f3;"><thead><tr style="background:#0f172a;">${th("Décaissement")}${th("Demandeur")}${th("Montant", true)}${th("Échéance")}</tr></thead><tbody>${etat.decaissements
+        .map(
+          (d) =>
+            `<tr style="${d.enRetard ? "background:#fef2f2;" : ""}">${td(
+              `<a href="${appUrl()}/budget/decaissements?onglet=${d.enRetard ? "en-retard" : "preuve-attendue"}" style="color:#4f46e5;text-decoration:none;">${escapeHtml(d.numero)}</a> ${d.facture ? '<span style="color:#b45309;">(facture du prestataire attendue)</span>' : ""}<br/><span style="color:#64748b;">${escapeHtml(d.objet)} · ${escapeHtml(d.beneficiaire)} · ${escapeHtml(d.imputation)}</span>${
+                d.motifRefus ? `<br/><span style="color:#b91c1c;">Preuve refusée : ${escapeHtml(d.motifRefus)}</span>` : ""
+              }`
+            )}${td(escapeHtml(d.demandeur))}${td(nf(d.montant), { droite: true })}${td(
+              `${d.enRetard ? "<strong>⚠ En retard</strong> depuis" : "Avant"} le ${new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: FUSEAU }).format(d.echeance)}`,
+              { style: d.enRetard ? "color:#b91c1c;" : "" }
+            )}</tr>`
+        )
+        .join("")}</tbody></table>`
+    : `<p style="color:#15803d;font-size:13px;">Aucun décaissement sans preuve.</p>`;
+
   return `
   <div style="font-family:'Segoe UI',Arial,sans-serif;background:#f4f6f8;padding:28px 0;">
     <div style="max-width:720px;margin:0 auto;background:#fff;border-radius:14px;overflow:hidden;">
@@ -237,6 +323,7 @@ function construireHtml(etat: EtatSoir): string {
       <div style="padding:6px 26px 24px;">
         ${titre(`Campagnes en cours (${etat.campagnes.length})`)}${campagnes}
         ${titre(`Justificatifs manquants (${etat.justificatifs.length}, dont ${etat.justificatifs.filter((j) => j.enRetard).length} en retard)`)}${justifs}
+        ${titre(`Décaissements sans preuve (${etat.decaissements.length}, dont ${etat.decaissements.filter((d) => d.enRetard).length} en retard)`)}${decaissements}
         ${titre(`Avances fournisseurs non justifiées (${etat.avancesNonJustifiees.length})`)}${avances}
         ${etat.aRattacher.length ? `${titre(`Paiements Camptrack à rattacher à un budget (${etat.aRattacher.length})`)}${aRattacher}` : ""}
       </div>
@@ -247,21 +334,30 @@ function construireHtml(etat: EtatSoir): string {
   </div>`;
 }
 
-/** Envoie l'état du soir (rien s'il n'y a ni campagne en cours, ni justificatif manquant, ni avance à justifier). */
+/** Envoie l'état du soir (rien s'il n'y a ni campagne en cours, ni justificatif manquant, ni avance à justifier, ni décaissement sans preuve). */
 export async function envoyerEtatSoir(etat: EtatSoir): Promise<{ envoye: boolean; destinataires: number }> {
-  if (etat.campagnes.length === 0 && etat.justificatifs.length === 0 && etat.avancesNonJustifiees.length === 0 && etat.aRattacher.length === 0) {
+  if (
+    etat.campagnes.length === 0 &&
+    etat.justificatifs.length === 0 &&
+    etat.avancesNonJustifiees.length === 0 &&
+    etat.aRattacher.length === 0 &&
+    etat.decaissements.length === 0
+  ) {
     return { envoye: false, destinataires: 0 };
   }
   const [dg, comptables] = await Promise.all([getBudgetRecipients("canValidateBudgetMensuel"), getBudgetRecipients("canPayBudget")]);
   if (dg.length === 0) return { envoye: false, destinataires: 0 };
   const cc = comptables.filter((e) => !dg.includes(e));
   const enRetard = etat.justificatifs.filter((j) => j.enRetard).length;
+  const decaissementsEnRetard = etat.decaissements.filter((d) => d.enRetard).length;
   await notifier("ETAT_DU_SOIR", {
     to: dg,
     cc,
-    subject: `État du soir — ${etat.campagnes.length} campagne(s), ${etat.justificatifs.length} justificatif(s) manquant(s)${enRetard ? ` dont ${enRetard} en retard` : ""}`,
+    subject: `État du soir — ${etat.campagnes.length} campagne(s), ${etat.justificatifs.length} justificatif(s) manquant(s)${enRetard ? ` dont ${enRetard} en retard` : ""}${
+      etat.decaissements.length ? `, ${etat.decaissements.length} décaissement(s) sans preuve${decaissementsEnRetard ? ` dont ${decaissementsEnRetard} en retard` : ""}` : ""
+    }`,
     html: construireHtml(etat),
-    message: `${etat.campagnes.length} campagne(s) en cours, payé aujourd'hui : ${nf(etat.campagnes.reduce((s, c) => s + c.payeDuJour, 0))}. ${etat.justificatifs.length} justificatif(s) manquant(s) (${enRetard} en retard), ${etat.avancesNonJustifiees.length} avance(s) non justifiée(s).`,
+    message: `${etat.campagnes.length} campagne(s) en cours, payé aujourd'hui : ${nf(etat.campagnes.reduce((s, c) => s + c.payeDuJour, 0))}. ${etat.justificatifs.length} justificatif(s) manquant(s) (${enRetard} en retard), ${etat.avancesNonJustifiees.length} avance(s) non justifiée(s), ${etat.decaissements.length} décaissement(s) sans preuve (${decaissementsEnRetard} en retard).`,
     lien: "/budget/demandes",
   });
   return { envoye: true, destinataires: dg.length + cc.length };

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useRouter } from 'next-nprogress-bar';
 import { format } from 'date-fns';
-import { AlertTriangle, Check, Eye, FileText, HandCoins, Plus, Send, Upload, Wallet, X } from 'lucide-react';
+import { AlertTriangle, Check, Eye, FileText, HandCoins, Plus, Send, Undo2, Upload, Wallet, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -14,7 +14,7 @@ import { useDroits } from '@/components/DroitsProvider';
 import { BadgeStatutDecaissement } from '@/components/decaissements/BadgeStatutDecaissement';
 import { DemandeDecaissementDialog, type CibleDecaissement } from '@/components/decaissements/DemandeDecaissementDialog';
 import { annulerDemandeDecaissement } from '@/components/decaissements/DecaissementsLigne';
-import { actionDecaissement, DetailDecaissementDialog, FactureDialog, MotifDialog, OrienterDialog, PayerDialog, PreuveDialog } from '@/components/decaissements/ActionsDecaissement';
+import { actionDecaissement, DetailDecaissementDialog, FactureDialog, MotifDialog, OrienterDialog, PayerDialog, PreuveDialog, ReliquatDialog } from '@/components/decaissements/ActionsDecaissement';
 import type { DecaissementEcran } from '@/components/decaissements/types';
 import { CATEGORIE_DEPENSE_LABELS, type CategorieDepenseValue } from '@/lib/budgetTypes';
 import { LIBELLES_ONGLET_DECAISSEMENT, ONGLETS_DECAISSEMENT, type OngletDecaissement } from '@/lib/decaissements/regles';
@@ -22,7 +22,7 @@ import { cn } from '@/lib/utils';
 
 const fcfa = (n: number) => `${new Intl.NumberFormat('fr-FR').format(n)} FCFA`;
 
-type Fenetre = { type: 'orienter' | 'refuser' | 'refuserPreuve' | 'payer' | 'preuve' | 'facture'; d: DecaissementEcran } | null;
+type Fenetre = { type: 'orienter' | 'refuser' | 'refuserPreuve' | 'payer' | 'preuve' | 'facture' | 'reliquat'; d: DecaissementEcran } | null;
 
 const LIBELLE_PREUVE: Record<string, { texte: string; classe: string }> = {
   ATTENDUE: { texte: 'Preuve attendue', classe: 'text-amber-700' },
@@ -217,7 +217,10 @@ function PageDecaissements() {
                         {d.statut === 'REFUSEE' && d.motifRefus && <div className="text-xs text-red-600">Refus : {d.motifRefus}</div>}
                         {d.statut === 'PAYEE' && d.motifPreuveRefusee && <div className="text-xs text-red-600">Preuve refusée : {d.motifPreuveRefusee}</div>}
                       </TableCell>
-                      <TableCell className="text-right whitespace-nowrap">{fcfa(Number(d.montant))}</TableCell>
+                      <TableCell className="text-right whitespace-nowrap">
+                        {fcfa(Number(d.montant))}
+                        {d.montantReliquat != null && <div className="text-[11px] text-emerald-700">dont {fcfa(Number(d.montantReliquat))} rendus</div>}
+                      </TableCell>
                       <TableCell className="text-sm">
                         <BadgeStatutDecaissement statut={d.statut} />
                         {(d.statut === 'A_PAYER' || d.statut === 'PAYEE' || d.statut === 'JUSTIFIEE') && d.cashRegister && (
@@ -261,6 +264,11 @@ function PageDecaissements() {
                               </Button>
                             </>
                           )}
+                          {a.has('reliquat') && (
+                            <Button size="sm" variant="ghost" className="gap-1 h-7 px-2 text-xs" onClick={() => setFenetre({ type: 'reliquat', d })} title="Une partie de l'argent revient à la caisse">
+                              <Undo2 className="h-3 w-3" /> Retour de reliquat
+                            </Button>
+                          )}
                           {a.has('refuser') && (
                             <Button size="sm" variant="ghost" className="gap-1 h-7 px-2 text-xs text-red-600" onClick={() => setFenetre({ type: 'refuser', d })}>
                               <X className="h-3 w-3" /> Refuser
@@ -299,6 +307,7 @@ function PageDecaissements() {
       <PayerDialog d={fenetre?.type === 'payer' ? fenetre.d : null} onClose={fermer} onFait={() => void charger()} />
       <PreuveDialog d={fenetre?.type === 'preuve' ? fenetre.d : null} onClose={fermer} onFait={() => void charger()} />
       <FactureDialog d={fenetre?.type === 'facture' ? fenetre.d : null} onClose={fermer} onFait={() => void charger()} />
+      <ReliquatDialog d={fenetre?.type === 'reliquat' ? fenetre.d : null} onClose={fermer} onFait={() => void charger()} />
       <DetailDecaissementDialog id={detailId} onClose={() => setDetailId(null)} />
     </div>
   );

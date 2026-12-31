@@ -86,7 +86,7 @@ Pour une dépense qui n'est sur aucune ligne de budget (imprévu, urgence).
 |---|---|---|
 | **À valider** | Tout membre d'un département, pour un de ses départements | « Demande hors budget » : département, catégorie, objet, montant, bénéficiaire, et **pourquoi c'est hors budget**. Le responsable du département est prévenu. |
 | **Validée** | Comptable ou administrateur | Le comptable **valide et oriente** en une fois (moyen, caisse), sauf pour sa propre demande. L'administrateur **valide** ; la demande va alors au comptable pour l'orientation. Refus possible, avec motif. |
-| **À payer → Payée → Justifiée** | Comme pour le budget | Sortie de caisse **hors budget**, avec le département et la catégorie (visible dans le journal de caisse et les rapports par département). Même preuve, mêmes relances, même blocage, même reliquat. |
+| **À payer → Payée → Justifiée** | Comme pour le budget | Sortie de caisse **hors budget**, avec le département et la catégorie (visible dans le journal de caisse et les rapports par département). Même preuve, mêmes relances, même reliquat (jamais de blocage). |
 
 - Pas de réservation (il n'y a pas de ligne) ; le solde de la caisse reste contrôlé au paiement.
 - L'administrateur reçoit une notification à chaque validation hors budget faite par le comptable.
@@ -118,11 +118,15 @@ et factures prestataires. Deux demandes en même temps ne peuvent donc pas dépa
   ces personnes (et le comptable) voient et paient ce qui est envoyé à cette caisse. Il faut en plus que
   leur rôle ait le droit « Saisir au journal de caisse » (décidé le 30/12/2026) : sans lui, la liste ne
   les propose pas et ne leur donne rien. Le comptable paie sur toutes les caisses.
-- **Blocage après 72 h sans preuve** : une personne qui a un décaissement payé sans preuve depuis plus
-  de 72 h ouvrées peut encore demander, mais sa demande est marquée **bloquée** : le comptable ne
-  l'oriente qu'en la débloquant, avec un motif.
+- **Preuve en retard (72 h)** : plus de blocage (30/12/2026). Avertissement ⚠ au demandeur (« sans
+  preuve, ce montant pourra être retenu sur votre rémunération de fin de mois ») et ⚠ à côté de son nom
+  pour le comptable.
 - **Retour du reliquat** : on a donné 50 000 et la facture fait 45 000 → « Retour de reliquat » de
-  5 000 : entrée dans la même caisse, et la ligne récupère les 5 000.
+  5 000 : entrée dans la même caisse, et la ligne récupère les 5 000 (campagne sans budget : la dépense
+  de la proforma diminue d'autant). Enregistré par qui reçoit l'argent (personne autorisée sur la
+  caisse, ou comptable), jamais par le demandeur, une seule fois ; pas avec un bon de commande (la
+  différence se règle sur le bon). Un retour ne s'annule pas, et un paiement dont le reliquat est rendu
+  non plus.
 - **Traçabilité** : chaque étape (qui, quand, montant, motif) va dans l'historique du budget. Rien
   n'est supprimé : un paiement fait par erreur s'annule par une contre-écriture, comme aujourd'hui.
 
@@ -133,9 +137,13 @@ Délais comptés en heures ouvrées (lundi → vendredi), comme la règle actuel
 | Moment | Qui est prévenu |
 |---|---|
 | Paiement fait | Demandeur et responsable du département : « preuve attendue » |
-| 24 h sans preuve | Rappel au demandeur et au payeur |
-| 72 h sans preuve | Alerte au comptable, au demandeur et au payeur ; le demandeur est bloqué |
-| Chaque soir | La liste des preuves manquantes (déjà envoyée à la DG) inclut les décaissements |
+| 24 h sans preuve | Rappel au demandeur et au payeur (une fois) |
+| 72 h sans preuve | Alerte au comptable, au demandeur et au payeur, avec l'avertissement ⚠ (une fois) |
+| Facture d'un prestataire payé sur devis | Relance au demandeur, au payeur et aux comptables tous les 3 jours ouvrés tant qu'elle manque |
+| Chaque soir | L'état du soir (DG, comptables en copie) a une section « Décaissements sans preuve » (une preuve refusée y compte) |
+
+Les relances partent toutes seules les jours ouvrés, de 8 h à 18 h (minuterie interne de l'application,
+déjà utilisée pour l'état du soir). Un refus de preuve les remet à zéro : le délai repart du refus.
 
 ## Notifications (nouveaux événements, canal réglable dans Paramètres)
 
@@ -205,9 +213,9 @@ Délais comptés en heures ouvrées (lundi → vendredi), comme la règle actuel
    le budget) ; prestataire avec bon (avance ou solde), sur sa facture, ou sans bon sur devis joint ;
    facture attendue sur la fiche du prestataire ; montants des bons et factures réservés par les
    demandes en cours ; plus aucun blocage, seulement des avertissements ⚠.
-4. **Preuves et reliquat** : relances (24 h, 72 h ; facture de prestataire tous les 3 jours ouvrés,
-   tâche planifiée), retour de reliquat, ajout au rapport du soir (une preuve refusée y compte comme
-   manquante).
+4. **Preuves et reliquat** — fait (migration `20270101130000`) : relances (24 h, 72 h ; facture de
+   prestataire tous les 3 jours ouvrés, minuterie interne), retour de reliquat, section « Décaissements
+   sans preuve » dans l'état du soir (une preuve refusée y compte comme manquante).
 5. **Formulaire de budget** : retrait du moyen de paiement des lignes (formulaire, budget collectif,
    demande d'ajout de ligne) et des totaux par moyen.
 

@@ -6,8 +6,12 @@
  * Le changement d'étape se fait par une mise à jour conditionnelle (« seulement si l'étape est
  * encore X ») : deux clics simultanés ne font jamais deux paiements ni deux décisions.
  */
-import { ActionBudget, CategorieDepense, NatureDepense, Prisma, SourceDepense, StatutFactureFournisseur, StatutLigneBudget } from "@prisma/client";
-import { BUDGET_EPSILON, etatDepensable, getLigneDisponible, logBudget } from "@/lib/budgetSuivi";
+import { ActionBudget, CategorieDepense, NatureDepense, OperationType, PaiementType, Prisma, SourceDepense, StatutFactureFournisseur, StatutLigneBudget } from "@prisma/client";
+import { BUDGET_EPSILON, etatDepensable, getLigneDisponible, logBudget, recalculerStatutBudget } from "@/lib/budgetSuivi";
+import { recordCashMovement } from "@/lib/cashJournal";
+import { safeCreatedById } from "@/lib/authz";
+import { verrouillerProforma } from "@/lib/annulationEcriture";
+import { journaliserProforma } from "@/lib/proformaHistoriqueServeur";
 import { budgetsDeLaProforma, enregistrerDepense } from "@/lib/depenses/enregistrerDepense";
 import { controlerPaiementCommande, controlerPaiementFacture, controlerPaiementFactureSansBudget, PaiementCommandeError } from "@/lib/commandeFournisseurSuivi";
 import { exigeBonDeCommande } from "@/lib/typeFournisseur";
@@ -30,7 +34,8 @@ import {
   refusPaiement,
   refusPreuve,
   refusValidationHorsBudget,
-  type ActionDecaissement,
+  refusReliquat,
+  type ActionChangeantEtape,
   type CompteDecaissement,
   type StatutDecaissementValue,
 } from "@/lib/decaissements/regles";
@@ -83,7 +88,7 @@ const libelleObjet = (d: { horsBudget: boolean; ligne: { designation: string } |
 async function changerEtape(
   db: Db,
   d: { id: string; statut: StatutDecaissementValue },
-  action: ActionDecaissement,
+  action: ActionChangeantEtape,
   data: Prisma.DecaissementBudgetUncheckedUpdateManyInput
 ) {
   const refus = refusEtape(d.statut, action);
@@ -534,6 +539,10 @@ export async function refuserPreuveDecaissement(db: Db, c: CompteServeurDecaisse
     justifieAt: null,
     motifPreuveRefusee: m,
     preuveRefuseeAt: new Date(),
+    // Les relances repartent du refus (rappel 24 h, retard 72 h, facture tous les 3 jours ouvrés).
+    rappelPreuveAt: null,
+    alertePreuveAt: null,
+    relanceFactureAt: null,
     ...(factureARetirer ? { factureFournisseurId: null } : {}),
   });
   if (factureARetirer) {
@@ -607,3 +616,117 @@ export async function joindreFacturePrestataire(
   );
   return { facture, ecart: ecart > BUDGET_EPSILON ? ecart : 0 };
 }
+
+// ── Retour de reliquat ───────────────────────────────────────────────────────────────────────
+
+/**
+ * Retour de reliquat : une partie de l'argent remis revient à la caisse (ex. 50 000 donnés, facture de
+ * 45 000 → 5 000 rendus). Enregistré par qui reçoit l'argent (personne autorisée sur la caisse, ou le
+ * comptable), une seule fois, au plus le montant payé :
+ * - entrée (RECETTE) dans la caisse du paiement, avec la catégorie de la sortie ;
+ * - sur budget : dépense négative sur la même ligne, adossée à cette entrée — la ligne récupère le
+ *   montant (le consommé est la somme des dépenses) ;
+ * - campagne : la dépense imputée à la proforma diminue d'autant (paiement négatif).
+ * Ne s'annule pas (lib/annulationEcriture.ts, annulation des dépenses de budget).
+ */
+export async function retournerReliquatDecaissement(db: Db, c: CompteServeurDecaissement, id: string, e: { montant: number; note?: string | null }) {
+  const d = await trouver(db, id);
+  const refusE = refusEtape(d.statut, "reliquat");
+  if (refusE) throw new DecaissementError(refusE, 409);
+  const refus = refusReliquat(c, d);
+  if (refus) throw new DecaissementError(refus, d.montantReliquat !== null ? 409 : 403);
+  const montant = Math.round(e.montant * 100) / 100;
+  const paye = Number(d.montant);
+  if (!(montant > 0)) throw new DecaissementError("Indiquez le montant rendu.");
+  if (montant > paye + BUDGET_EPSILON) throw new DecaissementError(`Le montant rendu (${fcfa(montant)}) dépasse le montant payé (${fcfa(paye)}).`);
+
+  // Écriture du paiement : sa caisse, sa catégorie, et la dépense sur la proforma s'il y en a une.
+  const depense = d.budgetDepenseId
+    ? await db.budgetDepense.findUnique({
+        where: { id: d.budgetDepenseId },
+        select: { cashJournalEntryId: true, modePaiement: true, invoiceId: true, ligneId: true, demandeBudgetId: true, annuleeAt: true },
+      })
+    : null;
+  const ecritureId = depense?.cashJournalEntryId ?? d.cashJournalEntryId;
+  if (!ecritureId) throw new DecaissementError("Ce décaissement n'a pas encore été payé.", 409);
+  if (depense?.annuleeAt) throw new DecaissementError("La dépense de ce décaissement a été annulée : il n'y a rien à rendre.", 409);
+  const ecriture = await db.cashJournal.findUnique({
+    where: { id: ecritureId },
+    select: { cashRegisterId: true, categorie: true, annulation: { select: { id: true } }, paiement: { select: { invoiceId: true, methode: true } } },
+  });
+  if (!ecriture) throw new DecaissementError("Écriture du paiement introuvable.");
+  if (ecriture.annulation) throw new DecaissementError("Le paiement de ce décaissement a été annulé : il n'y a rien à rendre.", 409);
+
+  const maintenant = new Date();
+  // Une seule fois, même à deux en même temps.
+  const { count } = await db.decaissementBudget.updateMany({
+    where: { id: d.id, montantReliquat: null, statut: { in: ["PAYEE", "JUSTIFIEE"] } },
+    data: { montantReliquat: montant, reliquatAt: maintenant, reliquatParEmail: c.email, reliquatParNom: c.nom },
+  });
+  if (count === 0) throw new DecaissementError("Ce décaissement vient d'être traité par quelqu'un d'autre : rechargez la page.", 409);
+
+  // Toujours la proforma avant la caisse (même ordre que les autres mouvements) : pas de blocage croisé.
+  const p = ecriture.paiement;
+  if (p) await verrouillerProforma(db, p.invoiceId);
+  const note = texte(e.note);
+  const libelle = `Retour de reliquat — décaissement ${d.numero} — ${libelleObjet(d)} — ${d.beneficiaireNom}`;
+  const entree = await recordCashMovement(db, {
+    cashRegisterId: ecriture.cashRegisterId,
+    type: OperationType.RECETTE,
+    montant,
+    libelle: note ? `${libelle} — ${note}` : libelle,
+    date_operation: maintenant,
+    createdById: c.userId,
+    categorie: ecriture.categorie,
+  });
+
+  if (p) {
+    await db.paiement.create({
+      data: {
+        invoiceId: p.invoiceId,
+        montant: -montant,
+        type: PaiementType.DEPENSE,
+        datePaiement: maintenant,
+        methode: p.methode,
+        reference: d.numero,
+        notes: `Retour de reliquat — décaissement ${d.numero}`,
+        cashJournalEntryId: entree.id,
+        createdById: await safeCreatedById(db, c.userId),
+      },
+    });
+    await journaliserProforma(
+      db,
+      p.invoiceId,
+      "DEPENSE",
+      `Retour de reliquat de ${fcfa(montant)} (décaissement ${d.numero}) : la dépense diminue d'autant`,
+      { email: c.email, nom: c.nom },
+      { montant: -montant, ecriture: entree.id }
+    );
+  }
+
+  if (depense) {
+    await db.budgetDepense.create({
+      data: {
+        demandeBudgetId: depense.demandeBudgetId,
+        ligneId: depense.ligneId,
+        montant: -montant,
+        dateDepense: maintenant,
+        nomReceveur: d.beneficiaireNom,
+        modePaiement: depense.modePaiement,
+        notes: `Retour de reliquat — décaissement ${d.numero}${note ? ` — ${note}` : ""}`,
+        cashRegisterId: ecriture.cashRegisterId,
+        cashJournalEntryId: entree.id,
+        invoiceId: depense.invoiceId,
+        sansJustificatif: false,
+        source: SourceDepense.MANUEL,
+        createdByEmail: c.email,
+      },
+    });
+    await recalculerStatutBudget(db, depense.demandeBudgetId);
+  }
+
+  await db.decaissementBudget.update({ where: { id: d.id }, data: { reliquatEcritureId: entree.id } });
+  await journal(db, d, c, ActionBudget.DECAISSEMENT_RELIQUAT, `${fcfa(montant)} rendus à la caisse (écriture n° ${entree.id})${note ? ` — ${note}` : ""}`, montant);
+  return { decaissement: d, montant, ecriture: entree };
+}
+

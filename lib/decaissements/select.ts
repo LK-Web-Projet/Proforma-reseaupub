@@ -45,4 +45,9 @@ export const SELECT_DECAISSEMENT = {
   factureFournisseur: { select: { id: true, reference: true } },
   factureAttendue: true,
   pieces: { select: { id: true, url: true, fileName: true } },
+  commandeId: true,
+  // Retour de reliquat.
+  montantReliquat: true,
+  reliquatAt: true,
+  reliquatParNom: true,
 } as const;

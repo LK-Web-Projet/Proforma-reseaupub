@@ -18,6 +18,7 @@ import {
   payerDecaissement,
   refuserDecaissement,
   refuserPreuveDecaissement,
+  retournerReliquatDecaissement,
   validerDecaissement,
 } from "@/lib/decaissements/serveur";
 import {
@@ -27,6 +28,7 @@ import {
   notifierDecaissementRefuse,
   notifierDecaissementValide,
   notifierPreuveDecaissementRefusee,
+  notifierReliquatRendu,
 } from "@/lib/email/decaissement";
 
 // Actions sur un décaissement (docs/plan-decaissements-budget.md).
@@ -88,6 +90,11 @@ const schemaJson = z.discriminatedUnion("action", [
   }),
   z.object({ action: z.literal("refuser"), motif: z.string().max(1000) }),
   z.object({ action: z.literal("refuserPreuve"), motif: z.string().max(1000) }),
+  z.object({
+    action: z.literal("reliquat"),
+    montant: z.coerce.number().positive("Indiquez le montant rendu."),
+    note: z.string().max(500).optional().nullable(),
+  }),
 ]);
 
 const reponseErreur = (id: string, error: unknown) => {
@@ -112,7 +119,7 @@ async function apres(id: string, numero: string, envoi: (d: Awaited<ReturnType<t
  * POST /api/decaissements/[id]
  * - JSON `{ action }` : annuler (demandeur) ; valider (hors budget : comptable ou administrateur) ;
  *   orienter (moyen, caisse ; hors budget à valider : validé en même temps) ; refuser (motif) ;
- *   refuserPreuve (motif).
+ *   refuserPreuve (motif) ; reliquat (montant rendu à la caisse, note).
  * - Formulaire (fichiers) `action=payer` (référence, preuves facultatives) ou `action=joindrePreuve`.
  */
 export async function POST(request: NextRequest, { params }: Params) {
@@ -197,6 +204,11 @@ export async function POST(request: NextRequest, { params }: Params) {
         const d = await prisma.decaissementBudget.findUnique({ where: { id }, select: { numero: true } });
         await prisma.$transaction((tx) => refuserPreuveDecaissement(tx, compte, id, data.motif), opts);
         await apres(id, d?.numero ?? id, (x) => notifierPreuveDecaissementRefusee(x, acteur));
+        break;
+      }
+      case "reliquat": {
+        const r = await prisma.$transaction((tx) => retournerReliquatDecaissement(tx, compte, id, { montant: data.montant, note: data.note }), opts);
+        await apres(id, r.decaissement.numero, (x) => notifierReliquatRendu(x, acteur));
         break;
       }
     }

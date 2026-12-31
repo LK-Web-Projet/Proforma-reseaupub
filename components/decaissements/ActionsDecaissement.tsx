@@ -78,6 +78,12 @@ function Resume({ d }: { d: DecaissementEcran }) {
         </div>
       )}
       {d.horsBudget && d.raisonHorsBudget && <div className="text-xs text-amber-800">Pourquoi sans budget : {d.raisonHorsBudget}</div>}
+      {d.montantReliquat != null && (
+        <div className="text-xs text-emerald-800">
+          Reliquat rendu à la caisse : <span className="font-medium">{fcfa(Number(d.montantReliquat))}</span>
+          {d.reliquatParNom ? ` (reçu par ${d.reliquatParNom})` : ''}
+        </div>
+      )}
       {d.demandeurEnRetard && (
         <div className="flex items-center gap-1 text-xs text-amber-800">
           <AlertTriangle className="h-3.5 w-3.5" /> Le demandeur a des preuves en retard (plus de 72 h).
@@ -420,6 +426,65 @@ export function FactureDialog({ d, onClose, onFait }: FenetreProps) {
   );
 }
 
+/**
+ * Retour de reliquat : une partie de l'argent remis revient à la caisse. Enregistré par qui reçoit
+ * l'argent (personne autorisée sur la caisse, ou comptable). Une seule fois ; sur budget, la ligne
+ * récupère le montant.
+ */
+export function ReliquatDialog({ d, onClose, onFait }: FenetreProps) {
+  const [montant, setMontant] = useState('');
+  const [note, setNote] = useState('');
+  const [envoi, setEnvoi] = useState(false);
+  useEffect(() => {
+    setMontant('');
+    setNote('');
+  }, [d]);
+  const paye = d ? Number(d.montant) : 0;
+  const montantNum = Number(montant) || 0;
+
+  const envoyer = async () => {
+    if (!d) return;
+    if (!(montantNum > 0)) return void toast.error('Indiquez le montant rendu.');
+    if (montantNum > paye + 0.005) return void toast.error(`Le montant rendu dépasse le montant payé (${fcfa(paye)}).`);
+    setEnvoi(true);
+    const ok = await actionDecaissement(d.id, { action: 'reliquat', montant: montantNum, note });
+    setEnvoi(false);
+    if (ok) {
+      toast.success(`${fcfa(montantNum)} rendus à la caisse.`);
+      onFait();
+      onClose();
+    }
+  };
+
+  return (
+    <Dialog open={!!d} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Retour de reliquat</DialogTitle>
+          <DialogDescription>
+            {d
+              ? `L'argent rendu entre dans la caisse « ${d.cashRegister?.name ?? '—'} ».${d.horsBudget ? '' : ' La ligne du budget récupère ce montant.'} À faire une seule fois.`
+              : ''}
+          </DialogDescription>
+        </DialogHeader>
+        {d && <Resume d={d} />}
+        <div className="space-y-1">
+          <label className="text-sm font-medium">Montant rendu * (au plus {fcfa(paye)})</label>
+          <Input type="number" min={0} value={montant} onChange={(e) => setMontant(e.target.value)} />
+        </div>
+        <div className="space-y-1">
+          <label className="text-sm font-medium">Note (facultatif)</label>
+          <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Ex. : facture de 45 000 sur 50 000 remis" maxLength={500} />
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={envoi}>Annuler</Button>
+          <Button onClick={() => void envoyer()} loading={envoi} disabled={envoi}>Enregistrer le retour</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 interface Detail {
   decaissement: DecaissementEcran;
   historique: { id: string; action: string; details: string | null; montant: string | number | null; auteurNom: string | null; auteurEmail: string; createdAt: string }[];
@@ -434,6 +499,7 @@ const LIBELLES_HISTORIQUE: Record<string, string> = {
   DECAISSEMENT_PAYE: 'Payé',
   DECAISSEMENT_PREUVE: 'Preuve jointe',
   DECAISSEMENT_PREUVE_REFUSEE: 'Preuve refusée',
+  DECAISSEMENT_RELIQUAT: 'Reliquat rendu',
 };
 
 /** Détail d'une demande : étapes, historique et preuves jointes. */

@@ -33,6 +33,8 @@ export const LIBELLES_STATUT_DECAISSEMENT: Record<StatutDecaissementValue, strin
 /** Délais de la preuve, en heures ouvrées (lundi → vendredi) après le paiement. */
 export const HEURES_RAPPEL_PREUVE = 24;
 export const HEURES_RETARD_PREUVE = 72;
+/** Facture d'un prestataire payé sur devis : relance tous les 3 jours ouvrés tant qu'elle manque. */
+export const HEURES_RELANCE_FACTURE = 72;
 
 export const CODE_MOBILE_MONEY = "MOBILE_MONEY";
 export const CODE_CHEQUE = "CHEQUE";
@@ -40,7 +42,10 @@ export const CODE_VIREMENT = "VIREMENT";
 
 // ── Étapes ───────────────────────────────────────────────────────────────────────────────────
 
-export type ActionDecaissement = "valider" | "orienter" | "refuser" | "annuler" | "payer" | "joindrePreuve" | "refuserPreuve";
+export type ActionDecaissement = "valider" | "orienter" | "refuser" | "annuler" | "payer" | "joindrePreuve" | "refuserPreuve" | "reliquat";
+
+/** Actions qui font changer d'étape (le retour de reliquat laisse la demande où elle est). */
+export type ActionChangeantEtape = Exclude<ActionDecaissement, "reliquat">;
 
 /** Étapes depuis lesquelles chaque action est possible. */
 export const ETAPES_DE_DEPART: Record<ActionDecaissement, readonly StatutDecaissementValue[]> = {
@@ -55,10 +60,12 @@ export const ETAPES_DE_DEPART: Record<ActionDecaissement, readonly StatutDecaiss
   // Une preuve de plus peut s'ajouter à une demande déjà justifiée.
   joindrePreuve: ["PAYEE", "JUSTIFIEE"],
   refuserPreuve: ["JUSTIFIEE"],
+  // Argent rendu à la caisse (facture plus petite que le montant remis), une fois payé.
+  reliquat: ["PAYEE", "JUSTIFIEE"],
 };
 
 /** Étape atteinte après chaque action. */
-export const ETAPE_ARRIVEE: Record<ActionDecaissement, StatutDecaissementValue> = {
+export const ETAPE_ARRIVEE: Record<ActionChangeantEtape, StatutDecaissementValue> = {
   valider: "DEMANDEE",
   orienter: "A_PAYER",
   refuser: "REFUSEE",
@@ -90,6 +97,8 @@ export function refusEtape(statut: StatutDecaissementValue, action: ActionDecais
       return "La preuve se joint une fois le décaissement payé.";
     case "refuserPreuve":
       return "Aucune preuve à refuser : le décaissement n'est pas justifié.";
+    case "reliquat":
+      return "Le reliquat se rend une fois le décaissement payé.";
   }
 }
 
@@ -120,7 +129,7 @@ export function proposerPaiement(opts: {
 /** Référence du paiement exigée (n° de transaction, de chèque, de virement) : tout sauf les espèces. */
 export const referenceRequise = (modePaiement: string | null | undefined): boolean => !!modePaiement && modePaiement !== CODE_ESPECES;
 
-// ── Preuve et blocage ────────────────────────────────────────────────────────────────────────
+// ── Preuve et relances ───────────────────────────────────────────────────────────────────────
 
 export type EtatPreuve = "SANS_OBJET" | "JUSTIFIEE" | "ATTENDUE" | "RAPPEL" | "RETARD";
 
@@ -130,7 +139,7 @@ export type EtatPreuve = "SANS_OBJET" | "JUSTIFIEE" | "ATTENDUE" | "RAPPEL" | "R
  * - JUSTIFIEE  : preuve jointe ;
  * - ATTENDUE   : payé depuis moins de 24 h ouvrées ;
  * - RAPPEL     : payé depuis 24 h ouvrées ou plus (rappel au demandeur et au payeur) ;
- * - RETARD     : payé depuis 72 h ouvrées ou plus (alerte au comptable, demandeur bloqué).
+ * - RETARD     : payé depuis 72 h ouvrées ou plus (alerte au comptable ; avertissement ⚠, jamais de blocage).
  * Après une preuve refusée, le délai repart du refus.
  */
 export function etatPreuve(
@@ -146,12 +155,43 @@ export function etatPreuve(
   return "ATTENDUE";
 }
 
-/** Le demandeur a-t-il un décaissement payé sans preuve depuis 72 h ouvrées ou plus ? */
-export function demandeurBloque(
-  sesDecaissements: readonly { statut: StatutDecaissementValue; payeAt?: Date | string | null; preuveRefuseeAt?: Date | string | null }[],
-  maintenant: Date = new Date()
-): boolean {
-  return sesDecaissements.some((d) => etatPreuve(d, maintenant) === "RETARD");
+/** Décaissement tel que la minuterie des relances le lit. */
+export interface DecaissementPourRelance {
+  statut: StatutDecaissementValue;
+  payeAt?: Date | string | null;
+  preuveRefuseeAt?: Date | string | null;
+  factureAttendue?: boolean;
+  factureFournisseurId?: string | null;
+  rappelPreuveAt?: Date | string | null;
+  alertePreuveAt?: Date | string | null;
+  relanceFactureAt?: Date | string | null;
+}
+
+export type RelanceDecaissement = "RAPPEL" | "RETARD" | "FACTURE";
+
+/** Facture du prestataire encore attendue (payé sur devis, facture pas encore jointe). */
+export const factureManquante = (d: { statut: StatutDecaissementValue; factureAttendue?: boolean; factureFournisseurId?: string | null }) =>
+  d.statut === "PAYEE" && !!d.factureAttendue && !d.factureFournisseurId;
+
+/**
+ * Relance à envoyer maintenant, ou null :
+ * - FACTURE : facture du prestataire attendue, tous les 3 jours ouvrés depuis le paiement (ou le refus
+ *   de la facture), puis depuis la dernière relance ;
+ * - RETARD  : preuve en retard (72 h ouvrées), une seule fois ;
+ * - RAPPEL  : preuve attendue depuis 24 h ouvrées, une seule fois (pas si le retard est déjà là).
+ * Un refus de preuve remet les relances à zéro : le délai repart du refus.
+ */
+export function relanceDue(d: DecaissementPourRelance, maintenant: Date = new Date()): RelanceDecaissement | null {
+  if (d.statut !== "PAYEE" || !d.payeAt) return null;
+  if (d.factureAttendue) {
+    if (d.factureFournisseurId) return null;
+    const depuis = d.relanceFactureAt ?? d.preuveRefuseeAt ?? d.payeAt;
+    return maintenant.getTime() >= echeanceJustificatif(depuis, HEURES_RELANCE_FACTURE).getTime() ? "FACTURE" : null;
+  }
+  const etat = etatPreuve(d, maintenant);
+  if (etat === "RETARD") return d.alertePreuveAt ? null : "RETARD";
+  if (etat === "RAPPEL") return d.rappelPreuveAt ? null : "RAPPEL";
+  return null;
 }
 
 // ── Qui peut faire quoi ──────────────────────────────────────────────────────────────────────
@@ -215,6 +255,23 @@ export function refusPaiement(c: CompteDecaissement, d: { cashRegisterId: number
   return "Vous n'êtes pas autorisé à payer sur cette caisse.";
 }
 
+/**
+ * Retour de reliquat (argent rendu à la caisse) : enregistré par qui reçoit l'argent — une personne
+ * autorisée sur la caisse du paiement, ou le comptable —, jamais par le demandeur lui-même. Une seule
+ * fois par décaissement, et pas avec un bon de commande (la différence se règle sur le bon).
+ */
+export function refusReliquat(
+  c: CompteDecaissement,
+  d: { cashRegisterId: number | null; demandeParEmail: string; montantReliquat?: unknown; commandeId?: string | null }
+): string | null {
+  if (d.montantReliquat != null) return "Le reliquat de ce décaissement est déjà rendu.";
+  if (d.commandeId) return "Avec un bon de commande, la différence se règle sur le bon.";
+  if (memeEmail(c.email, d.demandeParEmail)) return "Vous ne pouvez pas enregistrer le retour de votre propre décaissement : la personne qui reçoit l'argent à la caisse le fait.";
+  if (c.canPay) return null;
+  if (d.cashRegisterId !== null && c.caissesPayees.includes(d.cashRegisterId)) return null;
+  return "Seuls le comptable et les personnes autorisées sur cette caisse enregistrent un retour de reliquat.";
+}
+
 /** Annuler : le demandeur seul, avant paiement (le comptable, lui, refuse avec un motif). */
 export function refusAnnulation(c: CompteDecaissement, d: { demandeParEmail: string }): string | null {
   return memeEmail(c.email, d.demandeParEmail) ? null : "Seule la personne qui a fait la demande peut l'annuler.";
@@ -246,6 +303,8 @@ export interface DecaissementPourDroits {
   demandeParEmail: string;
   payeParEmail: string | null;
   cashRegisterId: number | null;
+  montantReliquat?: unknown; // Decimal, nombre ou null : seule sa présence compte
+  commandeId?: string | null;
 }
 
 /** Actions que ce compte peut faire sur cette demande, à son étape actuelle (boutons à afficher). */
@@ -261,6 +320,7 @@ export function actionsPossibles(c: CompteDecaissement, d: DecaissementPourDroit
     ...ok("payer", !refusPaiement(c, d)),
     ...ok("joindrePreuve", !refusPreuve(c, d)),
     ...ok("refuserPreuve", peutRefuserPreuve(c)),
+    ...ok("reliquat", !refusReliquat(c, d)),
   ];
 }
 

@@ -9,8 +9,9 @@ import assert from "node:assert/strict";
 import type { Prisma } from "@prisma/client";
 import {
   actionsPossibles,
-  demandeurBloque,
   ongletsVisibles,
+  relanceDue,
+  refusReliquat,
   etatPreuve,
   peutOrienter,
   peutRefuser,
@@ -37,6 +38,7 @@ import {
   refuserPreuveDecaissement,
   joindreFacturePrestataire,
   caissesPayeesDuCompte,
+  retournerReliquatDecaissement,
 } from "@/lib/decaissements/serveur";
 import { filtreOnglet } from "@/lib/decaissements/vues";
 
@@ -108,7 +110,7 @@ describe("Décaissements : moyen et caisse proposés", () => {
   });
 });
 
-describe("Décaissements : preuve et blocage", () => {
+describe("Décaissements : preuve et relances", () => {
   // Lundi 7 décembre 2026, 10 h au Bénin (9 h UTC).
   const payeLundi = new Date("2026-12-07T09:00:00Z");
   const payee = (payeAt: Date, preuveRefuseeAt?: Date) => ({ statut: "PAYEE" as const, payeAt, preuveRefuseeAt });
@@ -135,11 +137,25 @@ describe("Décaissements : preuve et blocage", () => {
     assert.equal(etatPreuve({ statut: "A_PAYER" }), "SANS_OBJET");
   });
 
-  it("bloqué dès qu'un décaissement payé est sans preuve depuis 72 h ouvrées", () => {
-    const jeudi = new Date("2026-12-10T09:00:00Z");
-    assert.equal(demandeurBloque([payee(payeLundi)], jeudi), true);
-    assert.equal(demandeurBloque([payee(payeLundi)], new Date("2026-12-09T09:00:00Z")), false);
-    assert.equal(demandeurBloque([{ statut: "JUSTIFIEE", payeAt: payeLundi }], jeudi), false);
+  it("relance : rappel à 24 h, puis retard à 72 h, une fois chacun", () => {
+    assert.equal(relanceDue(payee(payeLundi), new Date("2026-12-08T08:59:00Z")), null);
+    assert.equal(relanceDue(payee(payeLundi), new Date("2026-12-08T09:00:00Z")), "RAPPEL");
+    const rappele = { ...payee(payeLundi), rappelPreuveAt: new Date("2026-12-08T09:05:00Z") };
+    assert.equal(relanceDue(rappele, new Date("2026-12-09T09:00:00Z")), null, "rappel déjà envoyé");
+    assert.equal(relanceDue(rappele, new Date("2026-12-10T09:00:00Z")), "RETARD");
+    assert.equal(relanceDue({ ...rappele, alertePreuveAt: new Date("2026-12-10T09:05:00Z") }, new Date("2026-12-11T09:00:00Z")), null, "alerte déjà envoyée");
+    assert.equal(relanceDue(payee(payeLundi), new Date("2026-12-10T09:00:00Z")), "RETARD", "le retard passe avant un rappel jamais envoyé");
+    assert.equal(relanceDue({ statut: "JUSTIFIEE", payeAt: payeLundi }, new Date("2026-12-10T09:00:00Z")), null);
+  });
+
+  it("facture du prestataire attendue : relance tous les 3 jours ouvrés tant qu'elle manque", () => {
+    const surDevis = { ...payee(payeLundi), factureAttendue: true, factureFournisseurId: null };
+    assert.equal(relanceDue(surDevis, new Date("2026-12-10T08:59:00Z")), null);
+    assert.equal(relanceDue(surDevis, new Date("2026-12-10T09:00:00Z")), "FACTURE");
+    const relancee = { ...surDevis, relanceFactureAt: new Date("2026-12-10T09:00:00Z") };
+    assert.equal(relanceDue(relancee, new Date("2026-12-14T09:00:00Z")), null, "pas avant 3 jours ouvrés (week-end exclu)");
+    assert.equal(relanceDue(relancee, new Date("2026-12-15T09:00:00Z")), "FACTURE");
+    assert.equal(relanceDue({ ...surDevis, factureFournisseurId: "fac-1" }, new Date("2026-12-15T09:00:00Z")), null, "facture jointe");
   });
 });
 
@@ -425,7 +441,16 @@ describe("Décaissements : boutons et onglets", () => {
     assert.deepEqual(actionsPossibles(comptableR, d("A_VALIDER")), ["valider", "orienter", "refuser"]);
     assert.deepEqual(actionsPossibles(comptableR, d("DEMANDEE")), ["orienter", "refuser"]);
     assert.deepEqual(actionsPossibles(comptableR, d("A_PAYER")), ["orienter", "refuser", "payer"]);
-    assert.deepEqual(actionsPossibles(comptableR, d("JUSTIFIEE")), ["joindrePreuve", "refuserPreuve"]);
+    assert.deepEqual(actionsPossibles(comptableR, d("JUSTIFIEE")), ["joindrePreuve", "refuserPreuve", "reliquat"]);
+  });
+
+  it("retour de reliquat : qui reçoit l'argent à la caisse (ou le comptable), une fois, jamais le demandeur, pas avec un bon", () => {
+    assert.deepEqual(actionsPossibles(caissier, d("PAYEE")), ["reliquat"]);
+    assert.equal(refusReliquat(caissier, d("PAYEE", { cashRegisterId: 1 })), "Seuls le comptable et les personnes autorisées sur cette caisse enregistrent un retour de reliquat.");
+    assert.match(refusReliquat(compte(), d("PAYEE"))!, /propre décaissement/);
+    assert.match(refusReliquat(comptableR, d("PAYEE", { montantReliquat: 5000 }))!, /déjà rendu/);
+    assert.match(refusReliquat(comptableR, d("PAYEE", { commandeId: "bc-1" }))!, /bon de commande/);
+    assert.ok(!actionsPossibles(comptableR, d("A_PAYER")).includes("reliquat"), "pas avant le paiement");
   });
 
   it("le comptable ne valide ni n'oriente sa propre demande hors budget ; il oriente sa demande sur budget", () => {
@@ -594,5 +619,99 @@ describe("Décaissements : qui paie sur une caisse (serveur)", () => {
     } as unknown as Prisma.TransactionClient;
     assert.deepEqual(await caissesPayeesDuCompte(db, "u-1"), [2]);
     assert.deepEqual(filtre, { userId: "u-1", user: { active: true, role: { canSaisirCaisse: true } } });
+  });
+});
+
+describe("Décaissements : retour de reliquat (serveur)", () => {
+  const comptableS: CompteServeurDecaissement = {
+    userId: "u-c",
+    nom: "Comptable",
+    email: "comptable@exemple.bj",
+    departementIds: [],
+    canPay: true,
+    canValidateMensuel: false,
+    canManageUsers: false,
+    caissesPayees: [],
+  };
+  const base = (d: Record<string, unknown>, avecProforma = false) => {
+    const ecritures: Record<string, unknown>[] = [];
+    const depenses: Record<string, unknown>[] = [];
+    const paiements: Record<string, unknown>[] = [];
+    const maj: Record<string, unknown>[] = [];
+    const modeles: Record<string, unknown> = {
+      decaissementBudget: {
+        findUnique: async () => ({ ligne: { designation: "Transport" }, departement: null, ...d }),
+        updateMany: async (q: { data: Record<string, unknown> }) => (maj.push(q.data), { count: 1 }),
+        update: async (q: { data: Record<string, unknown> }) => (maj.push(q.data), {}),
+      },
+      budgetDepense: {
+        findUnique: async () => ({ cashJournalEntryId: 40, modePaiement: "ESPECES", invoiceId: null, ligneId: "l-1", demandeBudgetId: "b-1", annuleeAt: null }),
+        create: async (q: { data: Record<string, unknown> }) => (depenses.push(q.data), q.data),
+        groupBy: async () => [],
+      },
+      cashJournal: {
+        findUnique: async () => ({ cashRegisterId: 2, categorie: "TRANSPORT", annulation: null, paiement: avecProforma ? { invoiceId: "pro-1", methode: "ESPECES" } : null }),
+        create: async (q: { data: Record<string, unknown> }) => (ecritures.push(q.data), { id: 99, ...q.data }),
+      },
+      cashRegister: { update: async () => ({}) },
+      verrouillagePeriode: { findFirst: async () => null },
+      paiement: { create: async (q: { data: Record<string, unknown> }) => (paiements.push(q.data), q.data) },
+      user: { findUnique: async () => ({ id: "u-c" }) },
+      demandeBudget: { findUnique: async () => null }, // budget introuvable : statut inchangé
+      // Verrous (caisse, proforma, budget) : la caisse n° 2 et son solde.
+      $queryRaw: async () => [{ id: 2, name: "Caisse", balance: 10_000 }],
+    };
+    // Tout autre accès (historiques) : écriture sans effet.
+    const tx = new Proxy(modeles, {
+      get: (cible, nom: string) => cible[nom] ?? { create: async () => ({}) },
+    }) as unknown as Prisma.TransactionClient;
+    return { tx, ecritures, depenses, paiements, maj };
+  };
+  const paye = {
+    id: "dec-5",
+    numero: "DEC-2026-0005",
+    demandeBudgetId: "b-1",
+    ligneId: "l-1",
+    horsBudget: false,
+    montant: 50_000,
+    statut: "PAYEE",
+    demandeParEmail: "agent@exemple.bj",
+    beneficiaireNom: "Koffi",
+    cashRegisterId: 2,
+    budgetDepenseId: "dep-1",
+    cashJournalEntryId: null,
+    commandeId: null,
+    montantReliquat: null,
+  };
+
+  it("sur budget : entrée en caisse et dépense négative sur la même ligne", async () => {
+    const b = base(paye);
+    const r = await retournerReliquatDecaissement(b.tx, comptableS, "dec-5", { montant: 5_000 });
+    assert.equal(r.montant, 5_000);
+    assert.equal(b.ecritures[0].type, "RECETTE");
+    assert.equal(b.ecritures[0].solde, 15_000, "la caisse récupère l'argent");
+    assert.equal(b.depenses[0].montant, -5_000);
+    assert.equal(b.depenses[0].ligneId, "l-1");
+    assert.equal(b.depenses[0].cashJournalEntryId, 99);
+    assert.equal(b.maj[0].montantReliquat, 5_000);
+    assert.equal(b.maj[1].reliquatEcritureId, 99);
+    assert.equal(b.paiements.length, 0);
+  });
+
+  it("campagne sans budget : la dépense de la proforma diminue d'autant", async () => {
+    const b = base({ ...paye, horsBudget: true, demandeBudgetId: null, ligneId: null, budgetDepenseId: null, cashJournalEntryId: 40, ligne: null }, true);
+    await retournerReliquatDecaissement(b.tx, comptableS, "dec-5", { montant: 5_000 });
+    assert.equal(b.depenses.length, 0, "pas de ligne de budget");
+    assert.equal(b.paiements[0].montant, -5_000);
+    assert.equal(b.paiements[0].invoiceId, "pro-1");
+  });
+
+  it("refuse plus que le montant payé, et le demandeur lui-même", async () => {
+    await assert.rejects(retournerReliquatDecaissement(base(paye).tx, comptableS, "dec-5", { montant: 60_000 }), refusDecaissement(/dépasse le montant payé/));
+    await assert.rejects(
+      retournerReliquatDecaissement(base(paye).tx, { ...comptableS, email: "agent@exemple.bj" }, "dec-5", { montant: 1_000 }),
+      refusDecaissement(/propre décaissement/)
+    );
+    await assert.rejects(retournerReliquatDecaissement(base({ ...paye, montantReliquat: 2_000 }).tx, comptableS, "dec-5", { montant: 1_000 }), refusDecaissement(/déjà rendu/));
   });
 });

@@ -15,6 +15,9 @@ function getAppUrl() {
 
 const fcfa = (n: unknown) => `${new Intl.NumberFormat("fr-FR").format(Number(n))} FCFA`;
 
+/** Avertissement ⚠ (jamais un blocage, décision du 30/12/2026). */
+const AVERTISSEMENT_RETENUE = '<span style="color:#b45309;">⚠ Sans preuve, ce montant pourra être retenu sur votre rémunération de fin de mois.</span>';
+
 /** Décaissement tel qu'il est présenté dans les notifications. */
 export interface DecaissementPourEmail {
   id: string;
@@ -49,7 +52,6 @@ function html(opts: { titre: string; intro: string; d: DecaissementPourEmail; li
       : ["Imputation", `${escapeHtml(d.ligne?.designation ?? "")}${d.demandeBudget ? ` (budget ${escapeHtml(d.demandeBudget.numero)})` : ""}`],
   ];
   if (d.horsBudget && d.raisonHorsBudget) lignes.push(["Pourquoi hors budget", escapeHtml(d.raisonHorsBudget)]);
-  if (d.bloquee) lignes.push(["Attention", '<span style="color:#b91c1c;">Demandeur en retard de preuves (plus de 72 h) : à débloquer avec un motif.</span>']);
   return `
   <div style="font-family:'Segoe UI',Arial,sans-serif;background:#f4f6f8;padding:32px 0;">
     <div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.06);">
@@ -144,6 +146,7 @@ export async function chargerDecaissementPourEmail(id: string) {
       demandeBudget: { select: { numero: true, requesterEmail: true } },
       cashRegister: { select: { name: true } },
       moyenPaiement: { select: { nom: true } },
+      fournisseur: { select: { entreprise: true } },
     },
   });
 }
@@ -212,7 +215,13 @@ export async function notifierDecaissementPaye(d: DecaissementCharge, acteur: st
   await envoyer("DECAISSEMENT_PAYE", [d.demandeParEmail, ...(await responsablesDuDepartement(d.departementId))], acteur, {
     sujet: `Décaissement payé${justifie ? "" : ", preuve attendue"} : ${d.numero} (${fcfa(d.montant)})`,
     titre: justifie ? "Décaissement payé" : "Décaissement payé : preuve attendue",
-    intro: `<strong>${fcfa(d.montant)}</strong> payés à <strong>${escapeHtml(d.beneficiaireNom)}</strong> par ${escapeHtml(d.payeParNom || acteur)}${d.referencePaiement ? ` (réf. ${escapeHtml(d.referencePaiement)})` : ""}.${justifie ? " La preuve est déjà jointe." : " Joignez la preuve (facture, reçu) dans les 24 h ouvrées ; après 72 h, vos nouvelles demandes seront bloquées."}`,
+    intro: `<strong>${fcfa(d.montant)}</strong> payés à <strong>${escapeHtml(d.beneficiaireNom)}</strong> par ${escapeHtml(d.payeParNom || acteur)}${d.referencePaiement ? ` (réf. ${escapeHtml(d.referencePaiement)})` : ""}.${
+      justifie
+        ? " La preuve est déjà jointe."
+        : d.factureAttendue
+          ? ` Joignez la facture de ${escapeHtml(d.fournisseur?.entreprise ?? "du prestataire")} dès qu'elle arrive (relance tous les 3 jours ouvrés). ${AVERTISSEMENT_RETENUE}`
+          : ` Joignez la preuve (facture, reçu) dans les 24 h ouvrées. ${AVERTISSEMENT_RETENUE}`
+    }`,
     d,
     lien: lienDecaissements("mes"),
   });
@@ -228,3 +237,54 @@ export async function notifierPreuveDecaissementRefusee(d: DecaissementCharge, a
     lien: lienDecaissements("mes"),
   });
 }
+
+// ── Étape 4 : relances (minuterie interne) et retour de reliquat ─────────────────────────────
+
+/** Rappel 24 h ouvrées sans preuve → demandeur et payeur. */
+export async function notifierRappelPreuve(d: DecaissementCharge) {
+  await envoyer("DECAISSEMENT_RAPPEL_PREUVE", [d.demandeParEmail, ...(d.payeParEmail ? [d.payeParEmail] : [])], "", {
+    sujet: `Rappel : preuve attendue pour ${d.numero} (${fcfa(d.montant)})`,
+    titre: "Rappel : preuve attendue",
+    intro: `Le décaissement payé à <strong>${escapeHtml(d.beneficiaireNom)}</strong> attend toujours sa preuve (facture, reçu). Joignez-la depuis « Mes demandes ». ${AVERTISSEMENT_RETENUE}`,
+    d,
+    lien: lienDecaissements("mes"),
+  });
+}
+
+/** Preuve en retard (72 h ouvrées) → comptables, demandeur et payeur. */
+export async function notifierPreuveEnRetard(d: DecaissementCharge) {
+  const comptables = await getBudgetRecipients("canPayBudget");
+  await envoyer("DECAISSEMENT_PREUVE_EN_RETARD", [...comptables, d.demandeParEmail, ...(d.payeParEmail ? [d.payeParEmail] : [])], "", {
+    sujet: `⚠ Preuve en retard : ${d.numero} (${fcfa(d.montant)})`,
+    titre: "⚠ Preuve en retard",
+    intro: `Le décaissement payé à <strong>${escapeHtml(d.beneficiaireNom)}</strong> est sans preuve depuis plus de 72 h ouvrées. ${AVERTISSEMENT_RETENUE}`,
+    d,
+    lien: lienDecaissements("en-retard"),
+  });
+}
+
+/** Facture du prestataire toujours attendue (tous les 3 jours ouvrés) → demandeur, payeur, comptables. */
+export async function notifierRelanceFacture(d: DecaissementCharge) {
+  const comptables = await getBudgetRecipients("canPayBudget");
+  const prestataire = escapeHtml(d.fournisseur?.entreprise ?? d.beneficiaireNom);
+  await envoyer("DECAISSEMENT_FACTURE_ATTENDUE", [d.demandeParEmail, ...(d.payeParEmail ? [d.payeParEmail] : []), ...comptables], "", {
+    sujet: `Facture attendue : ${prestataire} — ${d.numero} (${fcfa(d.montant)})`,
+    titre: "Facture du prestataire attendue",
+    intro: `<strong>${prestataire}</strong> a été payé sur devis : sa facture n'est pas encore jointe. Récupérez-la et joignez-la (« Joindre la facture »). <span style="color:#b45309;">⚠ Sans facture, ce montant pourra être retenu sur votre rémunération de fin de mois.</span>`,
+    d,
+    lien: lienDecaissements("mes"),
+  });
+}
+
+/** Reliquat rendu à la caisse → demandeur (reçu) et comptables. */
+export async function notifierReliquatRendu(d: DecaissementCharge, acteur: string) {
+  const comptables = await getBudgetRecipients("canPayBudget");
+  await envoyer("DECAISSEMENT_RELIQUAT", [d.demandeParEmail, ...comptables], acteur, {
+    sujet: `Reliquat rendu : ${fcfa(d.montantReliquat)} — ${d.numero}`,
+    titre: "Reliquat rendu à la caisse",
+    intro: `<strong>${fcfa(d.montantReliquat)}</strong> ont été rendus à la caisse${d.cashRegister ? ` « ${escapeHtml(d.cashRegister.name)} »` : ""} (reçus par ${escapeHtml(d.reliquatParNom || acteur)}).${d.horsBudget ? "" : " La ligne du budget récupère ce montant."}`,
+    d,
+    lien: lienDecaissements("mes"),
+  });
+}
+

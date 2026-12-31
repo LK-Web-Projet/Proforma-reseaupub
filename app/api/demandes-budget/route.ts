@@ -114,10 +114,10 @@ export async function GET(request: NextRequest) {
           d.lignes.reduce((s, l) => s + montantAccordeLigne(l), 0) +
           depassements.filter((x) => x.statut === StatutDepassement.APPROUVE).reduce((s, x) => s + Number(x.montant), 0),
         montantConsomme: depenses.reduce((s, dep) => s + Number(dep.montant), 0),
-        nbDepensesSansJustificatif: depenses.filter((dep) => dep._count.attachments === 0 && dep.source !== "CAMPTRACK").length,
+        nbDepensesSansJustificatif: depenses.filter((dep) => dep._count.attachments === 0 && dep.source !== "CAMPTRACK" && Number(dep.montant) > 0).length,
         // Sans justificatif ET délai de 24 h ouvrées dépassé (affichées en rouge).
         nbJustificatifsEnRetard: depenses.filter(
-          (dep) => etatJustificatif({ createdAt: dep.createdAt, nbJustificatifs: dep._count.attachments, source: dep.source }, maintenant) === "EN_RETARD"
+          (dep) => etatJustificatif({ createdAt: dep.createdAt, nbJustificatifs: dep._count.attachments, source: dep.source, montant: dep.montant }, maintenant) === "EN_RETARD"
         ).length,
         nbDepassementsEnAttente: depassements.filter((x) => x.statut === StatutDepassement.EN_ATTENTE).length,
         // Nouvelles lignes demandées, en attente d'une réponse (celles que ce compte voit).
