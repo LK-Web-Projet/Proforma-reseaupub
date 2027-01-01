@@ -214,7 +214,7 @@ export interface CompteDecaissement {
 const memeEmail = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** Demander un décaissement sur une ligne : membre du département de la ligne, ou demandeur du budget. */
-export function refusDemande(c: CompteDecaissement, ligne: { departementId: string | null; demandeurBudgetEmail: string }): string | null {
+export function refusDemande(c: Pick<CompteDecaissement, "email" | "departementIds">, ligne: { departementId: string | null; demandeurBudgetEmail: string }): string | null {
   if (memeEmail(c.email, ligne.demandeurBudgetEmail)) return null;
   if (ligne.departementId && c.departementIds.includes(ligne.departementId)) return null;
   return "Seuls les membres du département de la ligne et la personne qui a demandé le budget peuvent demander un décaissement.";

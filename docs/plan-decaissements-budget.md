@@ -163,7 +163,10 @@ déjà utilisée pour l'état du soir). Un refus de preuve les remet à zéro : 
 
 - **Fiche budget** : sur chaque ligne accordée, « Demander un décaissement » et la liste de ses
   décaissements (étape, montant, preuve). Le disponible affiché tient compte des réservations.
-- **Nouvelle page « Décaissements »** (section Budget), en onglets :
+- **Nouvelle page « Décaissements »** (section Budget). En haut, deux boutons : « Décaissement sur
+  budget » (ajout du 01/01/2027 : choisir un budget ouvert puis une de ses lignes, parmi celles où l'on
+  peut demander, avec leur disponible ; la demande se remplit ensuite comme depuis la fiche) et
+  « Demande sans budget ». En onglets :
   - **Mes demandes** (chacun), avec le bouton **« Demande hors budget »** ;
   - **À valider** (hors budget : comptable et administrateurs) ;
   - **À orienter** (comptable) ;

@@ -21,6 +21,32 @@ Ce qui a été demandé et pourquoi.
 ```
 
 ---
+## 2027-01-01 — Décaissements : bouton « Décaissement sur budget » sur la page Décaissements
+
+**Demande / Contexte**
+Pouvoir demander un décaissement sur une ligne de budget directement depuis la page Décaissements,
+sans passer par la fiche du budget.
+
+**Modifications apportées**
+- `lib/decaissements/lignesDemandables.ts` (nouveau) : budgets ouverts et lignes où le compte peut
+  demander (ligne accordée ; membre du département de la ligne ou demandeur du budget ; budget signé
+  s'il le faut), avec le disponible de chaque ligne (réservations déduites).
+- `app/api/decaissements/options/route.ts` : `?lignes=1` renvoie cette liste.
+- `components/decaissements/ChoixLigneDecaissementDialog.tsx` (nouveau) : choisir le budget (avec
+  recherche) puis la ligne ; une ligne épuisée est grisée.
+- `app/(main)/budget/decaissements/page.tsx` : bouton « Décaissement sur budget » à côté de « Demande
+  sans budget » ; la ligne choisie ouvre la fenêtre de demande habituelle.
+- `lib/decaissements/regles.ts` : `refusDemande` n'a besoin que de l'e-mail et des départements.
+- Tests : lignes proposées ou non. Plan mis à jour.
+
+**Erreurs rencontrées & solutions**
+- Aucune.
+
+**À tester / points d'attention**
+- Page Décaissements → « Décaissement sur budget » : seuls vos budgets ouverts et les lignes de vos
+  départements (ou de vos budgets) apparaissent ; la demande se crée comme depuis la fiche.
+
+---
 ## 2026-12-31 — Décaissements, étape 5 : plus de moyen de paiement sur les lignes de budget
 
 **Demande / Contexte**

@@ -13,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useDroits } from '@/components/DroitsProvider';
 import { BadgeStatutDecaissement } from '@/components/decaissements/BadgeStatutDecaissement';
 import { DemandeDecaissementDialog, type CibleDecaissement } from '@/components/decaissements/DemandeDecaissementDialog';
+import { ChoixLigneDecaissementDialog } from '@/components/decaissements/ChoixLigneDecaissementDialog';
 import { annulerDemandeDecaissement } from '@/components/decaissements/DecaissementsLigne';
 import { actionDecaissement, DetailDecaissementDialog, FactureDialog, MotifDialog, OrienterDialog, PayerDialog, PreuveDialog, ReliquatDialog } from '@/components/decaissements/ActionsDecaissement';
 import type { DecaissementEcran } from '@/components/decaissements/types';
@@ -49,6 +50,7 @@ function PageDecaissements() {
   const [mesRetards, setMesRetards] = useState<{ nb: number; montant: number }>({ nb: 0, montant: 0 });
   const [chargement, setChargement] = useState(true);
   const [cible, setCible] = useState<CibleDecaissement | null>(null);
+  const [choixLigne, setChoixLigne] = useState(false);
   const [fenetre, setFenetre] = useState<Fenetre>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [enCours, setEnCours] = useState<string | null>(null);
@@ -101,13 +103,19 @@ function PageDecaissements() {
         <div>
           <h1 className="text-2xl font-bold">Décaissements</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Pour une ligne de budget, ouvrez le budget et cliquez sur « Décaissement » sur la ligne.
+            Demandez un décaissement sur une ligne de budget, ou sans budget.
           </p>
         </div>
-        <Button onClick={() => setCible({ type: 'horsBudget', departements })} title="Campagne sans budget, ou dépense prévue dans aucun budget">
-          <Plus className="mr-2 h-4 w-4" />
-          Demande sans budget
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={() => setChoixLigne(true)} title="Choisir un budget et une de ses lignes">
+            <HandCoins className="mr-2 h-4 w-4" />
+            Décaissement sur budget
+          </Button>
+          <Button variant="outline" onClick={() => setCible({ type: 'horsBudget', departements })} title="Campagne sans budget, ou dépense prévue dans aucun budget">
+            <Plus className="mr-2 h-4 w-4" />
+            Demande sans budget
+          </Button>
+        </div>
       </div>
 
       {mesRetards.nb > 0 && (
@@ -300,6 +308,14 @@ function PageDecaissements() {
         </CardContent>
       </Card>
 
+      <ChoixLigneDecaissementDialog
+        ouvert={choixLigne}
+        onClose={() => setChoixLigne(false)}
+        onChoisie={(ligne) => {
+          setChoixLigne(false);
+          setCible({ type: 'budget', ligne: { id: ligne.id, designation: ligne.designation, reste: ligne.reste } });
+        }}
+      />
       <DemandeDecaissementDialog cible={cible} nomParDefaut={utilisateur?.nom ?? ''} onClose={() => setCible(null)} onCree={() => void charger()} />
       <OrienterDialog d={fenetre?.type === 'orienter' ? fenetre.d : null} onClose={fermer} onFait={() => void charger()} />
       <MotifDialog d={fenetre?.type === 'refuser' ? fenetre.d : null} action="refuser" onClose={fermer} onFait={() => void charger()} />

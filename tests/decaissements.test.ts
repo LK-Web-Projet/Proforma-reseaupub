@@ -41,6 +41,7 @@ import {
   retournerReliquatDecaissement,
 } from "@/lib/decaissements/serveur";
 import { filtreOnglet } from "@/lib/decaissements/vues";
+import { ligneDemandable } from "@/lib/decaissements/lignesDemandables";
 
 const compte = (c: Partial<CompteDecaissement> = {}): CompteDecaissement => ({
   email: "agent@exemple.bj",
@@ -713,5 +714,22 @@ describe("Décaissements : retour de reliquat (serveur)", () => {
       refusDecaissement(/propre décaissement/)
     );
     await assert.rejects(retournerReliquatDecaissement(base({ ...paye, montantReliquat: 2_000 }).tx, comptableS, "dec-5", { montant: 1_000 }), refusDecaissement(/déjà rendu/));
+  });
+});
+
+describe("Décaissements : bouton « Décaissement sur budget »", () => {
+  const budget = { requesterEmail: "chef@exemple.bj" };
+  const accordee = { statutValidation: "ACCORDEE", departementId: "dep-1" };
+
+  it("propose les lignes accordées de ses départements, et toutes celles des budgets qu'on a demandés", () => {
+    assert.equal(ligneDemandable(compte({ departementIds: ["dep-1"] }), budget, accordee), true);
+    assert.equal(ligneDemandable(compte({ email: "CHEF@exemple.bj" }), budget, accordee), true);
+    assert.equal(ligneDemandable(compte({ email: "chef@exemple.bj" }), budget, { ...accordee, departementId: null }), true);
+  });
+
+  it("n'offre ni les lignes d'un autre département, ni les lignes non accordées", () => {
+    assert.equal(ligneDemandable(compte({ departementIds: ["dep-2"] }), budget, accordee), false);
+    assert.equal(ligneDemandable(compte({ departementIds: ["dep-1"] }), budget, { ...accordee, statutValidation: "EN_ATTENTE" }), false);
+    assert.equal(ligneDemandable(compte({ email: "chef@exemple.bj" }), budget, { ...accordee, statutValidation: "RETIREE" }), false);
   });
 });

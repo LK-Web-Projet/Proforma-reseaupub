@@ -5,6 +5,7 @@ import { requireBudgetUser } from "@/lib/budgetAuth";
 import { libelleCampagneProforma } from "@/lib/campagneProforma";
 import { payeSurCommande } from "@/lib/commandeFournisseurLiasse";
 import { reserveParDecaissements } from "@/lib/commandeFournisseurSuivi";
+import { budgetsDemandables } from "@/lib/decaissements/lignesDemandables";
 import { retardsDuDemandeur } from "@/lib/decaissements/serveur";
 import { exigeBonDeCommande } from "@/lib/typeFournisseur";
 
@@ -19,6 +20,8 @@ const STATUTS_CAMPAGNE = ["Valider", "Payer", "Solde"] as const;
  * - `?ligneId=` : proformas du budget de la ligne (s'il y en a plusieurs), prestataires ;
  * - `?campagnes=1` : campagnes (proformas validées) et si elles ont un budget, prestataires ;
  * - `&fournisseurId=` (avec `ligneId`, `invoiceId` ou rien = hors budget) : bons et factures payables.
+ * - `?lignes=1` (bouton « Décaissement sur budget ») : seulement les budgets ouverts et les lignes où ce
+ *   compte peut demander, avec le disponible de chacune.
  * Toujours : mes retards de preuve (avertissement) et mes départements.
  */
 export async function GET(request: NextRequest) {
@@ -31,6 +34,7 @@ export async function GET(request: NextRequest) {
 
   try {
     if (fournisseurId) return NextResponse.json(await optionsPrestataire(fournisseurId, ligneId, invoiceId));
+    if (q.get("lignes") === "1") return NextResponse.json({ budgets: await budgetsDemandables(prisma, caps) });
 
     const [mesRetards, mesDepartements, prestataires] = await Promise.all([
       retardsDuDemandeur(prisma, caps.email),
